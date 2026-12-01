@@ -72,7 +72,11 @@ final class MarkdownRenderStore: ObservableObject {
     /// shut; a new source starts concealed.
     private var revealedSpoilers: Set<Int> = []
 
-    private let coordinator = AsyncRenderCoordinator()
+    let coordinator: AsyncRenderCoordinator
+
+    init(coordinator: AsyncRenderCoordinator = AsyncRenderCoordinator()) {
+        self.coordinator = coordinator
+    }
 
     func schedule(_ inputs: MarkdownRenderInputs) {
         let markdown = inputs.markdown

@@ -1,20 +1,28 @@
 import Combine
+import SwiftUI
 import XCTest
 @testable import EnrichedMarkdown
 
 @MainActor
 final class MarkdownRenderStoreTests: XCTestCase {
     private var config: MarkdownStyleConfiguration!
+    private var window: UIWindow?
 
     override func setUp() {
         super.setUp()
         config = MarkdownStyleConfiguration.baseline()
     }
 
+    override func tearDown() {
+        window?.isHidden = true
+        window = nil
+        super.tearDown()
+    }
+
     func testScheduleOfRenderedInputsKeepsResult() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)
-        renderSynchronously(store, inputs)
+        render(store, inputs)
         let rendered = store.attributedText
 
         assertNoChange(in: store) {
@@ -27,8 +35,7 @@ final class MarkdownRenderStoreTests: XCTestCase {
     func testScheduleOfRenderedInputsDropsRenderItSupersedes() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "first", config: config)
-        renderSynchronously(store, inputs)
-
+        render(store, inputs)
         var restyled = inputs
         restyled.config.paragraph.foregroundColor = .systemRed
 
@@ -43,10 +50,10 @@ final class MarkdownRenderStoreTests: XCTestCase {
     func testScheduleBackToRenderedMarkdownRendersItAgain() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "- [ ] first", config: config)
-        renderSynchronously(store, inputs)
+        render(store, inputs)
 
         store.schedule(MarkdownRenderInputs(markdown: "- [ ] second", config: config))
-        renderSynchronously(store, inputs)
+        render(store, inputs)
         store.applyTaskListToggle(index: 0, checked: true, config: config)
 
         XCTAssertEqual(store.source?.markdown, "- [x] first")
@@ -68,24 +75,68 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertIdentical(store.attributedText, rendered)
     }
 
-    // MARK: - Helpers
+    func testModifierRendersInTheFirstBodyPass() {
+        let plain = host(EnrichedMarkdownText("**hello**"))
+        XCTAssertEqual(textView(in: plain)?.attributedText.string, "", "without the modifier the first pass is empty")
 
-    private func renderSynchronously(_ store: MarkdownRenderStore, _ inputs: MarkdownRenderInputs) {
-        let rendered = expectation(description: "render applied")
-        let cancellable = store.objectWillChange.sink { rendered.fulfill() }
-        store.schedule(inputs)
-        wait(for: [rendered], timeout: 2)
-        cancellable.cancel()
+        let store = MarkdownRenderStore()
+        let synchronous = host(
+            EnrichedMarkdownText("**hello**", renderStore: store)
+                .markdownRendersFirstFrameSynchronously()
+        )
+
+        XCTAssertEqual(textView(in: synchronous)?.attributedText.string, "hello")
+        let rendered = store.attributedText
+        assertNoChange(in: store) {}
+        XCTAssertIdentical(store.attributedText, rendered)
     }
 
-    /// Fails if `body` makes the store publish, now or once a render it
-    /// started would have landed.
-    private func assertNoChange(in store: MarkdownRenderStore, _ body: () -> Void) {
-        let changed = expectation(description: "store published")
-        changed.isInverted = true
-        let cancellable = store.objectWillChange.sink { changed.fulfill() }
-        body()
-        wait(for: [changed], timeout: 0.2)
+    // MARK: - Helpers
+
+    private func render(_ store: MarkdownRenderStore, _ inputs: MarkdownRenderInputs) {
+        var published = 0
+        let cancellable = store.objectWillChange.sink { published += 1 }
+        store.schedule(inputs)
+        drainRenders(of: store)
         cancellable.cancel()
+        XCTAssertEqual(published, 1, "render applied")
+    }
+
+    /// Fails if `body` makes the store publish, now or once every render it
+    /// started has landed.
+    private func assertNoChange(in store: MarkdownRenderStore, _ body: () -> Void) {
+        var published = 0
+        let cancellable = store.objectWillChange.sink { published += 1 }
+        body()
+        drainRenders(of: store)
+        cancellable.cancel()
+        XCTAssertEqual(published, 0, "store published")
+    }
+
+    /// Returns once every render scheduled so far has landed. A render posts
+    /// its result to the main queue before its block on the render queue
+    /// ends, so the result runs ahead of the block queued here.
+    private func drainRenders(of store: MarkdownRenderStore) {
+        store.coordinator.queue.sync {}
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 1)
+    }
+
+    private func host<Content: View>(_ view: Content) -> UIView {
+        let host = UIHostingController(rootView: view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 380, height: 800))
+        self.window = window
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        return host.view
+    }
+
+    private func textView(in view: UIView) -> MarkdownTextView? {
+        if let textView = view as? MarkdownTextView {
+            return textView
+        }
+        return view.subviews.lazy.compactMap { self.textView(in: $0) }.first
     }
 }

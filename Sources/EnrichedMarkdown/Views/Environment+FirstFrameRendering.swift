@@ -12,9 +12,10 @@ public extension EnvironmentValues {
 }
 
 public extension View {
-    /// Renders a document on the main thread the first time its view is evaluated, so it lays
+    /// Renders a document on the main thread while its view has nothing to show, so it lays
     /// out at its real size from the first frame instead of growing once a background render
-    /// lands. Later changes to the same view still render in the background.
+    /// lands. That is the first evaluation, and any evaluation after the markdown was blank.
+    /// Later changes to a view that shows a document still render in the background.
     func markdownRendersFirstFrameSynchronously(_ isEnabled: Bool = true) -> some View {
         environment(\.markdownRendersFirstFrameSynchronously, isEnabled)
     }
