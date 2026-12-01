@@ -29,9 +29,12 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
     /// Styles of optional modules' elements (`EnrichedMarkdownLaTeX`'s math
     /// panel, say), keyed by the module's own record type.
     package var pluginStyles = PluginStyleStorage()
-    /// The traits `resolve(layers:traitCollection:)` resolved the styles for,
-    /// which a `MarkdownCodeHighlighter` picks its colors by.
-    package var traitCollection: UITraitCollection?
+    /// The color scheme and text size `resolve(layers:traitCollection:)`
+    /// resolved the styles for, which a `MarkdownCodeHighlighter` picks its
+    /// colors by. They are plain values because the full trait collection
+    /// changes between view updates in traits no style reads.
+    package var userInterfaceStyle: UIUserInterfaceStyle = .unspecified
+    package var preferredContentSizeCategory: UIContentSizeCategory = .unspecified
 
     public init(
         paragraph: ElementStyle = ElementStyle(),

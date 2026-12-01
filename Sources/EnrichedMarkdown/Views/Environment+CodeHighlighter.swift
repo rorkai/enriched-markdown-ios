@@ -5,7 +5,7 @@ public extension View {
     /// `CodeBlock()` color when it is nil. One highlighter applies at a time,
     /// so the innermost modifier wins, `.markdownSyntaxHighlighting()`
     /// included.
-    func markdownCodeHighlighter(_ highlighter: (any CodeHighlighter)?) -> some View {
+    func markdownCodeHighlighter(_ highlighter: (any MarkdownCodeHighlighter)?) -> some View {
         markdownCodeHighlighting(highlighter.map { CodeHighlightingPlugin(highlighter: $0) })
     }
 }

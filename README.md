@@ -825,20 +825,20 @@ Outside SwiftUI, `MarkdownRenderer.renderSyntaxHighlighted` mirrors
 
 An app that already has a highlighter, or needs a language the bundled
 grammars lack, can color code blocks itself with only the `EnrichedMarkdown`
-product. Conform to `CodeHighlighter` and install it with
+product. Conform to `MarkdownCodeHighlighter` and install it with
 `.markdownCodeHighlighter(_:)`:
 
 ```swift
-public protocol CodeHighlighter: Equatable, Sendable {
+public protocol MarkdownCodeHighlighter: Equatable, Sendable {
   func highlights(
     in code: String,                    // the block's text without its fences
     language: String,                   // the info string's first word, as written
     config: MarkdownStyleConfiguration, // the style the document renders with
-    traitCollection: UITraitCollection  // the traits `config` was resolved for
-  ) -> [CodeHighlight]
+    traitCollection: UITraitCollection  // the color scheme and text size `config` was resolved for
+  ) -> [MarkdownCodeHighlight]
 }
 
-public struct CodeHighlight: Equatable, Sendable {
+public struct MarkdownCodeHighlight: Equatable, Sendable {
   public var range: NSRange             // UTF-16 offsets into `code`
   public var color: UIColor
 }
@@ -848,9 +848,11 @@ EnrichedMarkdownText(content)
 ```
 
 The highlighter runs with the render, off the main thread, once per block that
-names a language. Return colors for the trait collection it receives, and a
-dark mode switch renders again with the new traits. A later range wins where
-two overlap, and a range reaching past the code is dropped. As with the
+names a language. The trait collection it receives holds the interface style
+and the content size category the style was resolved for. Return colors for
+them, and a dark mode switch renders again with the new traits. A later range
+wins where two overlap, and a range outside the code or with a negative length
+is dropped. As with the
 bundled highlighting, only the text color changes. A view re-renders when the
 highlighter value changes, so keep a highlighter's parameters in stored
 properties and let `Equatable` synthesis compare them.

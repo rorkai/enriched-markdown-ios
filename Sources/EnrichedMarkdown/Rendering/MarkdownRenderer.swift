@@ -12,7 +12,7 @@ public enum MarkdownRenderer {
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
         codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
-        codeHighlighter: (any CodeHighlighter)? = nil
+        codeHighlighter: (any MarkdownCodeHighlighter)? = nil
     ) -> NSAttributedString {
         render(
             markdown,

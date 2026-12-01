@@ -36,12 +36,6 @@ struct RenderPluginList: Equatable {
     }
 }
 
-private extension Equatable {
-    func isEqual(to other: Any) -> Bool {
-        self == other as? Self
-    }
-}
-
 @MainActor
 final class MarkdownRenderStore: ObservableObject {
     // Published by hand rather than through `@Published`, so the first render
