@@ -510,7 +510,9 @@ extension View {
 }
 ```
 
-A view renders its markdown in the background, so it first lays out empty and grows once the render lands. In a list or a chat transcript that growth moves everything below it, and a scroll position restored on appear lands in the wrong place. With this modifier the first render runs on the main thread while SwiftUI evaluates the view, so the view has its real height in its first frame. Later changes to the same view, such as a streamed chunk or a theme change, still render in the background. The cost is the first render's time on the main thread, once per view.
+A view renders its markdown in the background, so it first lays out empty and grows once the render lands. In a list or a chat transcript that growth moves everything below it, and a scroll position restored on appear lands in the wrong place. With this modifier a render runs on the main thread while SwiftUI evaluates the view and the view has nothing to show, so the view has its real height in its first frame. That happens when the view first appears, and again after its markdown was blank. Later changes to a view that shows a document, such as a streamed chunk or a theme change, still render in the background.
+
+The cost is that render's time on the main thread. On an iOS 26.5 simulator with a Release build, a short reply took 0.15 ms, and a 199 KB document with 30 Swift code blocks took 11 ms, or 155 ms with its code highlighted. Use it for views that show short documents, such as chat messages.
 
 ### Migrating from 0.1
 
