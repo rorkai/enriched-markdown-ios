@@ -3,6 +3,7 @@ import UIKit
 public enum MarkdownRenderer {
     /// `layoutDirection` is what `.firstStrong` paragraphs without a strong
     /// character follow; pass the hosting view's resolved direction.
+    /// `codeHighlighter` colors code as `.markdownCodeHighlighter` does.
     public static func render(
         _ markdown: String,
         config: MarkdownStyleConfiguration,
@@ -10,14 +11,15 @@ public enum MarkdownRenderer {
         imageRequestHeaders: [String: String] = [:],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
-        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
+        codeHighlighter: (any CodeHighlighter)? = nil
     ) -> NSAttributedString {
         render(
             markdown,
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
-            plugins: [],
+            plugins: codeHighlighter.map { [CodeHighlightingPlugin(highlighter: $0)] } ?? [],
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
             codeBlockLayout: codeBlockLayout

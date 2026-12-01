@@ -819,6 +819,46 @@ Outside SwiftUI, `MarkdownRenderer.renderSyntaxHighlighted` mirrors
 `MarkdownStyleConfiguration` by hand for it, include the default layer:
 `MarkdownStyleConfiguration.resolve(layers: [.default, .syntaxHighlightingDefault, yours], traitCollection: …)`.
 
+### Your own highlighter
+
+An app that already has a highlighter, or needs a language the bundled
+grammars lack, can color code blocks itself with only the `EnrichedMarkdown`
+product. Conform to `CodeHighlighter` and install it with
+`.markdownCodeHighlighter(_:)`:
+
+```swift
+public protocol CodeHighlighter: Equatable, Sendable {
+  func highlights(
+    in code: String,                    // the block's text without its fences
+    language: String,                   // the info string's first word, as written
+    config: MarkdownStyleConfiguration, // the style the document renders with
+    traitCollection: UITraitCollection  // the traits `config` was resolved for
+  ) -> [CodeHighlight]
+}
+
+public struct CodeHighlight: Equatable, Sendable {
+  public var range: NSRange             // UTF-16 offsets into `code`
+  public var color: UIColor
+}
+
+EnrichedMarkdownText(content)
+  .markdownCodeHighlighter(MyHighlighter())
+```
+
+The highlighter runs with the render, off the main thread, once per block that
+names a language. Return colors for the trait collection it receives, and a
+dark mode switch renders again with the new traits. A later range wins where
+two overlap, and a range reaching past the code is dropped. As with the
+bundled highlighting, only the text color changes. A view re-renders when the
+highlighter value changes, so keep a highlighter's parameters in stored
+properties and let `Equatable` synthesis compare them.
+
+One highlighter applies at a time, and the innermost modifier wins:
+`.markdownCodeHighlighter(nil)` and `.markdownSyntaxHighlighting(false)` both
+turn highlighting off for a subtree, whichever highlighter was set further
+out. Outside SwiftUI, pass the highlighter to
+`MarkdownRenderer.render(_:config:…, codeHighlighter:)`.
+
 ## Supported Markdown
 
 - Headings (`#`–`######`)

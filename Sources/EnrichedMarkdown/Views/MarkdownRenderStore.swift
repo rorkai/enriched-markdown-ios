@@ -22,11 +22,23 @@ struct MarkdownRenderInputs: Equatable {
     var codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
 }
 
+/// Plugins compare by type, and by value when they are `Equatable`, so
+/// swapping a code highlighter for another one re-renders.
 struct RenderPluginList: Equatable {
     var values: [any MarkdownRenderPlugin] = []
 
     static func == (lhs: RenderPluginList, rhs: RenderPluginList) -> Bool {
-        lhs.values.elementsEqual(rhs.values) { type(of: $0) == type(of: $1) }
+        lhs.values.elementsEqual(rhs.values) { lhs, rhs in
+            guard type(of: lhs) == type(of: rhs) else { return false }
+            guard let lhs = lhs as? any Equatable else { return true }
+            return lhs.isEqual(to: rhs)
+        }
+    }
+}
+
+private extension Equatable {
+    func isEqual(to other: Any) -> Bool {
+        self == other as? Self
     }
 }
 

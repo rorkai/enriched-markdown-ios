@@ -29,6 +29,9 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
     /// Styles of optional modules' elements (`EnrichedMarkdownLaTeX`'s math
     /// panel, say), keyed by the module's own record type.
     package var pluginStyles = PluginStyleStorage()
+    /// The traits `resolve(layers:traitCollection:)` resolved the styles for,
+    /// which a `MarkdownCodeHighlighter` picks its colors by.
+    package var traitCollection: UITraitCollection?
 
     public init(
         paragraph: ElementStyle = ElementStyle(),

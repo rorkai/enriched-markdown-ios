@@ -2,60 +2,34 @@ import EnrichedMarkdown
 import SwiftUI
 import UIKit
 
-struct SyntaxHighlightingPlugin: MarkdownRenderPlugin {
-    var defaultTheme: MarkdownTheme? { .syntaxHighlightingDefault }
-
-    func styleCodeBlock(
-        in output: NSMutableAttributedString,
-        range: NSRange,
+/// The bundled Tree-sitter grammars, colored by the `SyntaxToken` theme elements.
+struct TreeSitterHighlighter: CodeHighlighter {
+    func highlights(
+        in code: String,
         language: String,
-        config: MarkdownStyleConfiguration
-    ) {
+        config: MarkdownStyleConfiguration,
+        traitCollection: UITraitCollection
+    ) -> [CodeHighlight] {
         let colors = config.syntaxHighlight.colors
-        guard !colors.isEmpty, let code = output.utf8(in: range) else { return }
+        guard !colors.isEmpty else { return [] }
 
-        for token in SyntaxHighlighter.tokens(in: code, language: language) {
-            guard let color = colors[token.type], NSMaxRange(token.range) <= range.length else { continue }
-            output.addAttribute(
-                .foregroundColor,
-                value: color,
-                range: NSRange(location: range.location + token.range.location, length: token.range.length)
-            )
+        return SyntaxHighlighter.tokens(in: Array(code.utf8), language: language).compactMap { token in
+            colors[token.type].map { CodeHighlight(range: token.range, color: $0) }
         }
-    }
-}
-
-private extension NSAttributedString {
-    func utf8(in range: NSRange) -> [UInt8]? {
-        // UTF-8 needs at most three bytes per UTF-16 unit.
-        let capacity = range.length * 3
-        var used = 0
-        var converted = false
-        let bytes = [UInt8](unsafeUninitializedCapacity: capacity) { buffer, initialized in
-            converted = (string as NSString).getBytes(
-                buffer.baseAddress,
-                maxLength: capacity,
-                usedLength: &used,
-                encoding: String.Encoding.utf8.rawValue,
-                options: [],
-                range: range,
-                remaining: nil
-            )
-            initialized = converted ? used : 0
-        }
-        return converted ? bytes : nil
     }
 }
 
 public extension View {
-    /// Colors fenced code blocks by their info string's language; `false` turns it back off for a subtree.
+    /// Colors fenced code blocks by their info string's language; `false` turns code highlighting off for a subtree,
+    /// including a highlighter set with `.markdownCodeHighlighter(_:)` further out.
     func markdownSyntaxHighlighting(_ isEnabled: Bool = true) -> some View {
-        transformEnvironment(\.markdownRenderPlugins) { plugins in
-            plugins.removeAll { $0 is SyntaxHighlightingPlugin }
-            if isEnabled {
-                plugins.append(SyntaxHighlightingPlugin())
-            }
-        }
+        markdownCodeHighlighting(isEnabled ? .treeSitter : nil)
+    }
+}
+
+private extension MarkdownRenderPlugin where Self == CodeHighlightingPlugin {
+    static var treeSitter: Self {
+        CodeHighlightingPlugin(highlighter: TreeSitterHighlighter(), defaultTheme: .syntaxHighlightingDefault)
     }
 }
 
@@ -75,7 +49,7 @@ public extension MarkdownRenderer {
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
-            plugins: [SyntaxHighlightingPlugin()],
+            plugins: [.treeSitter],
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
             codeBlockLayout: codeBlockLayout
