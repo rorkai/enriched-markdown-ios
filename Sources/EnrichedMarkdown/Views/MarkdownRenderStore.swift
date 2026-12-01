@@ -22,20 +22,34 @@ struct MarkdownRenderInputs: Equatable {
     var codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
 }
 
+/// Plugins compare by type, and by value when they are `Equatable`, so
+/// swapping a code highlighter for another one re-renders.
 struct RenderPluginList: Equatable {
     var values: [any MarkdownRenderPlugin] = []
 
     static func == (lhs: RenderPluginList, rhs: RenderPluginList) -> Bool {
-        lhs.values.elementsEqual(rhs.values) { type(of: $0) == type(of: $1) }
+        lhs.values.elementsEqual(rhs.values) { lhs, rhs in
+            guard type(of: lhs) == type(of: rhs) else { return false }
+            guard let lhs = lhs as? any Equatable else { return true }
+            return lhs.isEqual(to: rhs)
+        }
     }
 }
 
 @MainActor
 final class MarkdownRenderStore: ObservableObject {
-    @Published private(set) var attributedText = NSAttributedString()
-    // Published together with `attributedText` so consumers never pair a new
-    // source with a stale render result.
-    @Published private(set) var source: RenderedSource?
+    // Published by hand rather than through `@Published`, so the first render
+    // can fill them while SwiftUI evaluates the view, where publishing is not
+    // allowed. `source` changes together with `attributedText` so consumers
+    // never pair a new source with a stale render result.
+    private(set) var attributedText = NSAttributedString()
+    private(set) var source: RenderedSource?
+
+    /// The inputs `attributedText` was rendered from. A schedule for the same
+    /// inputs has nothing new to show, so it skips the render. It still
+    /// renders when a schedule for other markdown came in between, because
+    /// that schedule already moved the tracked source on.
+    private var renderedInputs: MarkdownRenderInputs?
 
     /// The caller's markdown as last scheduled. A schedule for the same base
     /// re-renders `currentMarkdown` instead — toggles survive style/flag
@@ -52,16 +66,27 @@ final class MarkdownRenderStore: ObservableObject {
     /// shut; a new source starts concealed.
     private var revealedSpoilers: Set<Int> = []
 
-    private let coordinator = AsyncRenderCoordinator()
+    let coordinator: AsyncRenderCoordinator
+
+    init(coordinator: AsyncRenderCoordinator = AsyncRenderCoordinator()) {
+        self.coordinator = coordinator
+    }
 
     func schedule(_ inputs: MarkdownRenderInputs) {
         let markdown = inputs.markdown
         if isBlank(markdown) {
+            objectWillChange.send()
             attributedText = NSAttributedString()
             source = nil
+            renderedInputs = nil
             baseMarkdown = nil
             currentMarkdown = nil
             revealedSpoilers = []
+            return
+        }
+        if inputs == renderedInputs, markdown == baseMarkdown {
+            // Drops a render for other inputs that this one has superseded.
+            coordinator.invalidate()
             return
         }
         let resolved = markdown == baseMarkdown ? (currentMarkdown ?? markdown) : markdown
@@ -87,9 +112,42 @@ final class MarkdownRenderStore: ObservableObject {
             )
         } apply: { [weak self] result in
             guard let self else { return }
+            objectWillChange.send()
             attributedText = SpoilerInteraction.revealing(in: result, ordinals: revealedSpoilers) ?? result
             source = RenderedSource(markdown: resolved, options: effectiveOptions)
+            renderedInputs = inputs
         }
+    }
+
+    /// Renders `inputs` on the calling thread while the store has nothing to
+    /// show yet, so the view is measured at its real size in the same pass.
+    ///
+    /// It runs while SwiftUI evaluates the view, so it publishes nothing. The
+    /// view reads the result straight after, and the schedule that follows on
+    /// appear finds these inputs already rendered.
+    func renderFirstFrameIfNeeded(_ inputs: MarkdownRenderInputs) {
+        guard renderedInputs == nil, !isBlank(inputs.markdown) else { return }
+        let plugins = inputs.plugins.values
+
+        coordinator.invalidate()
+        attributedText = MarkdownRenderer.render(
+            inputs.markdown,
+            config: inputs.config,
+            options: inputs.options,
+            imageRequestHeaders: inputs.imageRequestHeaders,
+            plugins: plugins,
+            writingDirection: inputs.writingDirection,
+            layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
+            codeBlockLayout: inputs.codeBlockLayout
+        )
+        source = RenderedSource(
+            markdown: inputs.markdown,
+            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
+        )
+        renderedInputs = inputs
+        baseMarkdown = inputs.markdown
+        currentMarkdown = inputs.markdown
+        revealedSpoilers = []
     }
 
     /// Shows the concealed spoiler covering `range` in place.
@@ -98,6 +156,7 @@ final class MarkdownRenderStore: ObservableObject {
             .firstIndex(where: { NSLocationInRange(range.location, $0) }),
             let revealed = SpoilerInteraction.revealing(in: attributedText, ordinals: [ordinal])
         else { return }
+        objectWillChange.send()
         attributedText = revealed
         revealedSpoilers.insert(ordinal)
     }
@@ -114,6 +173,7 @@ final class MarkdownRenderStore: ObservableObject {
         ) else { return }
 
         coordinator.invalidate()
+        objectWillChange.send()
         attributedText = toggled
         if let markdown = currentMarkdown {
             let updatedSource = TaskListInteraction.togglingSource(markdown, index: index, checked: checked)

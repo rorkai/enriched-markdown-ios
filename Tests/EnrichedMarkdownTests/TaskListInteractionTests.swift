@@ -186,6 +186,7 @@ final class TaskListInteractionTests: XCTestCase {
         renderSynchronously(store, markdown: "- [ ] todo")
         store.applyTaskListToggle(index: 0, checked: true, config: config)
 
+        config.paragraph.foregroundColor = .systemRed
         renderSynchronously(store, markdown: "- [ ] todo")
 
         XCTAssertEqual(store.source?.markdown, "- [x] todo")
@@ -234,8 +235,7 @@ final class TaskListInteractionTests: XCTestCase {
     private func renderSynchronously(_ store: MarkdownRenderStore, markdown: String) {
         store.schedule(MarkdownRenderInputs(markdown: markdown, config: config))
         let rendered = expectation(description: "render applied for \(markdown)")
-        let cancellable = store.$source
-            .dropFirst()
+        let cancellable = store.objectWillChange
             .sink { _ in rendered.fulfill() }
         wait(for: [rendered], timeout: 2)
         cancellable.cancel()

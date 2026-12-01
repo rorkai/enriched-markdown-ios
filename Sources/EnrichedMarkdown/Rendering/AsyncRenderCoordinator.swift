@@ -5,7 +5,7 @@ import os
 final class AsyncRenderCoordinator {
     var blockAsyncRender = false
 
-    private let queue: DispatchQueue
+    let queue: DispatchQueue
     /// The newest schedule's id; a render checks it before starting, so one
     /// superseded while queued is skipped rather than rendered and dropped.
     private let latestRenderId = OSAllocatedUnfairLock<UInt>(initialState: 0)

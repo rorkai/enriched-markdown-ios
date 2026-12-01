@@ -645,8 +645,7 @@ final class SpoilerTests: XCTestCase {
     @MainActor
     private func renderSynchronously(_ store: MarkdownRenderStore, markdown: String, config: MarkdownStyleConfiguration) {
         let rendered = expectation(description: "render applied for \(markdown)")
-        let cancellable = store.$source
-            .dropFirst()
+        let cancellable = store.objectWillChange
             .sink { _ in rendered.fulfill() }
         store.schedule(MarkdownRenderInputs(markdown: markdown, config: config))
         wait(for: [rendered], timeout: 2)

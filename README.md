@@ -502,6 +502,18 @@ extension View {
 
 The last block's bottom margin is dropped by default, so the view ends at its last line and the container's own spacing decides what follows. `markdownBottomMargin(.visible)` keeps it, using the margin the theme gives that block (`Paragraph().marginBottom(_:)` for a trailing paragraph, and so on); where blocks nest, the largest margin ending the document wins. It takes SwiftUI's `Visibility`, and `.automatic` and `.hidden` both drop the margin. A code block ending the document keeps its bottom padding either way.
 
+### `.markdownRendersFirstFrameSynchronously`
+
+```swift
+extension View {
+  func markdownRendersFirstFrameSynchronously(_ isEnabled: Bool = true) -> some View   // default off
+}
+```
+
+A view renders its markdown in the background, so it first lays out empty and grows once the render lands. In a list or a chat transcript that growth moves everything below it, and a scroll position restored on appear lands in the wrong place. With this modifier a render runs on the main thread while SwiftUI evaluates the view and the view has nothing to show, so the view has its real height in its first frame. That happens when the view first appears, and again after its markdown was blank. Later changes to a view that shows a document, such as a streamed chunk or a theme change, still render in the background.
+
+The cost is that render's time on the main thread. On an iOS 26.5 simulator with a Release build, a short reply took 0.15 ms, and a 199 KB document with 30 Swift code blocks took 11 ms, or 155 ms with its code highlighted. Use it for views that show short documents, such as chat messages.
+
 ### Migrating from 0.1
 
 Every 0.1 name still compiles as a deprecated alias that forwards to its replacement, with an Xcode fix-it where the shape is unchanged. They will be removed in the next major version.
@@ -808,6 +820,48 @@ Outside SwiftUI, `MarkdownRenderer.renderSyntaxHighlighted` mirrors
 `MarkdownRenderer.render` with highlighting on. When resolving a
 `MarkdownStyleConfiguration` by hand for it, include the default layer:
 `MarkdownStyleConfiguration.resolve(layers: [.default, .syntaxHighlightingDefault, yours], traitCollection: …)`.
+
+### Your own highlighter
+
+An app that already has a highlighter, or needs a language the bundled
+grammars lack, can color code blocks itself with only the `EnrichedMarkdown`
+product. Conform to `MarkdownCodeHighlighter` and install it with
+`.markdownCodeHighlighter(_:)`:
+
+```swift
+public protocol MarkdownCodeHighlighter: Equatable, Sendable {
+  func highlights(
+    in code: String,                    // the block's text without its fences
+    language: String,                   // the info string's first word, as written
+    config: MarkdownStyleConfiguration, // the style the document renders with
+    traitCollection: UITraitCollection  // the color scheme and text size `config` was resolved for
+  ) -> [MarkdownCodeHighlight]
+}
+
+public struct MarkdownCodeHighlight: Equatable, Sendable {
+  public var range: NSRange             // UTF-16 offsets into `code`
+  public var color: UIColor
+}
+
+EnrichedMarkdownText(content)
+  .markdownCodeHighlighter(MyHighlighter())
+```
+
+The highlighter runs with the render, off the main thread, once per block that
+names a language. The trait collection it receives holds the interface style
+and the content size category the style was resolved for. Return colors for
+them, and a dark mode switch renders again with the new traits. A later range
+wins where two overlap, and a range outside the code or with a negative length
+is dropped. As with the
+bundled highlighting, only the text color changes. A view re-renders when the
+highlighter value changes, so keep a highlighter's parameters in stored
+properties and let `Equatable` synthesis compare them.
+
+One highlighter applies at a time, and the innermost modifier wins:
+`.markdownCodeHighlighter(nil)` and `.markdownSyntaxHighlighting(false)` both
+turn highlighting off for a subtree, whichever highlighter was set further
+out. Outside SwiftUI, pass the highlighter to
+`MarkdownRenderer.render(_:config:…, codeHighlighter:)`.
 
 ## Supported Markdown
 
