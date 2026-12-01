@@ -24,6 +24,7 @@ public struct EnrichedMarkdownText: View {
     @Environment(\.markdownCodeBlockLayout) private var codeBlockLayout
     @Environment(\.markdownCodeBlockCopyHandler) private var onCodeBlockCopy
     @Environment(\.markdownBottomMarginVisibility) private var bottomMarginVisibility
+    @Environment(\.markdownRendersFirstFrameSynchronously) private var rendersFirstFrameSynchronously
     // The fallback for paragraphs with no strong directional character.
     @Environment(\.layoutDirection) private var layoutDirection
     @StateObject private var renderStore = MarkdownRenderStore()
@@ -58,6 +59,9 @@ public struct EnrichedMarkdownText: View {
             layoutDirection: layoutDirection,
             codeBlockLayout: codeBlockLayout
         )
+        if rendersFirstFrameSynchronously {
+            renderStore.renderFirstFrameIfNeeded(inputs)
+        }
         return MarkdownTextViewRepresentable(
             attributedText: renderStore.attributedText,
             source: renderStore.source,

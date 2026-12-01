@@ -253,11 +253,7 @@ final class RenderPluginTests: XCTestCase {
     func testRenderStoreRecordsPluginAdjustedFlags() {
         let store = MarkdownRenderStore()
         let rendered = expectation(description: "render applied")
-        var recorded: RenderedSource?
-        let subscription = store.$source.compactMap { $0 }.first().sink { source in
-            recorded = source
-            rendered.fulfill()
-        }
+        let subscription = store.objectWillChange.first().sink { rendered.fulfill() }
 
         store.schedule(
             MarkdownRenderInputs(markdown: "a $x$ b", config: config, plugins: RenderPluginList(values: [mathStubPlugin]))
@@ -265,7 +261,7 @@ final class RenderPluginTests: XCTestCase {
         wait(for: [rendered], timeout: 5)
         subscription.cancel()
 
-        XCTAssertEqual(recorded?.options.latexMathEnabled, true)
+        XCTAssertEqual(store.source?.options.latexMathEnabled, true)
     }
 
     func testPluginAttachmentDropsLineHeightCap() {

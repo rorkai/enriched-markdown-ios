@@ -502,6 +502,16 @@ extension View {
 
 The last block's bottom margin is dropped by default, so the view ends at its last line and the container's own spacing decides what follows. `markdownBottomMargin(.visible)` keeps it, using the margin the theme gives that block (`Paragraph().marginBottom(_:)` for a trailing paragraph, and so on); where blocks nest, the largest margin ending the document wins. It takes SwiftUI's `Visibility`, and `.automatic` and `.hidden` both drop the margin. A code block ending the document keeps its bottom padding either way.
 
+### `.markdownRendersFirstFrameSynchronously`
+
+```swift
+extension View {
+  func markdownRendersFirstFrameSynchronously(_ isEnabled: Bool = true) -> some View   // default off
+}
+```
+
+A view renders its markdown in the background, so it first lays out empty and grows once the render lands. In a list or a chat transcript that growth moves everything below it, and a scroll position restored on appear lands in the wrong place. With this modifier the first render runs on the main thread while SwiftUI evaluates the view, so the view has its real height in its first frame. Later changes to the same view, such as a streamed chunk or a theme change, still render in the background. The cost is the first render's time on the main thread, once per view.
+
 ### Migrating from 0.1
 
 Every 0.1 name still compiles as a deprecated alias that forwards to its replacement, with an Xcode fix-it where the shape is unchanged. They will be removed in the next major version.

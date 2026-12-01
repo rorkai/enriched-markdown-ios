@@ -200,8 +200,7 @@ final class WritingDirectionTests: XCTestCase {
     private func renderSynchronously(_ store: MarkdownRenderStore, markdown: String, layoutDirection: LayoutDirection) {
         store.schedule(MarkdownRenderInputs(markdown: markdown, config: config, layoutDirection: layoutDirection))
         let rendered = expectation(description: "render applied")
-        let cancellable = store.$source
-            .dropFirst()
+        let cancellable = store.objectWillChange
             .sink { _ in rendered.fulfill() }
         wait(for: [rendered], timeout: 2)
         cancellable.cancel()
