@@ -16,16 +16,16 @@ final class SemanticColorTests: XCTestCase {
         let darkConfig = MarkdownStyleConfiguration.resolve(layers: [theme], traitCollection: darkTraits)
 
         XCTAssertEqual(
-            lightConfig.paragraph.foregroundColor,
+            lightConfig.paragraph.foregroundColor?.resolvedColor(with: lightTraits),
             UIColor.label.resolvedColor(with: lightTraits)
         )
         XCTAssertEqual(
-            darkConfig.paragraph.foregroundColor,
+            darkConfig.paragraph.foregroundColor?.resolvedColor(with: darkTraits),
             UIColor.label.resolvedColor(with: darkTraits)
         )
         XCTAssertNotEqual(
-            lightConfig.paragraph.foregroundColor,
-            darkConfig.paragraph.foregroundColor
+            lightConfig.paragraph.foregroundColor?.resolvedColor(with: lightTraits),
+            lightConfig.paragraph.foregroundColor?.resolvedColor(with: darkTraits)
         )
     }
 
@@ -38,7 +38,7 @@ final class SemanticColorTests: XCTestCase {
         let config = MarkdownStyleConfiguration.resolve(layers: [theme], traitCollection: traits)
 
         XCTAssertEqual(
-            config.link.foregroundColor,
+            config.link.foregroundColor?.resolvedColor(with: traits),
             UIColor.tintColor.resolvedColor(with: traits)
         )
     }
@@ -57,9 +57,9 @@ final class SemanticColorTests: XCTestCase {
             }],
             traitCollection: .current
         )
-        XCTAssertEqual(config.paragraph.foregroundColor, UIColor.secondaryLabel.resolvedColor(with: .current))
-        XCTAssertEqual(config.code.backgroundColor, UIColor.tertiaryLabel.resolvedColor(with: .current))
-        XCTAssertEqual(config.blockquote.borderColor, UIColor.label.resolvedColor(with: .current))
-        XCTAssertEqual(config.heading1.foregroundColor, UIColor.systemRed.resolvedColor(with: .current))
+        XCTAssertEqual(config.paragraph.foregroundColor?.resolvedColor(with: .current), UIColor.secondaryLabel.resolvedColor(with: .current))
+        XCTAssertEqual(config.code.backgroundColor?.resolvedColor(with: .current), UIColor.tertiaryLabel.resolvedColor(with: .current))
+        XCTAssertEqual(config.blockquote.borderColor?.resolvedColor(with: .current), UIColor.label.resolvedColor(with: .current))
+        XCTAssertEqual(config.heading1.foregroundColor?.resolvedColor(with: .current), UIColor.systemRed.resolvedColor(with: .current))
     }
 }

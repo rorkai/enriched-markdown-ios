@@ -34,7 +34,7 @@ public extension BorderThemeElement {
 
     func applyBorder(color: inout UIColor?, width: inout CGFloat?, traitCollection: UITraitCollection) {
         if let borderColorSpec {
-            color = borderColorSpec.resolve(traitCollection: traitCollection)
+            color = borderColorSpec.color
         }
         if let borderWidth { width = borderWidth }
     }

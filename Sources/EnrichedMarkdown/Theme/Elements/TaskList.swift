@@ -83,16 +83,16 @@ public struct TaskList: MarkdownThemeContent {
 
     public func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         if let checkedColorSpec {
-            config.taskList.checkedColor = checkedColorSpec.resolve(traitCollection: traitCollection)
+            config.taskList.checkedColor = checkedColorSpec.color
         }
         if let borderColorSpec {
-            config.taskList.borderColor = borderColorSpec.resolve(traitCollection: traitCollection)
+            config.taskList.borderColor = borderColorSpec.color
         }
         if let checkmarkColorSpec {
-            config.taskList.checkmarkColor = checkmarkColorSpec.resolve(traitCollection: traitCollection)
+            config.taskList.checkmarkColor = checkmarkColorSpec.color
         }
         if let checkedTextColorSpec {
-            config.taskList.checkedTextColor = checkedTextColorSpec.resolve(traitCollection: traitCollection)
+            config.taskList.checkedTextColor = checkedTextColorSpec.color
         }
         if let checkboxSize { config.taskList.checkboxSize = checkboxSize }
         if let checkboxCornerRadius { config.taskList.checkboxCornerRadius = checkboxCornerRadius }

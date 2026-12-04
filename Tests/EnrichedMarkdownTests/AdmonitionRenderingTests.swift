@@ -207,10 +207,10 @@ final class AdmonitionRenderingTests: XCTestCase {
         }
         let resolved = MarkdownStyleConfiguration.resolve(layers: [.default, theme], traitCollection: .current)
 
-        // Theme colors resolve against the trait collection, so compare resolved values.
-        XCTAssertEqual(resolved.blockquote.admonitions[.tip]?.color, UIColor(Color.red).resolvedColor(with: .current))
+        // Theme colors stay dynamic until they draw, so compare them resolved.
+        XCTAssertEqual(resolved.blockquote.admonitions[.tip]?.color?.resolvedColor(with: .current), UIColor(Color.red).resolvedColor(with: .current))
         XCTAssertEqual(
-            resolved.blockquote.admonitions[.tip]?.backgroundColor,
+            resolved.blockquote.admonitions[.tip]?.backgroundColor?.resolvedColor(with: .current),
             UIColor(Color.yellow).resolvedColor(with: .current)
         )
         XCTAssertEqual(resolved.blockquote.admonitions[.note]?.color, config.blockquote.admonitions[.note]?.color)

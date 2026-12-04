@@ -59,18 +59,20 @@ final class TableThemingTests: XCTestCase {
     }
 
     func testDefaultThemeTableColorsAdaptToDarkMode() {
-        let light = MarkdownStyleConfiguration.resolve(
-            layers: [.default],
-            traitCollection: UITraitCollection(userInterfaceStyle: .light)
-        )
-        let dark = MarkdownStyleConfiguration.resolve(
-            layers: [.default],
-            traitCollection: UITraitCollection(userInterfaceStyle: .dark)
-        )
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+        let light = MarkdownStyleConfiguration.resolve(layers: [.default], traitCollection: lightTraits)
+        let dark = MarkdownStyleConfiguration.resolve(layers: [.default], traitCollection: darkTraits)
 
-        XCTAssertNotEqual(light.table.headerBackgroundColor, dark.table.headerBackgroundColor)
-        XCTAssertNotEqual(light.table.borderColor, dark.table.borderColor)
-        XCTAssertNotEqual(light.table.foregroundColor, dark.table.foregroundColor)
+        XCTAssertNotEqual(
+            light.table.headerBackgroundColor?.resolvedColor(with: lightTraits),
+            dark.table.headerBackgroundColor?.resolvedColor(with: darkTraits)
+        )
+        XCTAssertNotEqual(light.table.borderColor?.resolvedColor(with: lightTraits), dark.table.borderColor?.resolvedColor(with: darkTraits))
+        XCTAssertNotEqual(
+            light.table.foregroundColor?.resolvedColor(with: lightTraits),
+            dark.table.foregroundColor?.resolvedColor(with: darkTraits)
+        )
     }
 
     func testConfigDrivesAttachmentStyle() {
@@ -336,7 +338,7 @@ final class TableThemingTests: XCTestCase {
             ],
             traitCollection: .current
         )
-        XCTAssertEqual(config.table.borderColor, UIColor.systemRed.resolvedColor(with: .current))
+        XCTAssertEqual(config.table.borderColor?.resolvedColor(with: .current), UIColor.systemRed.resolvedColor(with: .current))
         XCTAssertEqual(config.table.borderWidth, 4)
     }
 
@@ -348,7 +350,7 @@ final class TableThemingTests: XCTestCase {
             ],
             traitCollection: .current
         )
-        XCTAssertEqual(config.table.borderColor, UIColor.systemBlue.resolvedColor(with: .current))
+        XCTAssertEqual(config.table.borderColor?.resolvedColor(with: .current), UIColor.systemBlue.resolvedColor(with: .current))
         XCTAssertEqual(config.table.borderWidth, 5)
     }
 
@@ -374,6 +376,6 @@ final class TableThemingTests: XCTestCase {
         let font = try XCTUnwrap(config.table.headerFont)
         XCTAssertEqual(font.pointSize, UIFont.preferredFont(forTextStyle: .caption1).pointSize)
         XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitBold))
-        XCTAssertEqual(config.table.headerTextColor, UIColor.tertiaryLabel.resolvedColor(with: .current))
+        XCTAssertEqual(config.table.headerTextColor?.resolvedColor(with: .current), UIColor.tertiaryLabel.resolvedColor(with: .current))
     }
 }

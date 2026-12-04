@@ -38,7 +38,7 @@ final class DeprecatedAPITests: XCTestCase {
         XCTAssertEqual(config.table.alignment, TableAlignment.trailing)
         XCTAssertEqual(config.taskList.checkboxCornerRadius, 2)
         XCTAssertEqual(config.list.marginLeading, 30)
-        XCTAssertEqual(config.thematicBreak.color, UIColor.systemRed.resolvedColor(with: .current))
+        XCTAssertEqual(config.thematicBreak.color?.resolvedColor(with: .current), UIColor.systemRed.resolvedColor(with: .current))
         XCTAssertNotNil(config.spoiler.color)
     }
 
@@ -48,7 +48,7 @@ final class DeprecatedAPITests: XCTestCase {
             Table().cellPaddingHorizontal(11).cellPaddingVertical(7)
             Spoiler().particleDensity(3).particleSpeed(4).solidBorderRadius(5)
         }
-        XCTAssertEqual(config.codeBlock.borderColor, UIColor.systemRed.resolvedColor(with: .current))
+        XCTAssertEqual(config.codeBlock.borderColor?.resolvedColor(with: .current), UIColor.systemRed.resolvedColor(with: .current))
         XCTAssertEqual(config.codeBlock.borderWidth, 2)
         XCTAssertEqual(config.table.cellPaddingHorizontal, 11)
         XCTAssertEqual(config.table.cellPaddingVertical, 7)
@@ -67,7 +67,7 @@ final class DeprecatedAPITests: XCTestCase {
         XCTAssertEqual(config.heading1.font?.pointSize, 30)
         XCTAssertEqual(config.heading2.font?.familyName, "Helvetica")
         XCTAssertEqual(config.table.headerFont?.pointSize, 13)
-        XCTAssertEqual(config.table.headerTextColor, UIColor.systemRed.resolvedColor(with: .current))
+        XCTAssertEqual(config.table.headerTextColor?.resolvedColor(with: .current), UIColor.systemRed.resolvedColor(with: .current))
         let legacy: MarkdownStyleConfig = MarkdownStyleConfiguration.baseline()
         let rendered = MarkdownRenderer.render("x", config: legacy, flags: .commonMark)
         XCTAssertEqual(rendered.string.trimmingCharacters(in: .whitespacesAndNewlines), "x")

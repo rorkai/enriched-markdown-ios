@@ -41,7 +41,7 @@ public struct ThematicBreak: MarkdownThemeContent {
 
     public func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         if let colorSpec {
-            config.thematicBreak.color = colorSpec.resolve(traitCollection: traitCollection)
+            config.thematicBreak.color = colorSpec.color
         }
         if let height { config.thematicBreak.height = height }
         if let marginTop { config.thematicBreak.marginTop = marginTop }

@@ -49,7 +49,8 @@ package struct LaTeXRenderPlugin: MarkdownRenderPlugin {
                 typeset: typeset,
                 blockStyle: config.mathBlock,
                 inlineStyle: config.inlineMath,
-                accessibilityLabel: accessibilityLabel
+                accessibilityLabel: accessibilityLabel,
+                traitCollection: UITraitCollection(userInterfaceStyle: config.userInterfaceStyle)
             )
         default:
             return nil

@@ -125,7 +125,10 @@ final class MathThemingTests: XCTestCase {
         let config = MarkdownStyleConfiguration.baseline()
         let rendered = render("$$E=mc^2$$", config: config)
 
-        XCTAssertEqual(typesetCalls, [TypesetCall(fontSize: paragraphFontSize(in: config), color: config.paragraph.foregroundColor!)])
+        XCTAssertEqual(typesetCalls, [TypesetCall(
+            fontSize: paragraphFontSize(in: config),
+            color: config.paragraph.foregroundColor!.resolvedColor(with: UITraitCollection(userInterfaceStyle: config.userInterfaceStyle))
+        )])
         XCTAssertEqual(mathAttachments(in: rendered).first?.panel, MathPanelStyle())
     }
 

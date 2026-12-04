@@ -131,16 +131,16 @@ public struct Table: MarkdownThemeElement, BorderThemeElement {
 
     private func applyColors(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         if let headerForegroundColorSpec {
-            config.table.headerTextColor = headerForegroundColorSpec.resolve(traitCollection: traitCollection)
+            config.table.headerTextColor = headerForegroundColorSpec.color
         }
         if let headerBackgroundColorSpec {
-            config.table.headerBackgroundColor = headerBackgroundColorSpec.resolve(traitCollection: traitCollection)
+            config.table.headerBackgroundColor = headerBackgroundColorSpec.color
         }
         if let rowEvenBackgroundColorSpec {
-            config.table.rowEvenBackgroundColor = rowEvenBackgroundColorSpec.resolve(traitCollection: traitCollection)
+            config.table.rowEvenBackgroundColor = rowEvenBackgroundColorSpec.color
         }
         if let rowOddBackgroundColorSpec {
-            config.table.rowOddBackgroundColor = rowOddBackgroundColorSpec.resolve(traitCollection: traitCollection)
+            config.table.rowOddBackgroundColor = rowOddBackgroundColorSpec.color
         }
         applyBorder(color: &config.table.borderColor, width: &config.table.borderWidth, traitCollection: traitCollection)
     }
