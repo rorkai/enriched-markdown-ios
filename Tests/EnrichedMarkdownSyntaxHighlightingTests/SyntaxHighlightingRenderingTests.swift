@@ -125,7 +125,8 @@ final class SyntaxHighlightingRenderingTests: XCTestCase {
         let rendered = MarkdownRenderer.renderSyntaxHighlighted(python, config: config)
 
         XCTAssertEqual(hex(rendered.foregroundColor(of: "def")), 0xFF00FF)
-        XCTAssertEqual(rendered.foregroundColor(of: "+")?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)), UIColor.secondaryLabel.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        XCTAssertEqual(rendered.foregroundColor(of: "+")?.resolvedColor(with: light), UIColor.secondaryLabel.resolvedColor(with: light))
         XCTAssertEqual(rendered.foregroundColor(of: "1"), config.syntaxHighlight.colors[.number], "the default palette still applies")
     }
 
