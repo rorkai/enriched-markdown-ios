@@ -51,6 +51,12 @@ final class MarkdownRenderStore: ObservableObject {
     /// that schedule already moved the tracked source on.
     private var renderedInputs: MarkdownRenderInputs?
 
+    /// The inputs of the render in flight, or nil when none is. A checkbox
+    /// toggle drops that render so it cannot revert the toggle, and then
+    /// schedules these inputs again, so a newer style such as the other
+    /// appearance still lands.
+    private var pendingInputs: MarkdownRenderInputs?
+
     /// The caller's markdown as last scheduled. A schedule for the same base
     /// re-renders `currentMarkdown` instead — toggles survive style/flag
     /// re-renders — while a new base always wins.
@@ -79,6 +85,7 @@ final class MarkdownRenderStore: ObservableObject {
             attributedText = NSAttributedString()
             source = nil
             renderedInputs = nil
+            pendingInputs = nil
             baseMarkdown = nil
             currentMarkdown = nil
             revealedSpoilers = []
@@ -87,6 +94,7 @@ final class MarkdownRenderStore: ObservableObject {
         if inputs == renderedInputs, markdown == baseMarkdown {
             // Drops a render for other inputs that this one has superseded.
             coordinator.invalidate()
+            pendingInputs = nil
             return
         }
         let resolved = markdown == baseMarkdown ? (currentMarkdown ?? markdown) : markdown
@@ -98,6 +106,7 @@ final class MarkdownRenderStore: ObservableObject {
         let plugins = inputs.plugins.values
         // render adjusts the options itself; the source keeps the adjusted ones for copying.
         let effectiveOptions = MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
+        pendingInputs = inputs
 
         coordinator.scheduleRender {
             MarkdownRenderer.render(
@@ -116,6 +125,7 @@ final class MarkdownRenderStore: ObservableObject {
             attributedText = SpoilerInteraction.revealing(in: result, ordinals: revealedSpoilers) ?? result
             source = RenderedSource(markdown: resolved, options: effectiveOptions)
             renderedInputs = inputs
+            pendingInputs = nil
         }
     }
 
@@ -145,6 +155,7 @@ final class MarkdownRenderStore: ObservableObject {
             options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
         )
         renderedInputs = inputs
+        pendingInputs = nil
         baseMarkdown = inputs.markdown
         currentMarkdown = inputs.markdown
         revealedSpoilers = []
@@ -163,7 +174,8 @@ final class MarkdownRenderStore: ObservableObject {
 
     /// Flips one task item's checked state in place: rendered text and
     /// tracked source, no re-parse. Drops any in-flight render so a stale
-    /// result can't revert the toggle.
+    /// result can't revert the toggle, then schedules its inputs again over
+    /// the toggled source, so a style change it carried is not lost.
     func applyTaskListToggle(index: Int, checked: Bool, config: MarkdownStyleConfiguration) {
         guard let toggled = TaskListInteraction.togglingItem(
             in: attributedText,
@@ -182,10 +194,15 @@ final class MarkdownRenderStore: ObservableObject {
                 source = RenderedSource(markdown: updatedSource, options: options)
             }
         }
+        if let pending = pendingInputs {
+            pendingInputs = nil
+            schedule(pending)
+        }
     }
 
     func invalidate() {
         coordinator.invalidate()
+        pendingInputs = nil
     }
 
     private func isBlank(_ markdown: String) -> Bool {
