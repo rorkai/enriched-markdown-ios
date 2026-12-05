@@ -153,11 +153,13 @@ enum ThemeResolver {
 
     static func traitCollection(
         colorScheme: ColorScheme,
-        dynamicTypeSize: DynamicTypeSize
+        dynamicTypeSize: DynamicTypeSize,
+        contrast: ColorSchemeContrast = .standard
     ) -> UITraitCollection {
         let interfaceStyle: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         let overrides = UITraitCollection(traitsFrom: [
             UITraitCollection(userInterfaceStyle: interfaceStyle),
+            UITraitCollection(accessibilityContrast: contrast == .increased ? .high : .normal),
             UITraitCollection(preferredContentSizeCategory: uiContentSizeCategory(from: dynamicTypeSize))
         ])
         return UITraitCollection(traitsFrom: [UITraitCollection.current, overrides])

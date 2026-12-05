@@ -51,11 +51,10 @@ final class MathRenderer: NodeRenderer {
         var attributes = context.getTextAttributes()
         let font = attributes[.font] as? UIFont ?? UIFont.preferredFont(forTextStyle: .body)
         let fontSize = (isBlock ? blockStyle.fontSize : nil) ?? font.pointSize
-        let color = ((isBlock ? blockStyle.foregroundColor : inlineStyle.foregroundColor)
-            ?? attributes[.foregroundColor] as? UIColor ?? UIColor.label)
-            .resolvedColor(with: traitCollection)
+        let color = (isBlock ? blockStyle.foregroundColor : inlineStyle.foregroundColor)
+            ?? attributes[.foregroundColor] as? UIColor ?? UIColor.label
 
-        guard let result = typeset(latex, isDisplay, fontSize, color) else {
+        guard let result = typeset(latex, isDisplay, fontSize, color.resolvedColor(with: traitCollection)) else {
             let delimiter = MathAttachment.delimiter(isDisplay: isDisplay)
             attributes[.font] = font.withSize(fontSize)
             attributes[.foregroundColor] = color

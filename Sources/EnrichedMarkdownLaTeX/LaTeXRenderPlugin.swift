@@ -50,7 +50,7 @@ package struct LaTeXRenderPlugin: MarkdownRenderPlugin {
                 blockStyle: config.mathBlock,
                 inlineStyle: config.inlineMath,
                 accessibilityLabel: accessibilityLabel,
-                traitCollection: UITraitCollection(userInterfaceStyle: config.userInterfaceStyle)
+                traitCollection: config.renderTraits
             )
         default:
             return nil

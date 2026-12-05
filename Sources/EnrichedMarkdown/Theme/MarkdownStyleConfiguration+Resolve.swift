@@ -7,6 +7,7 @@ extension MarkdownStyleConfiguration {
     ) -> MarkdownStyleConfiguration {
         var config = MarkdownStyleConfiguration()
         config.userInterfaceStyle = traitCollection.userInterfaceStyle
+        config.accessibilityContrast = traitCollection.accessibilityContrast
         config.preferredContentSizeCategory = traitCollection.preferredContentSizeCategory
         for layer in layers {
             layer.apply(to: &config, traitCollection: traitCollection)

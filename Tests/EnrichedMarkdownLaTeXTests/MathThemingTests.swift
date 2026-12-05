@@ -121,13 +121,32 @@ final class MathThemingTests: XCTestCase {
         XCTAssertEqual(attachment?.panel?.backgroundColor, config.mathBlock.backgroundColor)
     }
 
+    func testMathInkFollowsTheContrastOfTheText() {
+        let ink = UIColor { $0.accessibilityContrast == .high ? .red : .blue }
+        let traits = UITraitCollection(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: .dark),
+            UITraitCollection(accessibilityContrast: .high)
+        ])
+        let config = MarkdownStyleConfiguration.resolve(
+            layers: [.default, MarkdownTheme { Paragraph().foregroundStyle(Color(ink)) }],
+            traitCollection: traits
+        )
+
+        _ = render("$x$", config: config)
+        let fallback = render("$x$", config: config, typesets: false)
+
+        XCTAssertEqual(typesetCalls.first?.color, .red)
+        let fallbackInk = fallback.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
+        XCTAssertEqual(fallbackInk?.resolvedColor(with: UITraitCollection(accessibilityContrast: .normal)), .blue)
+    }
+
     func testBlockMathWithoutThemeInheritsParagraph() {
         let config = MarkdownStyleConfiguration.baseline()
         let rendered = render("$$E=mc^2$$", config: config)
 
         XCTAssertEqual(typesetCalls, [TypesetCall(
             fontSize: paragraphFontSize(in: config),
-            color: config.paragraph.foregroundColor!.resolvedColor(with: UITraitCollection(userInterfaceStyle: config.userInterfaceStyle))
+            color: config.paragraph.foregroundColor!.resolvedColor(with: config.renderTraits)
         )])
         XCTAssertEqual(mathAttachments(in: rendered).first?.panel, MathPanelStyle())
     }
