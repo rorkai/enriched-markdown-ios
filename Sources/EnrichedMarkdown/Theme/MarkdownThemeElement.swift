@@ -165,7 +165,7 @@ public extension MarkdownThemeElement {
             )
         }
         if let foregroundColorSpec {
-            style.foregroundColor = foregroundColorSpec.resolve(traitCollection: traitCollection)
+            style.foregroundColor = foregroundColorSpec.color
         }
         if let marginTop { style.marginTop = marginTop }
         if let marginBottom { style.marginBottom = marginBottom }

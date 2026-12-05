@@ -26,11 +26,7 @@ final class HighlightRenderer: NodeRenderer {
             }
         }
 
-        let blockColor = context.getBlockStyle()?.color ?? UIColor.label
-        if let highlightColor = RenderContext.calculateStrongColor(
-            configColor: config.highlight.foregroundColor,
-            blockColor: blockColor
-        ) {
+        if let highlightColor = config.highlight.foregroundColor {
             RenderContext.applyForegroundColor(highlightColor, to: output, in: range)
         }
     }

@@ -143,6 +143,39 @@ final class RendererTests: XCTestCase {
         XCTAssertEqual(FontHelpers.ensureItalic(bold)?.fontName, "Montserrat-BoldItalic")
     }
 
+    /// A color the theme gives Strong wins over Emphasis in either nesting and
+    /// in either appearance, even where it matches the paragraph color in
+    /// only one of them.
+    func testStrongColorWinsOverEmphasisInBothAppearances() throws {
+        var customConfig = config!
+        customConfig.paragraph.foregroundColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
+        customConfig.strong.foregroundColor = UIColor { $0.userInterfaceStyle == .dark ? .systemRed : .black }
+        customConfig.emphasis.foregroundColor = .systemBlue
+        let strong = try XCTUnwrap(customConfig.strong.foregroundColor)
+
+        for markdown in ["**outer *inner* outer**", "*outer **inner** outer*"] {
+            let result = MarkdownRenderer.render(markdown, config: customConfig)
+            let inner = (result.string as NSString).range(of: "inner")
+            let color = try XCTUnwrap(result.attribute(.foregroundColor, at: inner.location, effectiveRange: nil) as? UIColor)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                XCTAssertEqual(color.resolvedColor(with: traits), strong.resolvedColor(with: traits), "\(markdown) in \(style)")
+            }
+        }
+    }
+
+    func testStrongColorWinsOverEmphasisWhenItIsTheParagraphColor() throws {
+        var customConfig = config!
+        customConfig.paragraph.foregroundColor = .label
+        customConfig.strong.foregroundColor = .label
+        customConfig.emphasis.foregroundColor = .systemBlue
+
+        let result = MarkdownRenderer.render("*outer **inner** outer*", config: customConfig)
+
+        let inner = (result.string as NSString).range(of: "inner")
+        XCTAssertEqual(result.attribute(.foregroundColor, at: inner.location, effectiveRange: nil) as? UIColor, .label)
+    }
+
     func testThemeOverrideAppliesStrongColor() {
         var customConfig = config!
         customConfig.strong.foregroundColor = .systemRed

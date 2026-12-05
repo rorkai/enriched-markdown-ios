@@ -19,12 +19,16 @@ final class MathRenderer: NodeRenderer {
     private let panel: MathPanelStyle
     /// Produces the attachment's VoiceOver label from the source.
     private let accessibilityLabel: (String) -> String
+    /// The traits the formula's color resolves against before it is
+    /// rasterized, since a rasterized formula cannot follow the appearance.
+    private let traitCollection: UITraitCollection
 
     init(
         typeset: @escaping Typeset,
         blockStyle: MathBlockStyle,
         inlineStyle: InlineMathStyle,
-        accessibilityLabel: @escaping (String) -> String
+        accessibilityLabel: @escaping (String) -> String,
+        traitCollection: UITraitCollection
     ) {
         self.typeset = typeset
         self.blockStyle = blockStyle
@@ -35,6 +39,7 @@ final class MathRenderer: NodeRenderer {
             textAlignment: blockStyle.textAlignment ?? .natural
         )
         self.accessibilityLabel = accessibilityLabel
+        self.traitCollection = traitCollection
     }
 
     func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
@@ -49,7 +54,7 @@ final class MathRenderer: NodeRenderer {
         let color = (isBlock ? blockStyle.foregroundColor : inlineStyle.foregroundColor)
             ?? attributes[.foregroundColor] as? UIColor ?? UIColor.label
 
-        guard let result = typeset(latex, isDisplay, fontSize, color) else {
+        guard let result = typeset(latex, isDisplay, fontSize, color.resolvedColor(with: traitCollection)) else {
             let delimiter = MathAttachment.delimiter(isDisplay: isDisplay)
             attributes[.font] = font.withSize(fontSize)
             attributes[.foregroundColor] = color

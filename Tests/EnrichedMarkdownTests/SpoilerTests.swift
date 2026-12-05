@@ -265,6 +265,36 @@ final class SpoilerTests: XCTestCase {
         XCTAssertEqual(solid.layer.cornerRadius, 9)
     }
 
+    /// The dots take the theme color for the appearance the overlay shows in,
+    /// including after that appearance changes under it.
+    @MainActor
+    func testParticleColorFollowsTheAppearance() throws {
+        let ink = UIColor { $0.userInterfaceStyle == .dark ? .systemRed : .systemBlue }
+        var style = SpoilerStyle()
+        style.color = ink
+        let overlay = ParticleSpoilerOverlayProvider.particles
+            .makeOverlay(charRange: NSRange(location: 0, length: 1), style: style)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        window.overrideUserInterfaceStyle = .light
+        overlay.frame = CGRect(x: 0, y: 0, width: 120, height: 20)
+        window.addSubview(overlay)
+        window.isHidden = false
+        overlay.layoutIfNeeded()
+
+        func dotColors() throws -> [CGColor] {
+            let emitter = try XCTUnwrap(overlay.layer.sublayers?.compactMap { $0 as? CAEmitterLayer }.first)
+            return try XCTUnwrap(emitter.emitterCells).compactMap(\.color)
+        }
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        XCTAssertEqual(try dotColors(), [ink.resolvedColor(with: light).cgColor, ink.resolvedColor(with: light).cgColor])
+
+        window.overrideUserInterfaceStyle = .dark
+        overlay.layoutIfNeeded()
+
+        XCTAssertEqual(try dotColors(), [ink.resolvedColor(with: dark).cgColor, ink.resolvedColor(with: dark).cgColor])
+    }
+
     /// A layout that only shifts the segments, here a taller top inset, keeps
     /// every overlay and moves it; an effect's state survives.
     @MainActor

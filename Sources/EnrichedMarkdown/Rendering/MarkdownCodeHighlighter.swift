@@ -67,11 +67,7 @@ package struct CodeHighlightingPlugin: MarkdownRenderPlugin, Equatable {
         config: MarkdownStyleConfiguration
     ) {
         let code = (output.string as NSString).substring(with: range)
-        let traitCollection = UITraitCollection(traitsFrom: [
-            UITraitCollection(userInterfaceStyle: config.userInterfaceStyle),
-            UITraitCollection(preferredContentSizeCategory: config.preferredContentSizeCategory)
-        ])
-        let highlights = highlighter.highlights(in: code, language: language, config: config, traitCollection: traitCollection)
+        let highlights = highlighter.highlights(in: code, language: language, config: config, traitCollection: config.renderTraits)
         for highlight in highlights {
             let location = highlight.range.location
             let length = highlight.range.length

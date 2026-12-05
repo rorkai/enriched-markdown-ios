@@ -29,7 +29,7 @@ public extension BackgroundThemeElement {
 
     func applyBackgroundColor(to color: inout UIColor?, traitCollection: UITraitCollection) {
         if let backgroundColorSpec {
-            color = backgroundColorSpec.resolve(traitCollection: traitCollection)
+            color = backgroundColorSpec.color
         }
     }
 }

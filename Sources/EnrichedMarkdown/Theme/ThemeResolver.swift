@@ -48,6 +48,36 @@ public enum ThemeColorSpec: Equatable, Sendable {
         case tint
     }
 
+    /// The color as UIKit draws it, which follows the appearance of the view
+    /// that draws it.
+    ///
+    /// Rendered text and the views that draw blocks keep this color, so each
+    /// draw resolves it against the traits of the view on screen. Text from a
+    /// render made for the other appearance then still draws in the right
+    /// colors.
+    package var color: UIColor {
+        switch self {
+        case let .semantic(semantic):
+            switch semantic {
+            case .primary:
+                return .label
+            case .secondary:
+                return .secondaryLabel
+            case .tint:
+                return .tintColor
+            case .tertiary:
+                return .tertiaryLabel
+            case .quaternary:
+                return .quaternaryLabel
+            }
+        case let .uiColor(color):
+            return color
+        }
+    }
+
+    /// The color resolved for `traitCollection`, for content that bakes the
+    /// color in, such as a rasterized formula, and so cannot follow the
+    /// appearance on its own.
     package func resolve(traitCollection: UITraitCollection) -> UIColor {
         switch self {
         case let .semantic(semantic):
@@ -123,11 +153,13 @@ enum ThemeResolver {
 
     static func traitCollection(
         colorScheme: ColorScheme,
-        dynamicTypeSize: DynamicTypeSize
+        dynamicTypeSize: DynamicTypeSize,
+        contrast: ColorSchemeContrast = .standard
     ) -> UITraitCollection {
         let interfaceStyle: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         let overrides = UITraitCollection(traitsFrom: [
             UITraitCollection(userInterfaceStyle: interfaceStyle),
+            UITraitCollection(accessibilityContrast: contrast == .increased ? .high : .normal),
             UITraitCollection(preferredContentSizeCategory: uiContentSizeCategory(from: dynamicTypeSize))
         ])
         return UITraitCollection(traitsFrom: [UITraitCollection.current, overrides])

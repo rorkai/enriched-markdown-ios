@@ -125,7 +125,8 @@ final class SyntaxHighlightingRenderingTests: XCTestCase {
         let rendered = MarkdownRenderer.renderSyntaxHighlighted(python, config: config)
 
         XCTAssertEqual(hex(rendered.foregroundColor(of: "def")), 0xFF00FF)
-        XCTAssertEqual(rendered.foregroundColor(of: "+"), UIColor.secondaryLabel.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        XCTAssertEqual(rendered.foregroundColor(of: "+")?.resolvedColor(with: light), UIColor.secondaryLabel.resolvedColor(with: light))
         XCTAssertEqual(rendered.foregroundColor(of: "1"), config.syntaxHighlight.colors[.number], "the default palette still applies")
     }
 
@@ -144,7 +145,7 @@ final class SyntaxHighlightingRenderingTests: XCTestCase {
 
         XCTAssertEqual(hex(config.syntaxHighlight.colors[.keyword]), 0xFF0000)
         XCTAssertEqual(
-            config.syntaxHighlight.colors[.comment],
+            config.syntaxHighlight.colors[.comment]?.resolvedColor(with: .current),
             UIColor.secondaryLabel.resolvedColor(with: .current)
         )
         XCTAssertNotNil(config.syntaxHighlight.colors[.string])
@@ -152,8 +153,10 @@ final class SyntaxHighlightingRenderingTests: XCTestCase {
     }
 
     func testDefaultPaletteFollowsTheColorScheme() {
-        let light = highlightingConfig(style: .light).syntaxHighlight.colors
-        let dark = highlightingConfig(style: .dark).syntaxHighlight.colors
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+        let light = highlightingConfig(style: .light).syntaxHighlight.colors.mapValues { $0.resolvedColor(with: lightTraits) }
+        let dark = highlightingConfig(style: .dark).syntaxHighlight.colors.mapValues { $0.resolvedColor(with: darkTraits) }
 
         XCTAssertEqual(hex(light[.keyword]), 0xCF222E)
         XCTAssertEqual(hex(light[.string]), 0x0A3069)

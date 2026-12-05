@@ -28,12 +28,12 @@ final class ThemeResolutionTests: XCTestCase {
 
         XCTAssertEqual(config.paragraph.font?.pointSize, 18)
         XCTAssertEqual(
-            config.paragraph.foregroundColor,
+            config.paragraph.foregroundColor?.resolvedColor(with: traitCollection),
             UIColor.label.resolvedColor(with: traitCollection)
         )
         XCTAssertEqual(config.heading1.font?.pointSize, 40)
         XCTAssertEqual(
-            config.heading1.foregroundColor,
+            config.heading1.foregroundColor?.resolvedColor(with: traitCollection),
             UIColor.tintColor.resolvedColor(with: traitCollection)
         )
     }

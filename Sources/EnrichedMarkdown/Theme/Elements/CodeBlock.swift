@@ -55,7 +55,7 @@ public struct CodeBlock: MarkdownThemeElement, BackgroundThemeElement, BorderThe
         if let padding { config.codeBlock.padding = padding }
         if let cornerRadius { config.codeBlock.cornerRadius = cornerRadius }
         if let headerForegroundColorSpec {
-            config.codeBlock.headerForegroundColor = headerForegroundColorSpec.resolve(traitCollection: traitCollection)
+            config.codeBlock.headerForegroundColor = headerForegroundColorSpec.color
         }
     }
 }

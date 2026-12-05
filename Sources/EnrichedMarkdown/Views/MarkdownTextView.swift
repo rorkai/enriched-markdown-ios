@@ -268,11 +268,10 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
             length: min(selectedRange.length, attributedText.length - selectedRange.location)
         )
         let plain = Self.plainText(of: attributedText, in: clamped)
-        let html = MarkdownHTMLGenerator.generateHTML(
-            from: attributedText,
-            in: clamped,
-            config: styleConfig
-        )
+        var html = ""
+        traitCollection.performAsCurrent {
+            html = MarkdownHTMLGenerator.generateHTML(from: attributedText, in: clamped, config: styleConfig)
+        }
         pasteboard.items = [[
             "public.utf8-plain-text": plain,
             "public.html": html

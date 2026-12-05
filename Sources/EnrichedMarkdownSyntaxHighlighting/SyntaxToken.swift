@@ -25,7 +25,7 @@ public struct SyntaxToken: MarkdownThemeContent {
     public func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         guard let foregroundColorSpec else { return }
 
-        config.syntaxHighlight.colors[type] = foregroundColorSpec.resolve(traitCollection: traitCollection)
+        config.syntaxHighlight.colors[type] = foregroundColorSpec.color
     }
 }
 

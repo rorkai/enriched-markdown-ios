@@ -352,6 +352,26 @@ final class MarkdownTextViewCopyTests: XCTestCase {
         XCTAssertTrue((item?["public.html"] as? String)?.contains("<strong>bold</strong>") == true)
     }
 
+    /// The copied HTML carries the colors the reader sees, so a dark text
+    /// view copies its dark colors whatever appearance the app is in.
+    @MainActor
+    func testCopyUsesTheColorsOfTheTextViewsAppearance() {
+        config.paragraph.foregroundColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
+        let textView = makeTextView(markdown: "plain")
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
+        window.addSubview(textView)
+        textView.selectedRange = NSRange(location: 0, length: textView.attributedText.length)
+
+        for (style, color) in [(UIUserInterfaceStyle.dark, "#FFFFFF"), (.light, "#000000")] {
+            window.overrideUserInterfaceStyle = style
+            window.layoutIfNeeded()
+            textView.copy(nil)
+
+            let html = pasteboard.items.first?["public.html"] as? String
+            XCTAssertTrue(html?.contains("color: \(color);") == true, "\(style): \(html ?? "no HTML")")
+        }
+    }
+
     func testCopyMarksHTMLWithTheFirstSelectedParagraphDirection() {
         let textView = makeTextView(markdown: "مرحبا\n\nHello")
         textView.selectedRange = NSRange(location: 0, length: textView.attributedText.length)

@@ -27,7 +27,7 @@ public struct Admonition: BackgroundThemeElement {
     public func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         var style = config.blockquote.admonitions[type] ?? AdmonitionStyle()
         if let foregroundColorSpec {
-            style.color = foregroundColorSpec.resolve(traitCollection: traitCollection)
+            style.color = foregroundColorSpec.color
         }
         applyBackgroundColor(to: &style.backgroundColor, traitCollection: traitCollection)
         config.blockquote.admonitions[type] = style

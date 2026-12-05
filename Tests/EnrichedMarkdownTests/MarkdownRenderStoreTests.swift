@@ -59,6 +59,27 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(store.source?.markdown, "- [x] first")
     }
 
+    func testToggleKeepsTheStyleOfTheRenderItDrops() {
+        let store = MarkdownRenderStore()
+        let inputs = MarkdownRenderInputs(markdown: "- [ ] first\n- [ ] second", config: config)
+        render(store, inputs)
+        var restyled = inputs
+        restyled.config.list.foregroundColor = .systemRed
+
+        store.schedule(restyled)
+        store.applyTaskListToggle(index: 1, checked: true, config: restyled.config)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [ ] first\n- [x] second")
+        let text = store.attributedText.string as NSString
+        let color = store.attributedText.attribute(
+            .foregroundColor,
+            at: text.range(of: "first").location,
+            effectiveRange: nil
+        ) as? UIColor
+        XCTAssertEqual(color, .systemRed)
+    }
+
     func testFirstFrameRendersInPlaceAndSkipsTheScheduleThatFollows() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)

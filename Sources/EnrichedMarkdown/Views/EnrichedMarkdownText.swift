@@ -8,6 +8,7 @@ public struct EnrichedMarkdownText: View {
     @Environment(\.markdownThemeLayers) private var themeLayers
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.openURL) private var openURL
     @Environment(\.markdownLinkPressHandler) private var onLinkPress
     @Environment(\.markdownLinkLongPressHandler) private var onLinkLongPress
@@ -46,7 +47,8 @@ public struct EnrichedMarkdownText: View {
     private var styleConfig: MarkdownStyleConfiguration {
         let traitCollection = ThemeResolver.traitCollection(
             colorScheme: colorScheme,
-            dynamicTypeSize: dynamicTypeSize
+            dynamicTypeSize: dynamicTypeSize,
+            contrast: colorSchemeContrast
         )
         // Plugin defaults go above `MarkdownTheme.default` (the environment's
         // first layer) and below the app's themes.

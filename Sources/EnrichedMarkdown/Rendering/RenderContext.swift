@@ -142,11 +142,4 @@ package final class RenderContext {
         guard length > 0 else { return NSRange(location: start, length: 0) }
         return NSRange(location: start, length: length)
     }
-
-    static func calculateStrongColor(configColor: UIColor?, blockColor: UIColor) -> UIColor? {
-        guard let configColor, !configColor.isEqual(blockColor) else {
-            return nil
-        }
-        return configColor
-    }
 }

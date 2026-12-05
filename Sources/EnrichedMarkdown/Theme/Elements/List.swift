@@ -73,10 +73,10 @@ public struct List: MarkdownThemeElement {
     public func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         applyTextStyle(to: &config.list, traitCollection: traitCollection)
         if let bulletColorSpec {
-            config.list.bulletColor = bulletColorSpec.resolve(traitCollection: traitCollection)
+            config.list.bulletColor = bulletColorSpec.color
         }
         if let markerColorSpec {
-            config.list.markerColor = markerColorSpec.resolve(traitCollection: traitCollection)
+            config.list.markerColor = markerColorSpec.color
         }
         if let marginLeading { config.list.marginLeading = marginLeading }
         if let gapWidth { config.list.gapWidth = gapWidth }
