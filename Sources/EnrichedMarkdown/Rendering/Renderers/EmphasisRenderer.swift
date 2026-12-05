@@ -19,12 +19,8 @@ final class EmphasisRenderer: NodeRenderer {
         output.addAttribute(MarkdownAttribute.emphasis, value: true, range: range)
 
         let blockStyle = context.getBlockStyle()
-        let blockColor = blockStyle?.color ?? UIColor.label
         let emphasisColor = config.emphasis.foregroundColor
-        let strongColorToPreserve = RenderContext.calculateStrongColor(
-            configColor: config.strong.foregroundColor,
-            blockColor: blockColor
-        )
+        let strongHasColor = config.strong.foregroundColor != nil
 
         output.enumerateAttributes(in: range, options: []) { attributes, subrange, _ in
             let currentFont = (attributes[.font] as? UIFont) ?? FontHelpers.cachedFont(from: blockStyle)
@@ -37,9 +33,9 @@ final class EmphasisRenderer: NodeRenderer {
             if let emphasisColor {
                 let currentColor = attributes[.foregroundColor] as? UIColor
                 let isLink = attributes[.link] != nil
-                let isStrongColor = strongColorToPreserve.map { currentColor?.isEqual($0) == true } ?? false
+                let isColoredStrong = strongHasColor && attributes[MarkdownAttribute.strong] != nil
 
-                if !isLink, !isStrongColor, !RenderContext.shouldPreserveColors(attributes) {
+                if !isLink, !isColoredStrong, !RenderContext.shouldPreserveColors(attributes) {
                     if currentColor != emphasisColor {
                         output.addAttribute(.foregroundColor, value: emphasisColor, range: subrange)
                     }

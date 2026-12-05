@@ -19,11 +19,7 @@ final class StrongRenderer: NodeRenderer {
         output.addAttribute(MarkdownAttribute.strong, value: true, range: range)
 
         let blockStyle = context.getBlockStyle()
-        let blockColor = blockStyle?.color ?? UIColor.label
-        let strongColor = RenderContext.calculateStrongColor(
-            configColor: config.strong.foregroundColor,
-            blockColor: blockColor
-        )
+        let strongColor = config.strong.foregroundColor
 
         output.enumerateAttributes(in: range, options: []) { attributes, subrange, _ in
             let currentFont = (attributes[.font] as? UIFont) ?? FontHelpers.cachedFont(from: blockStyle)
