@@ -31,7 +31,7 @@ public struct Spoiler: BackgroundThemeElement {
 
     public func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
         if let colorSpec {
-            config.spoiler.color = colorSpec.resolve(traitCollection: traitCollection)
+            config.spoiler.color = colorSpec.color
         }
         applyBackgroundColor(to: &config.spoiler.backgroundColor, traitCollection: traitCollection)
         if let particleDensity { config.spoiler.particleDensity = particleDensity }

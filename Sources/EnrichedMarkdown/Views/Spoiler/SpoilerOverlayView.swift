@@ -179,6 +179,18 @@ final class ParticleSpoilerOverlayView: SpoilerOverlayView {
         emitterLayer.emitterSize = bounds.size
     }
 
+    /// The dots are CGColors, which do not follow appearance changes on their own.
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard let emitterLayer,
+              traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection)
+        else { return }
+        for cell in emitterLayer.emitterCells ?? [] {
+            guard let name = cell.name else { continue }
+            emitterLayer.setValue(dotColor, forKeyPath: "emitterCells.\(name).color")
+        }
+    }
+
     override func animateReveal(completion: @escaping () -> Void) {
         burstParticles()
         super.animateReveal(completion: completion)
@@ -200,11 +212,15 @@ final class ParticleSpoilerOverlayView: SpoilerOverlayView {
         }
     }
 
+    private var dotColor: CGColor {
+        (style.color ?? .secondaryLabel).resolvedColor(with: traitCollection).cgColor
+    }
+
     private func makeCell(_ spec: Cell, area: CGFloat) -> CAEmitterCell {
         let cell = CAEmitterCell()
         cell.name = spec.name
         cell.contents = Self.dotImage
-        cell.color = (style.color ?? .secondaryLabel).cgColor
+        cell.color = dotColor
         cell.birthRate = Float(max(spec.birthRateMin, area * spec.birthRatePerArea * density / Self.defaultDensity))
         cell.lifetime = spec.lifetime
         cell.lifetimeRange = spec.lifetime * 0.3
