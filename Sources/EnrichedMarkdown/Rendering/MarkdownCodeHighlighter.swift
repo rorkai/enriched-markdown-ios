@@ -12,8 +12,7 @@ public protocol MarkdownCodeHighlighter: Equatable, Sendable {
     /// The colored ranges of `code`. Ranges are UTF-16 offsets into `code`,
     /// and a later range wins where two overlap. A range outside `code` or
     /// with a negative length is dropped. Text no range covers keeps
-    /// the `CodeBlock()` color, and only the color changes, so a highlighted
-    /// block measures exactly like a plain one.
+    /// the `CodeBlock()` color, and only the color changes.
     ///
     /// - Parameters:
     ///   - code: The block's text without its fences.

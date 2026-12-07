@@ -61,18 +61,17 @@ struct CodeBlockAttachmentLayout: Equatable {
 
     /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
     ///
-    /// Measures the code as it was before highlighting. A plugin may change
-    /// only the foreground color, so the size comes out the same, while
-    /// measuring code split into thousands of color runs takes dozens of
-    /// times longer.
-    static func compute(code: String, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
-        let uncolored = CodeBlockAttachment.attributedCode(code, style: style)
-        let bounding = uncolored.boundingRect(
+    /// The renderer measures code before a highlighter colors it, because
+    /// code split into thousands of color runs measures dozens of times
+    /// slower, and `CodeBlockAttachment.attributedCode` keeps colors from
+    /// changing the size.
+    static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
+        let bounding = attributedCode.boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         )
-        let height = uncolored.length == 0 ? 0 : ceil(bounding.height)
+        let height = attributedCode.length == 0 ? 0 : ceil(bounding.height)
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
             codeSize: CGSize(width: ceil(bounding.width), height: height),
@@ -115,14 +114,15 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         language: String?,
         fenceCharacter: String,
         attributedCode: NSAttributedString,
-        style: CodeBlockAttachmentStyle
+        style: CodeBlockAttachmentStyle,
+        layout: CodeBlockAttachmentLayout
     ) {
         self.code = code
         self.language = language
         self.fenceCharacter = fenceCharacter
         self.attributedCode = attributedCode
         self.style = style
-        self.layout = CodeBlockAttachmentLayout.compute(code: code, style: style)
+        self.layout = layout
         _ = Self.providerRegistration
         // fileType only persists with non-nil contents; the data is never read.
         super.init(data: Data("code".utf8), ofType: Self.fileType)
@@ -153,6 +153,10 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         return code.isEmpty ? "\(opening)\n\(fence)" : "\(opening)\n\(code)\n\(fence)"
     }
 
+    /// The code in the block's font and color, set without ligatures. A color
+    /// change inside a ligature splits it, which in a proportional font
+    /// changes the width, so without ligatures the code takes the same size
+    /// before and after a highlighter colors it.
     static func attributedCode(_ code: String, style: CodeBlockAttachmentStyle) -> NSMutableAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .left
@@ -162,6 +166,7 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         let output = NSMutableAttributedString(string: code, attributes: [
             .font: style.font,
             .foregroundColor: style.textColor,
+            .ligature: 0,
             .paragraphStyle: paragraphStyle
         ])
         if style.lineHeight > 0 {

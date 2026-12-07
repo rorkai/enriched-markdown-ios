@@ -93,14 +93,18 @@ final class PerformanceBenchmarks: XCTestCase {
     }
 
     func testRenderHighlightedCodeBlock() {
-        measure {
-            _ = MarkdownRenderer.render(
+        let render = {
+            MarkdownRenderer.render(
                 Self.longCodeBlock,
                 config: Self.config,
                 codeBlockLayout: .scrollable,
                 codeHighlighter: TokenHighlighter()
             )
         }
+        let blocks = Self.codeBlockAttachments(in: render())
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertGreaterThan(blocks.first.map { Self.colorRuns(in: $0.attributedCode) } ?? 0, 4000)
+        measure { _ = render() }
     }
 
     // MARK: - Layout
@@ -167,6 +171,24 @@ final class PerformanceBenchmarks: XCTestCase {
                 view.layer.displayIfNeeded()
             }
         }
+    }
+
+    // MARK: - Fixture checks
+
+    private static func codeBlockAttachments(in text: NSAttributedString) -> [CodeBlockAttachment] {
+        var attachments: [CodeBlockAttachment] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let attachment = value as? CodeBlockAttachment { attachments.append(attachment) }
+        }
+        return attachments
+    }
+
+    private static func colorRuns(in text: NSAttributedString) -> Int {
+        var count = 0
+        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { _, _, _ in
+            count += 1
+        }
+        return count
     }
 }
 

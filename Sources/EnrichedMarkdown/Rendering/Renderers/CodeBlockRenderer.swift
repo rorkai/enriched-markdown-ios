@@ -35,6 +35,7 @@ final class CodeBlockRenderer: NodeRenderer {
         }
         let language = node.attribute("language").flatMap { $0.isEmpty ? nil : $0 }
         let attributedCode = CodeBlockAttachment.attributedCode(code, style: style)
+        let layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
         if let language {
             let range = NSRange(location: 0, length: attributedCode.length)
             for plugin in plugins {
@@ -46,7 +47,8 @@ final class CodeBlockRenderer: NodeRenderer {
             language: language,
             fenceCharacter: node.attribute("fenceChar") ?? "`",
             attributedCode: attributedCode,
-            style: style
+            style: style,
+            layout: layout
         )
 
         ParagraphStyleHelpers.ensureStartingOnNewLine(in: output)
