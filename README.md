@@ -514,6 +514,16 @@ A view renders its markdown in the background, so it first lays out empty and gr
 
 The cost is that render's time on the main thread. On an iOS 26.5 simulator with a Release build, a short reply took 0.15 ms, and a 199 KB document with 30 Swift code blocks took 11 ms, or 155 ms with its code highlighted. Use it for views that show short documents, such as chat messages.
 
+### `.markdownFadesInAppendedText`
+
+```swift
+extension View {
+  func markdownFadesInAppendedText(_ isEnabled: Bool = true) -> some View   // default off
+}
+```
+
+Markdown that streams in a chunk at a time shows each chunk's words at once. With this modifier, the text that a render adds to the end of a document fades in over 0.3 s in its own colors. The fade covers as many characters at the end as the document grew by, because a render can restyle text it rendered before, as when a closing `**` turns literal asterisks into bold. It changes only how the text is drawn, so the view still takes its new height at once. The first render of a document, and renders that do not make it longer, show at once. Attachments such as code blocks, tables and images, and drawn decorations such as list markers and quote borders, also show at once.
+
 ### Migrating from 0.1
 
 Every 0.1 name still compiles as a deprecated alias that forwards to its replacement, with an Xcode fix-it where the shape is unchanged. They will be removed in the next major version.

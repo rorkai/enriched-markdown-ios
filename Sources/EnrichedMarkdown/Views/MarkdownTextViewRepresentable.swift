@@ -5,6 +5,7 @@ struct MarkdownTextViewRepresentable: UIViewRepresentable {
     let attributedText: NSAttributedString
     let source: RenderedSource?
     let isBottomMarginEnabled: Bool
+    let fadesInAppendedText: Bool
     let styleConfig: MarkdownStyleConfiguration
     /// The SwiftUI `openURL` action: where a tap goes when no legacy
     /// `onLinkPress` handler is installed.
@@ -47,6 +48,7 @@ struct MarkdownTextViewRepresentable: UIViewRepresentable {
         textView.onCodeBlockCopy = onCodeBlockCopy
         textView.accessibilityLabels = accessibilityLabels
         textView.isBottomMarginEnabled = isBottomMarginEnabled
+        textView.fadesInAppendedText = fadesInAppendedText
         textView.setMarkdownAttributedText(attributedText)
     }
 

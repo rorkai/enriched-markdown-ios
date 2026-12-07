@@ -63,6 +63,17 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
 
     private(set) var trailingSpacing = TrailingSpacing()
 
+    /// Whether text that a new render adds to the end of the document fades in.
+    var fadesInAppendedText: Bool = false {
+        didSet {
+            if !fadesInAppendedText {
+                appendedTextFade.stop()
+            }
+        }
+    }
+
+    private lazy var appendedTextFade = AppendedTextFade(textView: self)
+
     var isBottomMarginEnabled: Bool = false {
         didSet {
             if isBottomMarginEnabled != oldValue {
@@ -303,10 +314,14 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         if let renderedText, renderedText === attributedText { return }
         guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else { return }
         carryScrollOffsets(from: renderedText, to: attributedText)
+        let previousText = renderedText
         renderedText = attributedText
         cachedFit = nil
         trailingSpacing = TrailingSpacing.read(from: attributedText)
         self.attributedText = attributedText
+        if fadesInAppendedText, let previousText {
+            appendedTextFade.textDidChange(from: previousText, to: attributedText)
+        }
         adoptImageAttachments(in: attributedText)
         invalidateIntrinsicContentSize()
         setDecorationNeedsDisplay()
