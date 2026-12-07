@@ -60,13 +60,19 @@ struct CodeBlockAttachmentLayout: Equatable {
     var totalHeight: CGFloat { headerHeight + contentInset * 2 + codeSize.height }
 
     /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
-    static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
-        let bounding = attributedCode.boundingRect(
+    ///
+    /// Measures the code as it was before highlighting. A plugin may change
+    /// only the foreground color, so the size comes out the same, while
+    /// measuring code split into thousands of color runs takes dozens of
+    /// times longer.
+    static func compute(code: String, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
+        let uncolored = CodeBlockAttachment.attributedCode(code, style: style)
+        let bounding = uncolored.boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         )
-        let height = attributedCode.length == 0 ? 0 : ceil(bounding.height)
+        let height = uncolored.length == 0 ? 0 : ceil(bounding.height)
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
             codeSize: CGSize(width: ceil(bounding.width), height: height),
@@ -116,7 +122,7 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         self.fenceCharacter = fenceCharacter
         self.attributedCode = attributedCode
         self.style = style
-        self.layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
+        self.layout = CodeBlockAttachmentLayout.compute(code: code, style: style)
         _ = Self.providerRegistration
         // fileType only persists with non-nil contents; the data is never read.
         super.init(data: Data("code".utf8), ofType: Self.fileType)

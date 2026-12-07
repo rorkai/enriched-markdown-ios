@@ -44,6 +44,13 @@ final class PerformanceBenchmarks: XCTestCase {
         .map { "```swift\nlet x\($0) = \($0)\nprint(x\($0))\n```" }
         .joined(separator: "\n\n")
 
+    /// One 200-line block of the kind an app shows a whole source file in.
+    private static let longCodeBlock = "```swift\n"
+        + (1...200)
+        .map { "    let value\($0) = compute(\($0), label: \"item \($0)\", scale: 0.\($0)) // step \($0)" }
+        .joined(separator: "\n")
+        + "\n```"
+
     /// A mix of everything the decoration views draw, long enough to scroll.
     private static let mixed = (1...60)
         .map { section in
@@ -83,6 +90,17 @@ final class PerformanceBenchmarks: XCTestCase {
 
     func testRenderMixedDocument() {
         measure { _ = MarkdownRenderer.render(Self.mixed, config: Self.config) }
+    }
+
+    func testRenderHighlightedCodeBlock() {
+        measure {
+            _ = MarkdownRenderer.render(
+                Self.longCodeBlock,
+                config: Self.config,
+                codeBlockLayout: .scrollable,
+                codeHighlighter: TokenHighlighter()
+            )
+        }
     }
 
     // MARK: - Layout
@@ -148,6 +166,25 @@ final class PerformanceBenchmarks: XCTestCase {
                 view.setNeedsDisplay()
                 view.layer.displayIfNeeded()
             }
+        }
+    }
+}
+
+/// Colors every word and every punctuation mark in turn with one of four
+/// colors, which leaves a run per token, as a grammar-based highlighter does.
+private struct TokenHighlighter: MarkdownCodeHighlighter {
+    private static let colors: [UIColor] = [.systemBlue, .systemPink, .systemGreen, .systemOrange]
+
+    func highlights(
+        in code: String,
+        language: String,
+        config: MarkdownStyleConfiguration,
+        traitCollection: UITraitCollection
+    ) -> [MarkdownCodeHighlight] {
+        let tokens = (try? NSRegularExpression(pattern: "\\w+|[^\\s\\w]"))?
+            .matches(in: code, range: NSRange(location: 0, length: (code as NSString).length)) ?? []
+        return tokens.enumerated().map { index, token in
+            MarkdownCodeHighlight(range: token.range, color: Self.colors[index % Self.colors.count])
         }
     }
 }
