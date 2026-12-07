@@ -28,6 +28,9 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// document. This can.
     private var renderedText: NSAttributedString?
 
+    /// The markdown that `renderedText` was rendered from, or nil when it was not given.
+    private var renderedMarkdown: String?
+
     private struct CachedFit {
         let width: CGFloat
         let text: NSAttributedString
@@ -64,6 +67,9 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     private(set) var trailingSpacing = TrailingSpacing()
 
     /// Whether text that a new render adds to the end of the document fades in.
+    ///
+    /// Only a render whose markdown extends the previous render's markdown adds text, so a
+    /// render fades in only when the caller gives its markdown.
     var fadesInAppendedText: Bool = false {
         didSet {
             if !fadesInAppendedText {
@@ -72,7 +78,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         }
     }
 
-    private lazy var appendedTextFade = AppendedTextFade(textView: self)
+    private(set) lazy var appendedTextFade = AppendedTextFade(textView: self)
 
     var isBottomMarginEnabled: Bool = false {
         didSet {
@@ -305,7 +311,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         return plain
     }
 
-    func setMarkdownAttributedText(_ attributedText: NSAttributedString) {
+    /// Shows `attributedText`, rendered from `markdown` when the caller knows it.
+    func setMarkdownAttributedText(_ attributedText: NSAttributedString, markdown: String? = nil) {
         // Identity first, and not as an optimization: the round trip through
         // `attributedText` does not compare equal to what was set, so the
         // guard below lets every update through and re-assigns the whole
@@ -315,12 +322,19 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else { return }
         carryScrollOffsets(from: renderedText, to: attributedText)
         let previousText = renderedText
+        let previousMarkdown = renderedMarkdown
         renderedText = attributedText
+        renderedMarkdown = markdown
         cachedFit = nil
         trailingSpacing = TrailingSpacing.read(from: attributedText)
         self.attributedText = attributedText
         if fadesInAppendedText, let previousText {
-            appendedTextFade.textDidChange(from: previousText, to: attributedText)
+            appendedTextFade.textDidChange(
+                from: previousText,
+                markdown: previousMarkdown,
+                to: attributedText,
+                markdown: markdown
+            )
         }
         adoptImageAttachments(in: attributedText)
         invalidateIntrinsicContentSize()

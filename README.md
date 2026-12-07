@@ -522,7 +522,7 @@ extension View {
 }
 ```
 
-Markdown that streams in a chunk at a time shows each chunk's words at once. With this modifier, the text that a render adds to the end of a document fades in over 0.3 s in its own colors. The fade covers as many characters at the end as the document grew by, because a render can restyle text it rendered before, as when a closing `**` turns literal asterisks into bold. It changes only how the text is drawn, so the view still takes its new height at once. The first render of a document, and renders that do not make it longer, show at once. Attachments such as code blocks, tables and images, and drawn decorations such as list markers and quote borders, also show at once.
+Markdown that streams in a chunk at a time shows each chunk's words at once. With this modifier, the text that a render adds to the end of a document fades in over 0.3 s in its own colors, and so do link underlines and strikethroughs. A render adds text when its markdown is the previous render's markdown with more at the end and its text is longer. The fade then covers as many characters at the end as the text grew by, because a render can restyle text it rendered before, as when a closing `**` turns literal asterisks into bold. The first render of a document, a render of different markdown, and a render whose text does not grow show at once and end any fade in progress. It changes only how the text is drawn, so the view still takes its new height at once, and each frame updates only the part of a fade that is on screen. A wrapping code block is text, so its code fades in too. Attachments, which are `.scrollable` code blocks, tables and images, and drawn decorations such as list markers and quote borders show at once.
 
 ### Migrating from 0.1
 
