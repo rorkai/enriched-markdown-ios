@@ -61,20 +61,17 @@ struct CodeBlockAttachmentLayout: Equatable {
 
     /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
     ///
-    /// The renderer measures code before a highlighter colors it, because
-    /// code split into thousands of color runs measures dozens of times
-    /// slower, and `CodeBlockAttachment.attributedCode` keeps colors from
-    /// changing the size.
+    /// Measures the highlighted code with the TextKit 2 layout that draws
+    /// it, because a color change can split a ligature, a keycap or a joined
+    /// Arabic word and change the width. That layout measures a block with
+    /// thousands of color runs in milliseconds, where `boundingRect` took
+    /// over a second.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
-        let bounding = attributedCode.boundingRect(
-            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
-        let height = attributedCode.length == 0 ? 0 : ceil(bounding.height)
+        let size = CodeBlockTextLayout(attributedCode: attributedCode).size
+        let height = attributedCode.length == 0 ? 0 : ceil(size.height)
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
-            codeSize: CGSize(width: ceil(bounding.width), height: height),
+            codeSize: CGSize(width: ceil(size.width), height: height),
             contentInset: contentInset,
             headerHeight: contentInset + ceil(style.headerFont.lineHeight)
         )
@@ -153,10 +150,6 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         return code.isEmpty ? "\(opening)\n\(fence)" : "\(opening)\n\(code)\n\(fence)"
     }
 
-    /// The code in the block's font and color, set without ligatures. A color
-    /// change inside a ligature splits it, which in a proportional font
-    /// changes the width, so without ligatures the code takes the same size
-    /// before and after a highlighter colors it.
     static func attributedCode(_ code: String, style: CodeBlockAttachmentStyle) -> NSMutableAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .left
@@ -166,7 +159,6 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         let output = NSMutableAttributedString(string: code, attributes: [
             .font: style.font,
             .foregroundColor: style.textColor,
-            .ligature: 0,
             .paragraphStyle: paragraphStyle
         ])
         if style.lineHeight > 0 {

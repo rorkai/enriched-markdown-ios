@@ -330,22 +330,46 @@ final class CodeBlockLiftView: UIView {
     }
 }
 
-/// Its own TextKit 2 stack: the text view's lazily committed layers snapshot blank on the first lift.
-final class CodeBlockContentView: UIView {
+/// The TextKit 2 stack that lays out a code block's code, one line per
+/// paragraph without wrapping. The block measures its code with one and draws
+/// it with another, so the size it reserves is the size it draws.
+final class CodeBlockTextLayout {
+    let layoutManager = NSTextLayoutManager()
     private let contentStorage = NSTextContentStorage()
-    private let layoutManager = NSTextLayoutManager()
 
     init(attributedCode: NSAttributedString) {
-        super.init(frame: .zero)
-        isOpaque = false
-        contentMode = .redraw
-
         let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.lineBreakMode = .byClipping
         layoutManager.textContainer = container
         contentStorage.addTextLayoutManager(layoutManager)
         contentStorage.attributedString = attributedCode
+    }
+
+    /// The width of the widest line and the bottom of the last one.
+    var size: CGSize {
+        var size = CGSize.zero
+        layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            for line in fragment.textLineFragments {
+                size.width = max(size.width, frame.minX + line.typographicBounds.maxX)
+            }
+            size.height = max(size.height, frame.maxY)
+            return true
+        }
+        return size
+    }
+}
+
+/// Its own TextKit 2 stack: the text view's lazily committed layers snapshot blank on the first lift.
+final class CodeBlockContentView: UIView {
+    let textLayout: CodeBlockTextLayout
+
+    init(attributedCode: NSAttributedString) {
+        textLayout = CodeBlockTextLayout(attributedCode: attributedCode)
+        super.init(frame: .zero)
+        isOpaque = false
+        contentMode = .redraw
     }
 
     @available(*, unavailable)
@@ -355,6 +379,7 @@ final class CodeBlockContentView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        let layoutManager = textLayout.layoutManager
         let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: rect.minY))?.rangeInElement.location
         layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame

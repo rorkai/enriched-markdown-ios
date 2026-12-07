@@ -160,30 +160,6 @@ final class MarkdownCodeHighlighterTests: XCTestCase {
         XCTAssertEqual(color(of: "After", in: rendered), config.paragraph.foregroundColor)
     }
 
-    /// Coloring the first letter of each `ffi` in a proportional font split
-    /// its ligature and drew the line about 32 points wider than the block
-    /// measured, so its end could not be scrolled into view.
-    func testColoringPartOfALigatureKeepsTheMeasuredWidth() throws {
-        var config = MarkdownStyleConfiguration.baseline()
-        config.codeBlock.font = try XCTUnwrap(UIFont(name: "HoeflerText-Regular", size: 30))
-        let words = 20
-        let code = Array(repeating: "ffi", count: words).joined(separator: " ")
-        let firstLetters = (0..<words).map { NSRange(location: $0 * 4, length: 1) }
-
-        let rendered = MarkdownRenderer.render(
-            "```swift\n\(code)\n```",
-            config: config,
-            codeBlockLayout: .scrollable,
-            codeHighlighter: FixedHighlighter(ranges: firstLetters)
-        )
-
-        let attachment = try XCTUnwrap(codeAttachments(in: rendered).first)
-        XCTAssertEqual(runs(of: .systemRed, in: attachment.attributedCode), words)
-        let drawnWidth = laidOutWidth(of: attachment.attributedCode)
-        XCTAssertGreaterThanOrEqual(attachment.layout.codeSize.width, drawnWidth)
-        XCTAssertLessThan(attachment.layout.codeSize.width, drawnWidth + 1)
-    }
-
     func testRenderInputsCompareHighlighters() {
         let config = MarkdownStyleConfiguration.baseline()
         func inputs(_ word: String) -> MarkdownRenderInputs {
@@ -298,35 +274,6 @@ final class MarkdownCodeHighlighterTests: XCTestCase {
         let location = (text.string as NSString).range(of: substring).location
         guard location != NSNotFound else { return nil }
         return text.attribute(.foregroundColor, at: location + offset, effectiveRange: nil) as? UIColor
-    }
-
-    private func runs(of color: UIColor, in text: NSAttributedString) -> Int {
-        var count = 0
-        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { value, _, _ in
-            if value as? UIColor == color { count += 1 }
-        }
-        return count
-    }
-
-    /// The widest line TextKit 2 lays out for `text`, the way the code
-    /// block's content view draws it.
-    private func laidOutWidth(of text: NSAttributedString) -> CGFloat {
-        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        container.lineBreakMode = .byClipping
-        let layoutManager = NSTextLayoutManager()
-        layoutManager.textContainer = container
-        let contentStorage = NSTextContentStorage()
-        contentStorage.addTextLayoutManager(layoutManager)
-        contentStorage.attributedString = text
-        var width: CGFloat = 0
-        layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
-            for line in fragment.textLineFragments {
-                width = max(width, line.typographicBounds.maxX)
-            }
-            return true
-        }
-        return width
     }
 
     private func codeAttachments(in text: NSAttributedString) -> [CodeBlockAttachment] {

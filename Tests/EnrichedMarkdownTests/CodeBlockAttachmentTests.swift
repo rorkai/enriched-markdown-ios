@@ -317,6 +317,93 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertNil(view.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration))
     }
 
+    // MARK: - Highlighting
+
+    /// Coloring the first letter of each `ffi` splits its ligature.
+    func testLastGlyphOfPartlyColoredLigaturesIsReachable() throws {
+        try assertLastGlyphIsReachable(
+            Array(repeating: "ffi", count: 20).joined(separator: " "),
+            font: XCTUnwrap(UIFont(name: "HoeflerText-Regular", size: 30)),
+            colored: (0..<20).map { NSRange(location: $0 * 4, length: 1) }
+        )
+    }
+
+    /// Coloring only the digit of each keycap splits it from its emoji presentation.
+    func testLastGlyphOfKeycapsWithColoredDigitsIsReachable() throws {
+        try assertLastGlyphIsReachable(
+            Array(repeating: "1\u{FE0F}\u{20E3}", count: 20).joined(separator: " "),
+            colored: (0..<20).map { NSRange(location: $0 * 4, length: 1) }
+        )
+    }
+
+    func testLastGlyphOfColoredDidotTimestampsIsReachable() throws {
+        try assertLastGlyphIsReachable(
+            Array(repeating: "11:11", count: 20).joined(separator: " "),
+            font: XCTUnwrap(UIFont(name: "Didot", size: 30)),
+            colored: (0..<20).map { NSRange(location: $0 * 6, length: 5) }
+        )
+    }
+
+    /// Coloring the first letter of each word breaks the joining of its letters.
+    func testLastGlyphOfPartlyColoredArabicIsReachable() throws {
+        try assertLastGlyphIsReachable(
+            "// " + Array(repeating: "\u{0627}\u{0644}\u{0644}\u{0647}", count: 20).joined(separator: " "),
+            colored: (0..<20).map { NSRange(location: 3 + $0 * 5, length: 1) }
+        )
+    }
+
+    /// Renders `code` in a scrollable block with `ranges` colored, scrolls
+    /// the block to its far end and checks that the visible area and the
+    /// drawn tile both reach the last glyph as the block draws it.
+    private func assertLastGlyphIsReachable(
+        _ code: String,
+        font: UIFont? = nil,
+        colored ranges: [NSRange],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        if let font { config.codeBlock.font = font }
+        let rendered = MarkdownRenderer.render(
+            "```swift\n\(code)\n```",
+            config: config,
+            codeBlockLayout: .scrollable,
+            codeHighlighter: RangeHighlighter(ranges: ranges)
+        )
+        let attachment = try XCTUnwrap(attachments(in: rendered).first, file: file, line: line)
+        XCTAssertEqual(redRuns(in: attachment.attributedCode), ranges.count, file: file, line: line)
+
+        let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self), file: file, line: line)
+        let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self), file: file, line: line)
+        let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self), file: file, line: line)
+        scrollView.contentOffset.x = max(scrollView.contentSize.width - scrollView.bounds.width, 0)
+
+        let codeOrigin = codeView.frame.minX - codeView.bounds.minX
+        let lastGlyphEnd = codeOrigin + drawnEnd(of: codeView.textLayout)
+        XCTAssertLessThanOrEqual(lastGlyphEnd, scrollView.bounds.maxX, "beyond the scroll limit", file: file, line: line)
+        XCTAssertLessThanOrEqual(lastGlyphEnd, codeView.frame.maxX, "outside the drawn tile", file: file, line: line)
+    }
+
+    private func redRuns(in text: NSAttributedString) -> Int {
+        var count = 0
+        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if value as? UIColor == .systemRed { count += 1 }
+        }
+        return count
+    }
+
+    /// The right edge of the glyphs the layout draws, from the segments
+    /// that a selection of all of them would cover.
+    private func drawnEnd(of textLayout: CodeBlockTextLayout) -> CGFloat {
+        let layoutManager = textLayout.layoutManager
+        layoutManager.ensureLayout(for: layoutManager.documentRange)
+        var end: CGFloat = 0
+        layoutManager.enumerateTextSegments(in: layoutManager.documentRange, type: .standard, options: []) { _, frame, _, _ in
+            end = max(end, frame.maxX)
+            return true
+        }
+        return end
+    }
+
     func testWideCodeScrollsSideways() throws {
         let longLine = String(repeating: "x", count: 400)
         let textView = laidOutTextView(showing: render("```\n\(longLine)\n```"))
@@ -427,5 +514,19 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertTrue(view.hitTest(beside, with: nil) === button)
         XCTAssertTrue(view.hitTest(below, with: nil) === button)
         XCTAssertFalse(view.hitTest(far, with: nil) === button)
+    }
+}
+
+/// Colors the given ranges red.
+private struct RangeHighlighter: MarkdownCodeHighlighter {
+    var ranges: [NSRange]
+
+    func highlights(
+        in code: String,
+        language: String,
+        config: MarkdownStyleConfiguration,
+        traitCollection: UITraitCollection
+    ) -> [MarkdownCodeHighlight] {
+        ranges.map { MarkdownCodeHighlight(range: $0, color: .systemRed) }
     }
 }
