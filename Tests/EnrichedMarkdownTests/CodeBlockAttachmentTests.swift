@@ -443,7 +443,8 @@ final class CodeBlockAttachmentTests: XCTestCase {
             Array(repeating: "1", count: 100).joined(separator: "\n"),
             "\(digits)\n\(spaces)",
             "\(digits)\n1\(spaces)",
-            "\(digits)\u{2028}\(spaces)"
+            "\(digits)\u{2028}\(spaces)",
+            "\(digits)\n\u{6771}\u{4EAC}\(spaces)"
         ]
         for code in fixtures {
             let rendered = render("~~~\n\(code)\n~~~")
@@ -473,11 +474,47 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
     }
 
-    func testThousandsOfLineSeparatedLinesAreLaidOutAsParagraphs() throws {
-        let code = Array(repeating: "1", count: 3000).joined(separator: "\u{2028}")
-        let attachment = try XCTUnwrap(attachments(in: render("~~~\n\(code)\n~~~")).first)
-        XCTAssertEqual(attachment.attributedCode.string, code.replacingOccurrences(of: "\u{2028}", with: "\n"))
-        XCTAssertEqual(attachment.code, code)
+    func testThousandsOfBrokenLinesReachTextKitAsParagraphs() throws {
+        for line in ["1", "\u{05D0}"] {
+            for lineBreak in ["\u{2028}", "\u{0085}", "\u{000C}"] {
+                let code = Array(repeating: line, count: 3000).joined(separator: lineBreak)
+                let attachment = try XCTUnwrap(attachments(in: render("~~~\n\(code)\n~~~")).first)
+                XCTAssertEqual(attachment.attributedCode.string, code)
+                let textLayout = CodeBlockTextLayout(attributedCode: attachment.attributedCode)
+                var paragraphs = 0
+                textLayout.layoutManager.textContentManager?.enumerateTextElements(from: nil) { _ in
+                    paragraphs += 1
+                    return true
+                }
+                XCTAssertEqual(paragraphs, 3000)
+            }
+        }
+    }
+
+    func testAddingALineLeavesTheLinesAboveInPlace() throws {
+        config.codeBlock.lineHeight = 20
+        let word = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}"
+        let comment = "  " + Array(repeating: word, count: 8).joined(separator: " ")
+        let lines = ["    \(word)", " 123 - \(word)"] + Array(repeating: comment, count: 18)
+        let shorter = try secondLineInk(of: lines.joined(separator: "\u{2028}"))
+        let longer = try secondLineInk(of: (lines + [comment]).joined(separator: "\u{2028}"))
+        XCTAssertFalse(shorter.isNull)
+        XCTAssertEqual(longer, shorter, accuracy: 0.5)
+    }
+
+    /// What the pane shows on the second line of the code.
+    private func secondLineInk(of code: String) throws -> CGRect {
+        let rendered = render("~~~\n\(code)\n~~~")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self))
+        let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+        scrollView.firstSubview(of: CodeBlockContentView.self)?.layer.displayIfNeeded()
+        let lineHeight = try XCTUnwrap(config.codeBlock.lineHeight)
+        let line = CGRect(x: 0, y: expectedCodeOrigin(of: attachment).y + lineHeight, width: scrollView.bounds.width, height: lineHeight)
+        return inkBounds(size: line.size, scale: scrollView.contentScaleFactor) { context in
+            context.translateBy(x: -line.minX, y: -line.minY)
+            scrollView.layer.render(in: context)
+        }
     }
 
     func testTrailingWhitespaceAddsNoWidth() throws {
@@ -584,26 +621,25 @@ final class CodeBlockAttachmentTests: XCTestCase {
         return CGPoint(x: max(inset - ceil(attachment.style.borderWidth), 0), y: inset)
     }
 
+    /// Draws the code as written with a TextKit 2 stack of its own.
     private func ink(of attachment: CodeBlockAttachment, within area: CGRect, scale: CGFloat) -> CGRect {
-        let layout = CodeBlockTextLayout(attributedCode: writtenCode(of: attachment))
+        let contentStorage = NSTextContentStorage()
+        let layoutManager = NSTextLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = .byClipping
+        layoutManager.textContainer = container
+        contentStorage.addTextLayoutManager(layoutManager)
+        contentStorage.attributedString = attachment.attributedCode
         let origin = expectedCodeOrigin(of: attachment)
         return inkBounds(size: area.size, scale: scale) { context in
             context.translateBy(x: origin.x - area.minX, y: origin.y - area.minY)
-            layout.layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
                 fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
                 return true
             }
         }
         .offsetBy(dx: area.minX, dy: area.minY)
-    }
-
-    /// The code with the separators it was written with and the attributes the block shows.
-    private func writtenCode(of attachment: CodeBlockAttachment) -> NSAttributedString {
-        let written = NSMutableAttributedString(attributedString: attachment.attributedCode)
-        for (offset, unit) in attachment.code.utf16.enumerated() where unit == 0x2028 {
-            written.replaceCharacters(in: NSRange(location: offset, length: 1), with: "\u{2028}")
-        }
-        return written
     }
 
     /// The smallest rectangle, in points, around the pixels that `draw` covers.

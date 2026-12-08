@@ -39,14 +39,36 @@ extension PerformanceBenchmarks {
         defer { window.isHidden = true }
         let rendered = MarkdownRenderer.render(Self.mixedScriptJSON, config: Self.config, codeBlockLayout: .scrollable)
         let attachment = try XCTUnwrap(Self.codeBlockAttachments(in: rendered).first)
-        measure {
+        let firstTile = {
             let view = CodeBlockAttachmentView(attachment: attachment)
             window.addSubview(view)
             view.frame = CGRect(x: 0, y: 0, width: 390, height: attachment.layout.totalHeight)
             view.layoutIfNeeded()
-            view.firstSubview(of: CodeBlockContentView.self)?.layer.displayIfNeeded()
+            let codeView = view.firstSubview(of: CodeBlockContentView.self)
+            codeView?.layer.displayIfNeeded()
             view.removeFromSuperview()
+            return codeView
         }
+        XCTAssertTrue(try Self.paints(XCTUnwrap(firstTile())))
+        measure { _ = firstTile() }
+    }
+
+    /// Whether anything the view draws is not transparent.
+    private static func paints(_ view: UIView) -> Bool {
+        let width = Int(view.bounds.width)
+        let height = Int(view.bounds.height)
+        guard width > 0, height > 0, let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        view.layer.render(in: context)
+        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        return (0..<width * height).contains { pixels[$0 * 4 + 3] > 0 }
     }
 
     // MARK: - Fixture checks

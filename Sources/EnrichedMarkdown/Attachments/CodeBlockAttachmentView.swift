@@ -361,7 +361,63 @@ final class CodeBlockTextLayout {
         container.lineBreakMode = .byClipping
         layoutManager.textContainer = container
         contentStorage.addTextLayoutManager(layoutManager)
-        contentStorage.attributedString = attributedCode
+        contentStorage.attributedString = Self.endingLongParagraphs(of: attributedCode)
+    }
+
+    /// The characters that end a line inside a paragraph. On iOS 26.1, 26.5
+    /// and 27.2, TextKit 2 broke lines at these and drew them as it draws
+    /// newlines, but not at a vertical tab or an information separator
+    /// (checked 2026-12-08).
+    private static let lineBreaks = CharacterSet(charactersIn: "\u{2028}\u{0085}\u{000C}")
+
+    /// Letters and digits of right-to-left scripts, with the mark and the
+    /// controls that start right-to-left text.
+    private static let rightToLeft: CharacterSet = {
+        var characters = CharacterSet(charactersIn: "\u{200F}\u{202B}\u{202E}\u{2067}")
+        let scripts: [ClosedRange<Unicode.Scalar>] = [
+            "\u{0590}"..."\u{08FF}", "\u{FB1D}"..."\u{FDFF}", "\u{FE70}"..."\u{FEFF}",
+            "\u{10800}"..."\u{10FFF}", "\u{1E800}"..."\u{1EFFF}"
+        ]
+        for script in scripts {
+            characters.insert(charactersIn: script)
+        }
+        return characters
+    }()
+
+    /// Puts a newline in place of each line break inside a paragraph, unless
+    /// the paragraph has right-to-left text and its lines times its length stay
+    /// within 100,000. On iOS 26, TextKit 2 keeps about 23 bytes for each line
+    /// and each character of a paragraph of plain text, and more for colored
+    /// text (measured 2026-12-08). 3,000 one-digit lines joined by line
+    /// separators took 426 MiB. A newline ends the line the same way, and
+    /// without right-to-left text it changes nothing else. With right-to-left
+    /// text a newline also ends the context that orders that text, so such a
+    /// paragraph stays whole up to the limit, an estimated 2 MiB of plain
+    /// text. The rule applies from iOS 27 too, where it keeps Core Text from
+    /// setting every line of a long paragraph for one tile.
+    private static func endingLongParagraphs(of code: NSAttributedString) -> NSAttributedString {
+        let string = code.string as NSString
+        var paragraphs: [(range: NSRange, lineBreaks: [Int])] = []
+        var lineBreak = string.rangeOfCharacter(from: lineBreaks, options: .literal)
+        while lineBreak.location != NSNotFound {
+            if let last = paragraphs.last, lineBreak.location < NSMaxRange(last.range) {
+                paragraphs[paragraphs.count - 1].lineBreaks.append(lineBreak.location)
+            } else {
+                paragraphs.append((string.paragraphRange(for: lineBreak), [lineBreak.location]))
+            }
+            let rest = NSMaxRange(lineBreak)
+            lineBreak = string.rangeOfCharacter(from: lineBreaks, options: .literal, range: NSRange(location: rest, length: string.length - rest))
+        }
+        let ending = paragraphs.filter { paragraph in
+            (paragraph.lineBreaks.count + 1) * paragraph.range.length > 100_000
+                || string.rangeOfCharacter(from: rightToLeft, options: .literal, range: paragraph.range).location == NSNotFound
+        }
+        guard !ending.isEmpty else { return code }
+        let ended = NSMutableAttributedString(attributedString: code)
+        for location in ending.flatMap(\.lineBreaks) {
+            ended.replaceCharacters(in: NSRange(location: location, length: 1), with: "\n")
+        }
+        return ended
     }
 
     /// The width of the widest line and the bottom of the last one.
@@ -442,7 +498,7 @@ final class CodeBlockTextLayout {
                 ink = CGRect(x: origin.x + image.minX, y: origin.y - image.maxY, width: image.width, height: image.height)
             }
             if paintsInAnotherFont(coreTextLine, in: paragraph) {
-                ink = ink.union(bounds)
+                ink = ink.union(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width - trailingWhitespace, height: bounds.height))
             }
             return MeasuredLine(maxX: bounds.minX + width, ink: ink)
         }
@@ -452,7 +508,7 @@ final class CodeBlockTextLayout {
     /// asks for. TextKit 2 can draw another glyph there than Core Text
     /// measures, as the iOS 26.1 simulator did for `你` in Menlo on 2026-12-08.
     /// Asking TextKit where each such run sits is slow on a long line, so the
-    /// whole line counts as painted instead.
+    /// whole line up to its trailing whitespace counts as painted instead.
     private static func paintsInAnotherFont(_ line: CTLine, in paragraph: NSAttributedString) -> Bool {
         (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
             let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont
