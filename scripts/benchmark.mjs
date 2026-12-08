@@ -23,6 +23,8 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -31,13 +33,30 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const packageDir = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '..'
+const packageDir = realpathSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 );
-const repoDir = path.resolve(packageDir, '..', '..');
+const repoDir = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+  cwd: packageDir,
+  encoding: 'utf8',
+}).trim();
 const packageRelative = path.relative(repoDir, packageDir);
 const benchmarkFile = 'Tests/EnrichedMarkdownTests/PerformanceBenchmarks.swift';
+// Benchmarks of an API some bases predate, with the sources that bring it. A
+// base without them runs the shared suite and reports these as unavailable.
+const optionalBenchmarks = [
+  {
+    file: 'Tests/EnrichedMarkdownTests/PerformanceBenchmarks+CodeBlocks.swift',
+    needs: ['Sources/EnrichedMarkdown/Attachments/CodeBlockAttachment.swift'],
+  },
+  {
+    file: 'Tests/EnrichedMarkdownTests/PerformanceBenchmarks+Highlighting.swift',
+    needs: [
+      'Sources/EnrichedMarkdown/Attachments/CodeBlockAttachment.swift',
+      'Sources/EnrichedMarkdown/Rendering/MarkdownCodeHighlighter.swift',
+    ],
+  },
+];
 const workDir = path.join(tmpdir(), 'enriched-markdown-ios-benchmark');
 // Build products live outside the temp dir, which macOS prunes piecemeal.
 const cacheDir = path.join(
@@ -109,19 +128,36 @@ function runBenchmarksAt(ref, options, udid) {
     }
     // The base runs this checkout's benchmarks, so both sides time the same
     // fixtures, including ones the base predates.
+    const baseDir = path.join(worktree, packageRelative);
+    const label = `base-${commit.slice(0, 12)}`;
     copyFileSync(
       path.join(packageDir, benchmarkFile),
-      path.join(worktree, packageRelative, benchmarkFile)
+      path.join(baseDir, benchmarkFile)
     );
-    return runBenchmarks(
-      path.join(worktree, packageRelative),
-      `base-${commit.slice(0, 12)}`,
-      options,
-      udid
-    );
+    const unavailable = [];
+    for (const { file, needs } of optionalBenchmarks) {
+      if (needs.every((source) => existsSync(path.join(baseDir, source)))) {
+        copyFileSync(path.join(packageDir, file), path.join(baseDir, file));
+      } else {
+        unavailable.push(...testsIn(path.join(packageDir, file)));
+      }
+    }
+    if (unavailable.length > 0) {
+      console.log(`\n  ${label} predates ${unavailable.join(', ')}`);
+    }
+    if (options.only && unavailable.includes(options.only)) {
+      return new Map();
+    }
+    return runBenchmarks(baseDir, label, options, udid);
   } finally {
     git(['worktree', 'remove', '--force', worktree]);
   }
+}
+
+function testsIn(file) {
+  return [...readFileSync(file, 'utf8').matchAll(/func (test\w+)\(/g)].map(
+    (match) => match[1]
+  );
 }
 
 function runBenchmarks(dir, label, options, udid) {
@@ -238,7 +274,7 @@ export function report(head, base, options) {
     }
     rows.push({
       name: `${measurement.test} (${measurement.kind})`,
-      base: other ? format(other) : '',
+      base: other ? format(other) : base ? 'unavailable' : '',
       head: format(measurement),
       ratio,
       verdict,

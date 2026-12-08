@@ -15,7 +15,7 @@ import XCTest
 /// `Clock Monotonic Time`, plus `Memory Peak Physical` for the display tests)
 /// between two checkouts, or set baselines in Xcode's test report.
 final class PerformanceBenchmarks: XCTestCase {
-    private static let config = MarkdownStyleConfiguration.baseline()
+    static let config = MarkdownStyleConfiguration.baseline()
 
     override func setUpWithError() throws {
         try XCTSkipUnless(
@@ -43,18 +43,6 @@ final class PerformanceBenchmarks: XCTestCase {
     private static let codeBlocks = (1...200)
         .map { "```swift\nlet x\($0) = \($0)\nprint(x\($0))\n```" }
         .joined(separator: "\n\n")
-
-    /// One 200-line block of the kind an app shows a whole source file in.
-    private static let longCodeBlock = "```swift\n"
-        + (1...200)
-        .map { "    let value\($0) = compute(\($0), label: \"item \($0)\", scale: 0.\($0)) // step \($0)" }
-        .joined(separator: "\n")
-        + "\n```"
-
-    /// One 4,000-line block without a language, which nothing colors.
-    private static let longPlainCodeBlock = "~~~\n"
-        + (0..<4000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
-        + "\n~~~"
 
     /// A mix of everything the decoration views draw, long enough to scroll.
     private static let mixed = (1...60)
@@ -95,29 +83,6 @@ final class PerformanceBenchmarks: XCTestCase {
 
     func testRenderMixedDocument() {
         measure { _ = MarkdownRenderer.render(Self.mixed, config: Self.config) }
-    }
-
-    func testRenderHighlightedCodeBlock() {
-        let render = {
-            MarkdownRenderer.render(
-                Self.longCodeBlock,
-                config: Self.config,
-                codeBlockLayout: .scrollable,
-                codeHighlighter: TokenHighlighter()
-            )
-        }
-        let blocks = Self.codeBlockAttachments(in: render())
-        XCTAssertEqual(blocks.count, 1)
-        XCTAssertGreaterThan(blocks.first.map { Self.colorRuns(in: $0.attributedCode) } ?? 0, 4000)
-        measure { _ = render() }
-    }
-
-    func testRenderLongPlainCodeBlock() {
-        let render = { MarkdownRenderer.render(Self.longPlainCodeBlock, config: Self.config, codeBlockLayout: .scrollable) }
-        let blocks = Self.codeBlockAttachments(in: render())
-        XCTAssertEqual(blocks.count, 1)
-        XCTAssertEqual(blocks.first.map { Self.colorRuns(in: $0.attributedCode) }, 1)
-        measure { _ = render() }
     }
 
     // MARK: - Layout
@@ -183,43 +148,6 @@ final class PerformanceBenchmarks: XCTestCase {
                 view.setNeedsDisplay()
                 view.layer.displayIfNeeded()
             }
-        }
-    }
-
-    // MARK: - Fixture checks
-
-    private static func codeBlockAttachments(in text: NSAttributedString) -> [CodeBlockAttachment] {
-        var attachments: [CodeBlockAttachment] = []
-        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
-            if let attachment = value as? CodeBlockAttachment { attachments.append(attachment) }
-        }
-        return attachments
-    }
-
-    private static func colorRuns(in text: NSAttributedString) -> Int {
-        var count = 0
-        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { _, _, _ in
-            count += 1
-        }
-        return count
-    }
-}
-
-/// Colors every word and every punctuation mark in turn with one of four
-/// colors, which leaves a run per token, as a grammar-based highlighter does.
-private struct TokenHighlighter: MarkdownCodeHighlighter {
-    private static let colors: [UIColor] = [.systemBlue, .systemPink, .systemGreen, .systemOrange]
-
-    func highlights(
-        in code: String,
-        language: String,
-        config: MarkdownStyleConfiguration,
-        traitCollection: UITraitCollection
-    ) -> [MarkdownCodeHighlight] {
-        let tokens = (try? NSRegularExpression(pattern: "\\w+|[^\\s\\w]"))?
-            .matches(in: code, range: NSRange(location: 0, length: (code as NSString).length)) ?? []
-        return tokens.enumerated().map { index, token in
-            MarkdownCodeHighlight(range: token.range, color: Self.colors[index % Self.colors.count])
         }
     }
 }

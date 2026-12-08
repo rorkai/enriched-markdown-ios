@@ -145,7 +145,7 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         let horizontalPadding = max(inset - border, 0)
         let contentWidth = max(layout.codeSize.width + horizontalPadding * 2, pane.width)
         codeOrigin = CGPoint(x: horizontalPadding, y: inset)
-        paintableRect = CGRect(x: 0, y: 0, width: contentWidth, height: pane.height)
+        paintableRect = CGRect(x: 0, y: 0, width: layout.codeSize.width + horizontalPadding * 2, height: pane.height)
         scrollView.contentSize = CGSize(width: contentWidth, height: pane.height)
         scrollView.isScrollEnabled = contentWidth > pane.width
         updateTile()
@@ -182,9 +182,11 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         }
     }
 
-    /// The tile spans the padding as well as the code, so a glyph that
-    /// paints past its typographic bounds, such as a trailing italic `f` or
-    /// an accent on the first line, is drawn in the padding instead of cut.
+    /// The tile covers the visible code and its padding with a margin. The
+    /// code view takes only the part of it that the tile's lines paint, so a
+    /// glyph that paints past its typographic bounds, such as a trailing
+    /// italic `f` or an accent on the first line, draws into the padding
+    /// without a narrow block drawing a panel-wide buffer.
     private func updateTile() {
         guard !paintableRect.isEmpty else { return }
         var visible = scrollView.bounds
@@ -199,8 +201,12 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
             return
         }
         tile = visible.insetBy(dx: -margin, dy: -margin).intersection(paintableRect)
-        codeView.frame = tile
-        codeView.bounds.origin = CGPoint(x: tile.minX - codeOrigin.x, y: tile.minY - codeOrigin.y)
+        let painted = codeView.paintedRect(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
+            .offsetBy(dx: codeOrigin.x, dy: codeOrigin.y)
+            .integral
+            .intersection(tile)
+        codeView.frame = painted.isNull ? CGRect(origin: tile.origin, size: .zero) : painted
+        codeView.bounds.origin = CGPoint(x: codeView.frame.minX - codeOrigin.x, y: codeView.frame.minY - codeOrigin.y)
         codeView.setNeedsDisplay()
     }
 
@@ -380,6 +386,23 @@ final class CodeBlockContentView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The area that the lines between two heights paint, each line widened
+    /// to the surface TextKit 2 renders it on.
+    func paintedRect(from minY: CGFloat, to maxY: CGFloat) -> CGRect {
+        let layoutManager = textLayout.layoutManager
+        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
+        var painted = CGRect.null
+        layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            guard frame.minY < maxY else { return false }
+            if frame.maxY > minY {
+                painted = painted.union(fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY))
+            }
+            return true
+        }
+        return painted
     }
 
     override func draw(_ rect: CGRect) {

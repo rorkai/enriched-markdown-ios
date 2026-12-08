@@ -425,11 +425,36 @@ final class CodeBlockAttachmentTests: XCTestCase {
         try assertPaintsWhatTheTextPaints("// \u{1EA4}", font: XCTUnwrap(UIFont(name: "HoeflerText-Regular", size: 30)))
     }
 
+    /// The italic `f` that ends a line wider than the block still paints
+    /// whole when the block is scrolled to its end.
+    func testTrailingItalicOverhangIsPaintedAtTheScrollEnd() throws {
+        try assertPaintsWhatTheTextPaints(
+            "// " + Array(repeating: "italic", count: 8).joined(separator: " ") + " f",
+            font: XCTUnwrap(UIFont(name: "TimesNewRomanPS-ItalicMT", size: 30)),
+            scrolledToEnd: true
+        )
+    }
+
+    /// A one-character column of code draws a buffer about its own width, not
+    /// the width of the block.
+    func testNarrowBlockDrawsOnlyItsCode() throws {
+        let rendered = render("~~~\n" + Array(repeating: "1", count: 100).joined(separator: "\n") + "\n~~~")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self))
+        let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+        let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self))
+        XCTAssertLessThan(attachment.layout.codeSize.width * 4, scrollView.bounds.width)
+        XCTAssertLessThanOrEqual(codeView.frame.width, attachment.layout.codeSize.width + attachment.layout.contentInset * 2)
+    }
+
     /// Compares the pixels the block paints for `code` with the pixels of the
-    /// same text drawn with nothing clipping it.
+    /// same text drawn with nothing clipping it. A block scrolled to its end
+    /// shows only the right part of its line, so only that edge and the top
+    /// and bottom are compared.
     private func assertPaintsWhatTheTextPaints(
         _ code: String,
         font: UIFont,
+        scrolledToEnd: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) throws {
@@ -439,10 +464,17 @@ final class CodeBlockAttachmentTests: XCTestCase {
         let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self), file: file, line: line)
         let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self), file: file, line: line)
         let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self), file: file, line: line)
-        XCTAssertFalse(scrollView.isScrollEnabled, file: file, line: line)
+        XCTAssertEqual(scrollView.isScrollEnabled, scrolledToEnd, file: file, line: line)
+        if scrolledToEnd {
+            scrollView.contentOffset.x = scrollView.contentSize.width - scrollView.bounds.width
+        }
         codeView.layer.displayIfNeeded()
         let scale = codeView.contentScaleFactor
-        let shown = inkBounds(size: scrollView.bounds.size, scale: scale) { scrollView.layer.render(in: $0) }
+        let shown = inkBounds(size: scrollView.bounds.size, scale: scale) { context in
+            context.translateBy(x: -scrollView.bounds.minX, y: -scrollView.bounds.minY)
+            scrollView.layer.render(in: context)
+        }
+        .offsetBy(dx: scrollView.bounds.minX, dy: scrollView.bounds.minY)
 
         let margin: CGFloat = 100
         let layout = CodeBlockTextLayout(attributedCode: attachment.attributedCode)
@@ -456,7 +488,9 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
         let codeOrigin = CGPoint(x: codeView.frame.minX - codeView.bounds.minX, y: codeView.frame.minY - codeView.bounds.minY)
         let expected = drawn.offsetBy(dx: codeOrigin.x - margin, dy: codeOrigin.y - margin)
-        XCTAssertEqual(shown.minX, expected.minX, accuracy: 1, "left edge", file: file, line: line)
+        if !scrolledToEnd {
+            XCTAssertEqual(shown.minX, expected.minX, accuracy: 1, "left edge", file: file, line: line)
+        }
         XCTAssertEqual(shown.minY, expected.minY, accuracy: 1, "top edge", file: file, line: line)
         XCTAssertEqual(shown.maxX, expected.maxX, accuracy: 1, "right edge", file: file, line: line)
         XCTAssertEqual(shown.maxY, expected.maxY, accuracy: 1, "bottom edge", file: file, line: line)
@@ -528,7 +562,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         let attachment = try XCTUnwrap(attachments(in: rendered).first)
         XCTAssertGreaterThan(attachment.layout.codeSize.height, 4000)
         XCTAssertLessThanOrEqual(pane.frame.height, 844 + CodeBlockAttachmentView.tileMargin * 2)
-        XCTAssertEqual(pane.frame.minY, 0)
+        XCTAssertLessThanOrEqual(pane.frame.minY, attachment.layout.contentInset)
         XCTAssertEqual(pane.frame.minY - pane.bounds.minY, attachment.layout.contentInset)
 
         scrollView.contentOffset = CGPoint(x: 0, y: 3000)
