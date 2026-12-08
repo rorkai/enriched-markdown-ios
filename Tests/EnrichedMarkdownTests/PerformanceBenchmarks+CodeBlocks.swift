@@ -8,11 +8,22 @@ extension PerformanceBenchmarks {
         + (0..<4000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
         + "\n~~~"
 
+    private static let paddedCodeBlock = "~~~\n"
+        + (0..<4000).map { "let value\($0) = \($0)".padding(toLength: 80, withPad: " ", startingAt: 0) }.joined(separator: "\n")
+        + "\n~~~"
+
     func testRenderLongPlainCodeBlock() {
         let render = { MarkdownRenderer.render(Self.longPlainCodeBlock, config: Self.config, codeBlockLayout: .scrollable) }
         let blocks = Self.codeBlockAttachments(in: render())
         XCTAssertEqual(blocks.count, 1)
         XCTAssertEqual(blocks.first.map { Self.colorRuns(in: $0.attributedCode) }, 1)
+        measure { _ = render() }
+    }
+
+    /// Spaces pad every line to the same width.
+    func testRenderPaddedCodeBlock() {
+        let render = { MarkdownRenderer.render(Self.paddedCodeBlock, config: Self.config, codeBlockLayout: .scrollable) }
+        XCTAssertEqual(Self.codeBlockAttachments(in: render()).count, 1)
         measure { _ = render() }
     }
 

@@ -343,6 +343,18 @@ final class CodeBlockLiftView: UIView {
 final class CodeBlockTextLayout {
     let layoutManager = NSTextLayoutManager()
     private let contentStorage = NSTextContentStorage()
+    /// The measured lines of each paragraph, by the paragraph's offset in the
+    /// code. The code and the container never change, so each paragraph is
+    /// measured once.
+    private var measuredParagraphs: [Int: [MeasuredLine]] = [:]
+
+    /// What a line paints, in the coordinates of its layout fragment.
+    private struct MeasuredLine {
+        /// Where the line ends, not counting trailing whitespace that paints nothing.
+        let maxX: CGFloat
+        /// The bounds of what the glyphs paint, or `.null` if they paint nothing.
+        let ink: CGRect
+    }
 
     init(attributedCode: NSAttributedString) {
         let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
@@ -358,8 +370,12 @@ final class CodeBlockTextLayout {
         var size = CGSize.zero
         layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame
-            for line in fragment.textLineFragments where frame.minX + line.typographicBounds.maxX > size.width {
-                size.width = max(size.width, frame.minX + line.typographicBounds.minX + Self.width(of: line))
+            // Leaving out trailing whitespace only narrows a line, so a paragraph
+            // no wider than the widest line so far needs no Core Text.
+            if fragment.textLineFragments.contains(where: { frame.minX + $0.typographicBounds.maxX > size.width }) {
+                for line in measuredLines(of: fragment) {
+                    size.width = max(size.width, frame.minX + line.maxX)
+                }
             }
             size.height = max(size.height, frame.maxY)
             return true
@@ -367,17 +383,18 @@ final class CodeBlockTextLayout {
         return size
     }
 
-    /// The area that the glyphs of the lines between `minY` and `maxY` paint,
-    /// with a point to spare for antialiasing.
+    /// The area that the glyphs paint between `minY` and `maxY`, with a point
+    /// to spare for antialiasing.
     func paintedRect(from minY: CGFloat, to maxY: CGFloat) -> CGRect {
         let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
         var painted = CGRect.null
         layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame
             guard frame.minY < maxY else { return false }
-            if frame.maxY > minY {
-                for line in fragment.textLineFragments {
-                    painted = painted.union(Self.inkBounds(of: line).offsetBy(dx: frame.minX, dy: frame.minY))
+            for line in measuredLines(of: fragment) where !line.ink.isNull {
+                let ink = line.ink.offsetBy(dx: frame.minX, dy: frame.minY)
+                if ink.maxY > minY, ink.minY < maxY {
+                    painted = painted.union(ink)
                 }
             }
             return true
@@ -385,30 +402,38 @@ final class CodeBlockTextLayout {
         return painted.isNull ? painted : painted.insetBy(dx: -1, dy: -1)
     }
 
-    /// TextKit 2 counts the advance of trailing whitespace, although most
-    /// whitespace paints nothing. Trailing whitespace adds width only as far
-    /// as its glyphs paint.
-    private static func width(of line: NSTextLineFragment) -> CGFloat {
-        let coreTextLine = coreTextLine(of: line)
-        let advance = line.typographicBounds.width
-        let trailingWhitespace = CTLineGetTrailingWhitespaceWidth(coreTextLine)
-        guard trailingWhitespace > 0 else { return advance }
-        let ink = CTLineGetImageBounds(coreTextLine, nil)
-        return max(advance - trailingWhitespace, ink.isEmpty ? 0 : min(ink.maxX, advance))
+    private func measuredLines(of fragment: NSTextLayoutFragment) -> [MeasuredLine] {
+        let offset = contentStorage.offset(from: contentStorage.documentRange.location, to: fragment.rangeInElement.location)
+        if let lines = measuredParagraphs[offset] {
+            return lines
+        }
+        let lines = Self.measure(fragment.textLineFragments)
+        measuredParagraphs[offset] = lines
+        return lines
     }
 
-    /// The bounds of what the line's glyphs paint, in the coordinates of its layout fragment.
-    private static func inkBounds(of line: NSTextLineFragment) -> CGRect {
-        let ink = CTLineGetImageBounds(coreTextLine(of: line), nil)
-        guard !ink.isEmpty else { return .null }
-        let origin = CGPoint(x: line.typographicBounds.minX + line.glyphOrigin.x, y: line.typographicBounds.minY + line.glyphOrigin.y)
-        return CGRect(x: origin.x + ink.minX, y: origin.y - ink.maxY, width: ink.width, height: ink.height)
-    }
-
-    /// TextKit 2 reports neither trailing whitespace nor glyph bounds, so a
-    /// Core Text line of the same text measures them.
-    private static func coreTextLine(of line: NSTextLineFragment) -> CTLine {
-        CTLineCreateWithAttributedString(line.attributedString.attributedSubstring(from: line.characterRange))
+    /// TextKit 2 reports neither trailing whitespace nor what glyphs paint, so
+    /// Core Text sets the same lines again. One typesetter per paragraph keeps
+    /// the bidirectional context of its lines. Trailing whitespace adds width
+    /// only as far as its glyphs paint.
+    private static func measure(_ lines: [NSTextLineFragment]) -> [MeasuredLine] {
+        guard let paragraph = lines.first?.attributedString else { return [] }
+        let typesetter = CTTypesetterCreateWithAttributedString(paragraph)
+        return lines.map { line in
+            let range = CFRange(location: line.characterRange.location, length: line.characterRange.length)
+            let coreTextLine = CTTypesetterCreateLine(typesetter, range)
+            let bounds = line.typographicBounds
+            let image = CTLineGetImageBounds(coreTextLine, nil)
+            let trailingWhitespace = CTLineGetTrailingWhitespaceWidth(coreTextLine)
+            var width = bounds.width
+            if trailingWhitespace > 0 {
+                width = max(bounds.width - trailingWhitespace, image.isEmpty ? 0 : min(image.maxX, bounds.width))
+            }
+            guard !image.isEmpty else { return MeasuredLine(maxX: bounds.minX + width, ink: .null) }
+            let origin = CGPoint(x: bounds.minX + line.glyphOrigin.x, y: bounds.minY + line.glyphOrigin.y)
+            let ink = CGRect(x: origin.x + image.minX, y: origin.y - image.maxY, width: image.width, height: image.height)
+            return MeasuredLine(maxX: bounds.minX + width, ink: ink)
+        }
     }
 }
 

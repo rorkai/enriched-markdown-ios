@@ -24,6 +24,44 @@ extension PerformanceBenchmarks {
         XCTAssertGreaterThan(blocks.first.map { Self.colorRuns(in: $0.attributedCode) } ?? 0, 4000)
         measure { _ = render() }
     }
+
+    private static let longHighlightedLine = "```swift\n"
+        + (1...1700).map { "v\($0)," }.joined(separator: " ")
+        + "\n```"
+
+    /// Scrolls a block of one long highlighted line from end to end in steps
+    /// that each move the drawn tile.
+    func testScrollAlongALongHighlightedLine() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        let textView = MarkdownTextView()
+        textView.styleConfig = Self.config
+        textView.frame = CGRect(x: 0, y: 0, width: 390, height: 100)
+        window.addSubview(textView)
+        textView.setMarkdownAttributedText(MarkdownRenderer.render(
+            Self.longHighlightedLine,
+            config: Self.config,
+            codeBlockLayout: .scrollable,
+            codeHighlighter: TokenHighlighter()
+        ))
+        textView.frame.size.height = textView.sizeThatFits(CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
+        textView.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        textView.layoutIfNeeded()
+
+        let block = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        let scrollView = try XCTUnwrap(block.firstSubview(of: UIScrollView.self))
+        let end = scrollView.contentSize.width - scrollView.bounds.width
+        XCTAssertGreaterThan(end, 50000)
+        measure {
+            for offset in stride(from: 0, through: end, by: 2000) {
+                scrollView.contentOffset.x = offset
+            }
+            scrollView.contentOffset.x = 0
+        }
+    }
 }
 
 /// Gives every token its own color run, like a grammar-based highlighter.

@@ -457,6 +457,22 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
     }
 
+    func testWideLineBelowTheTileLeavesItNarrow() throws {
+        let narrow = try XCTUnwrap(attachments(in: render("~~~\n1\n~~~")).first).layout.codeSize.width
+        let lines = Array(repeating: "1", count: 199) + [String(repeating: "W", count: 160)]
+        for separator in ["\n", "\u{2028}"] {
+            let rendered = render("~~~\n\(lines.joined(separator: separator))\n~~~")
+            let attachment = try XCTUnwrap(attachments(in: rendered).first)
+            let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self))
+            let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+            let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self))
+            XCTAssertTrue(scrollView.isScrollEnabled)
+            XCTAssertLessThan(codeView.frame.maxY, attachment.layout.codeSize.height)
+            XCTAssertLessThanOrEqual(codeView.frame.width, narrow + attachment.layout.contentInset * 2)
+            assertPaneShowsTheText(of: attachment, in: scrollView)
+        }
+    }
+
     func testTrailingWhitespaceAddsNoWidth() throws {
         let digits = Array(repeating: "1", count: 39).joined(separator: "\n")
         let spaces = String(repeating: " ", count: 80)
@@ -478,6 +494,11 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
     func testOghamSpaceMarksArePainted() throws {
         try assertPaintsWhatTheTextPaints(String(repeating: "\u{1680}", count: 12), font: .monospacedSystemFont(ofSize: 14, weight: .regular))
+    }
+
+    func testHebrewLinesJoinedByALineSeparatorArePainted() throws {
+        let line = String(repeating: " ", count: 20) + "\u{05D0}"
+        try assertPaintsWhatTheTextPaints("\(line)\u{2028}\(line)", font: .monospacedSystemFont(ofSize: 14, weight: .regular))
     }
 
     /// Checks that the block has room for every pixel of the text, and that
