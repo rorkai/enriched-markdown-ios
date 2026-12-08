@@ -328,7 +328,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// Coloring only the digit splits a keycap from its emoji.
+    /// Coloring only the digit puts a color boundary inside each keycap sequence.
     func testLastGlyphOfKeycapsWithColoredDigitsIsReachable() throws {
         try assertLastGlyphIsReachable(
             Array(repeating: "1\u{FE0F}\u{20E3}", count: 20).joined(separator: " "),
@@ -381,8 +381,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self), file: file, line: line)
         scrollView.contentOffset.x = max(scrollView.contentSize.width - scrollView.bounds.width, 0)
 
-        let codeOrigin = codeView.frame.minX - codeView.bounds.minX
-        let lastGlyphEnd = codeOrigin + drawnEnd(of: codeView.textLayout)
+        let lastGlyphEnd = expectedCodeOrigin(of: attachment).x + selectionEnd(of: codeView.textLayout)
         XCTAssertLessThanOrEqual(lastGlyphEnd, scrollView.bounds.maxX, "beyond the scroll limit", file: file, line: line)
         XCTAssertLessThanOrEqual(lastGlyphEnd, codeView.frame.maxX, "outside the drawn tile", file: file, line: line)
     }
@@ -395,8 +394,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         return count
     }
 
-    /// Selection segments follow the glyphs as drawn, not the measured size.
-    private func drawnEnd(of textLayout: CodeBlockTextLayout) -> CGFloat {
+    private func selectionEnd(of textLayout: CodeBlockTextLayout) -> CGFloat {
         let layoutManager = textLayout.layoutManager
         layoutManager.ensureLayout(for: layoutManager.documentRange)
         var end: CGFloat = 0
@@ -439,17 +437,32 @@ final class CodeBlockAttachmentTests: XCTestCase {
     }
 
     func testNarrowBlockDrawsOnlyItsCode() throws {
-        let rendered = render("~~~\n" + Array(repeating: "1", count: 100).joined(separator: "\n") + "\n~~~")
-        let attachment = try XCTUnwrap(attachments(in: rendered).first)
-        let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self))
-        let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
-        let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self))
-        XCTAssertLessThan(attachment.layout.codeSize.width * 4, scrollView.bounds.width)
-        XCTAssertLessThanOrEqual(codeView.frame.width, attachment.layout.codeSize.width + attachment.layout.contentInset * 2)
+        let digits = Array(repeating: "1", count: 100).joined(separator: "\n")
+        let digitsAndSpaces = Array(repeating: "1", count: 39).joined(separator: "\n") + "\n" + String(repeating: " ", count: 80)
+        for code in [digits, digitsAndSpaces] {
+            let rendered = render("~~~\n\(code)\n~~~")
+            let attachment = try XCTUnwrap(attachments(in: rendered).first)
+            let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self))
+            let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+            let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self))
+            XCTAssertLessThan(attachment.layout.codeSize.width * 4, scrollView.bounds.width)
+            XCTAssertLessThanOrEqual(codeView.frame.width, attachment.layout.codeSize.width + attachment.layout.contentInset * 2)
+        }
+    }
+
+    func testFinalLineOfSpacesAddsNoWidth() throws {
+        let digits = Array(repeating: "1", count: 39).joined(separator: "\n")
+        let spaces = try XCTUnwrap(attachments(in: render("~~~\n\(digits)\n\(String(repeating: " ", count: 80))\n~~~")).first)
+        let digit = try XCTUnwrap(attachments(in: render("~~~\n\(digits)\n1\n~~~")).first)
+        XCTAssertEqual(spaces.layout.codeSize, digit.layout.codeSize)
+        XCTAssertEqual(
+            CodeBlockTextLayout(attributedCode: spaces.attributedCode).size,
+            CodeBlockTextLayout(attributedCode: digit.attributedCode).size
+        )
     }
 
     /// Checks that the block has room for every pixel of the text, and that
-    /// the pane shows what the unclipped text paints there.
+    /// the four outer edges of the ink in the pane match the unclipped text's.
     private func assertPaintsWhatTheTextPaints(
         _ code: String,
         font: UIFont,
@@ -477,7 +490,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         .offsetBy(dx: pane.minX, dy: pane.minY)
 
         let layout = CodeBlockTextLayout(attributedCode: attachment.attributedCode)
-        let codeOrigin = CGPoint(x: codeView.frame.minX - codeView.bounds.minX, y: codeView.frame.minY - codeView.bounds.minY)
+        let codeOrigin = expectedCodeOrigin(of: attachment)
         let content = CGRect(origin: .zero, size: scrollView.contentSize)
         let painted = ink(of: layout, at: codeOrigin, within: content.insetBy(dx: -100, dy: -100), scale: scale)
         XCTAssertTrue(content.insetBy(dx: -1, dy: -1).contains(painted), "\(painted) outside \(content)", file: file, line: line)
@@ -488,6 +501,11 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertEqual(shown.minY, drawn.minY, accuracy: 1, "top edge", file: file, line: line)
         XCTAssertEqual(shown.maxX, drawn.maxX, accuracy: 1, "right edge", file: file, line: line)
         XCTAssertEqual(shown.maxY, drawn.maxY, accuracy: 1, "bottom edge", file: file, line: line)
+    }
+
+    private func expectedCodeOrigin(of attachment: CodeBlockAttachment) -> CGPoint {
+        let inset = attachment.style.padding + attachment.style.borderWidth
+        return CGPoint(x: max(inset - ceil(attachment.style.borderWidth), 0), y: inset)
     }
 
     private func ink(of layout: CodeBlockTextLayout, at origin: CGPoint, within area: CGRect, scale: CGFloat) -> CGRect {
@@ -647,7 +665,6 @@ final class CodeBlockAttachmentTests: XCTestCase {
     }
 }
 
-/// Colors the given ranges red.
 private struct RangeHighlighter: MarkdownCodeHighlighter {
     var ranges: [NSRange]
 

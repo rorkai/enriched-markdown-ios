@@ -198,7 +198,7 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
             return
         }
         tile = visible.insetBy(dx: -margin, dy: -margin).intersection(content)
-        let painted = codeView.paintedRect(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
+        let painted = codeView.textLayout.paintedRect(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
             .offsetBy(dx: codeOrigin.x, dy: codeOrigin.y)
             .integral
             .intersection(tile)
@@ -338,10 +338,11 @@ final class CodeBlockLiftView: UIView {
     }
 }
 
-/// A code block's code laid out by TextKit 2, one unwrapped line per paragraph.
+/// A code block's code laid out by TextKit 2 with wrapping disabled.
 final class CodeBlockTextLayout {
     let layoutManager = NSTextLayoutManager()
     private let contentStorage = NSTextContentStorage()
+    private static let visibleCharacters = CharacterSet.whitespacesAndNewlines.inverted
 
     init(attributedCode: NSAttributedString) {
         let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
@@ -357,13 +358,37 @@ final class CodeBlockTextLayout {
         var size = CGSize.zero
         layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame
-            for line in fragment.textLineFragments {
-                size.width = max(size.width, frame.minX + line.typographicBounds.maxX)
+            if !Self.isBlank(fragment) {
+                for line in fragment.textLineFragments {
+                    size.width = max(size.width, frame.minX + line.typographicBounds.maxX)
+                }
             }
             size.height = max(size.height, frame.maxY)
             return true
         }
         return size
+    }
+
+    /// The area that the lines between `minY` and `maxY` paint, overhangs included.
+    func paintedRect(from minY: CGFloat, to maxY: CGFloat) -> CGRect {
+        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
+        var painted = CGRect.null
+        layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            guard frame.minY < maxY else { return false }
+            if frame.maxY > minY, !Self.isBlank(fragment) {
+                painted = painted.union(fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY))
+            }
+            return true
+        }
+        return painted
+    }
+
+    /// TextKit 2 gives a line of only whitespace the width of that whitespace,
+    /// although it paints nothing. Such a line adds height but no width.
+    private static func isBlank(_ fragment: NSTextLayoutFragment) -> Bool {
+        guard let paragraph = fragment.textElement as? NSTextParagraph else { return false }
+        return paragraph.attributedString.string.rangeOfCharacter(from: visibleCharacters) == nil
     }
 }
 
@@ -381,22 +406,6 @@ final class CodeBlockContentView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    /// The area that the lines between `minY` and `maxY` paint, overhangs included.
-    func paintedRect(from minY: CGFloat, to maxY: CGFloat) -> CGRect {
-        let layoutManager = textLayout.layoutManager
-        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
-        var painted = CGRect.null
-        layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            let frame = fragment.layoutFragmentFrame
-            guard frame.minY < maxY else { return false }
-            if frame.maxY > minY {
-                painted = painted.union(fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY))
-            }
-            return true
-        }
-        return painted
     }
 
     override func draw(_ rect: CGRect) {

@@ -75,9 +75,9 @@ struct CodeBlockAttachmentLayout: Equatable {
     }
 
     /// Before iOS 27, `boundingRect` takes seconds on long code. From iOS 27
-    /// it is faster than TextKit 2, and both return the same size. On
-    /// 2026-12-08, 4,000 lines took 4.6 s with `boundingRect` and 130 ms with
-    /// TextKit 2 on iOS 26.5, and 11 ms and 166 ms on 27.2. Recheck on each new iOS.
+    /// it is faster than TextKit 2. On 2026-12-08, 4,000 lines took 4.6 s with
+    /// `boundingRect` and 130 ms with TextKit 2 on iOS 26.5, and 11 ms and
+    /// 166 ms on 27.2. Recheck on each new iOS.
     private static func typographicSize(of code: NSAttributedString) -> CGSize {
         if #available(iOS 27, *) {
             return code.boundingRect(

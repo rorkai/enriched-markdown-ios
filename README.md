@@ -753,7 +753,7 @@ EnrichedMarkdownText(content)
 
 A fenced block is colored when its info string names one of the bundled
 languages; a block with no language, or one outside the list, keeps the
-`CodeBlock()` color. Only the text color changes.
+`CodeBlock()` color. Highlighting sets only the foreground color attribute.
 
 | Language | Info strings |
 |----------|--------------|
