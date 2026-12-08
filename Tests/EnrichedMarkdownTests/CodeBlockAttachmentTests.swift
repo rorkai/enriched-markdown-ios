@@ -435,6 +435,23 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
+    /// An italic `f` that overhangs more than the padding paints into the
+    /// empty pane beside its short line.
+    func testTrailingItalicOverhangPaintsPastThePadding() throws {
+        config.codeBlock.padding = 1
+        try assertPaintsWhatTheTextPaints("// f", font: XCTUnwrap(UIFont(name: "TimesNewRomanPS-ItalicMT", size: 30)))
+    }
+
+    /// The end of a long second line paints at the scroll end, although the
+    /// first line is a single character.
+    func testLongSecondLinePaintsAtTheScrollEnd() throws {
+        try assertPaintsWhatTheTextPaints(
+            "x\n" + String(repeating: "w", count: 120) + "Z",
+            font: .monospacedSystemFont(ofSize: 14, weight: .regular),
+            scrolledToEnd: true
+        )
+    }
+
     /// A one-character column of code draws a buffer about its own width, not
     /// the width of the block.
     func testNarrowBlockDrawsOnlyItsCode() throws {
@@ -447,10 +464,9 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertLessThanOrEqual(codeView.frame.width, attachment.layout.codeSize.width + attachment.layout.contentInset * 2)
     }
 
-    /// Compares the pixels the block paints for `code` with the pixels of the
-    /// same text drawn with nothing clipping it. A block scrolled to its end
-    /// shows only the right part of its line, so only that edge and the top
-    /// and bottom are compared.
+    /// Checks that the block leaves room for every pixel the text paints, and
+    /// that the pane shows the same pixels as the text drawn with nothing
+    /// clipping it, cut to the part of the block that the pane shows.
     private func assertPaintsWhatTheTextPaints(
         _ code: String,
         font: UIFont,
@@ -470,30 +486,38 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
         codeView.layer.displayIfNeeded()
         let scale = codeView.contentScaleFactor
-        let shown = inkBounds(size: scrollView.bounds.size, scale: scale) { context in
-            context.translateBy(x: -scrollView.bounds.minX, y: -scrollView.bounds.minY)
+        let pane = scrollView.bounds
+        let shown = inkBounds(size: pane.size, scale: scale) { context in
+            context.translateBy(x: -pane.minX, y: -pane.minY)
             scrollView.layer.render(in: context)
         }
-        .offsetBy(dx: scrollView.bounds.minX, dy: scrollView.bounds.minY)
+        .offsetBy(dx: pane.minX, dy: pane.minY)
 
-        let margin: CGFloat = 100
         let layout = CodeBlockTextLayout(attributedCode: attachment.attributedCode)
-        let size = layout.size
-        let drawn = inkBounds(size: CGSize(width: size.width + margin * 2, height: size.height + margin * 2), scale: scale) { context in
+        let codeOrigin = CGPoint(x: codeView.frame.minX - codeView.bounds.minX, y: codeView.frame.minY - codeView.bounds.minY)
+        let content = CGRect(origin: .zero, size: scrollView.contentSize)
+        let painted = ink(of: layout, at: codeOrigin, within: content.insetBy(dx: -100, dy: -100), scale: scale)
+        XCTAssertTrue(content.insetBy(dx: -1, dy: -1).contains(painted), "\(painted) outside \(content)", file: file, line: line)
+
+        let drawn = ink(of: layout, at: codeOrigin, within: pane, scale: scale)
+        XCTAssertFalse(drawn.isNull, "no text in the pane", file: file, line: line)
+        XCTAssertEqual(shown.minX, drawn.minX, accuracy: 1, "left edge", file: file, line: line)
+        XCTAssertEqual(shown.minY, drawn.minY, accuracy: 1, "top edge", file: file, line: line)
+        XCTAssertEqual(shown.maxX, drawn.maxX, accuracy: 1, "right edge", file: file, line: line)
+        XCTAssertEqual(shown.maxY, drawn.maxY, accuracy: 1, "bottom edge", file: file, line: line)
+    }
+
+    /// The pixels inside `area` that the text paints when its layout starts
+    /// at `origin`, in the coordinates of `area`.
+    private func ink(of layout: CodeBlockTextLayout, at origin: CGPoint, within area: CGRect, scale: CGFloat) -> CGRect {
+        inkBounds(size: area.size, scale: scale) { context in
+            context.translateBy(x: origin.x - area.minX, y: origin.y - area.minY)
             layout.layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
-                let frame = fragment.layoutFragmentFrame
-                fragment.draw(at: CGPoint(x: frame.minX + margin, y: frame.minY + margin), in: context)
+                fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
                 return true
             }
         }
-        let codeOrigin = CGPoint(x: codeView.frame.minX - codeView.bounds.minX, y: codeView.frame.minY - codeView.bounds.minY)
-        let expected = drawn.offsetBy(dx: codeOrigin.x - margin, dy: codeOrigin.y - margin)
-        if !scrolledToEnd {
-            XCTAssertEqual(shown.minX, expected.minX, accuracy: 1, "left edge", file: file, line: line)
-        }
-        XCTAssertEqual(shown.minY, expected.minY, accuracy: 1, "top edge", file: file, line: line)
-        XCTAssertEqual(shown.maxX, expected.maxX, accuracy: 1, "right edge", file: file, line: line)
-        XCTAssertEqual(shown.maxY, expected.maxY, accuracy: 1, "bottom edge", file: file, line: line)
+        .offsetBy(dx: area.minX, dy: area.minY)
     }
 
     /// The smallest rectangle, in points, around the pixels that `draw` covers.

@@ -52,7 +52,6 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
     private let codeView: CodeBlockContentView
     private var didRestoreOffset = false
     private var codeOrigin = CGPoint.zero
-    private var paintableRect = CGRect.zero
     private var tile = CGRect.zero
     private weak var enclosingScrollView: UIScrollView?
     private var scrollObservation: NSKeyValueObservation?
@@ -145,7 +144,6 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         let horizontalPadding = max(inset - border, 0)
         let contentWidth = max(layout.codeSize.width + horizontalPadding * 2, pane.width)
         codeOrigin = CGPoint(x: horizontalPadding, y: inset)
-        paintableRect = CGRect(x: 0, y: 0, width: layout.codeSize.width + horizontalPadding * 2, height: pane.height)
         scrollView.contentSize = CGSize(width: contentWidth, height: pane.height)
         scrollView.isScrollEnabled = contentWidth > pane.width
         updateTile()
@@ -182,25 +180,27 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         }
     }
 
-    /// The tile covers the visible code and its padding with a margin. The
-    /// code view takes only the part of it that the tile's lines paint, so a
+    /// The tile covers the visible part of the pane with a margin. The code
+    /// view takes only the part of it that the tile's lines paint, so a
     /// glyph that paints past its typographic bounds, such as a trailing
-    /// italic `f` or an accent on the first line, draws into the padding
-    /// without a narrow block drawing a panel-wide buffer.
+    /// italic `f` or an accent on the first line, draws into the padding or
+    /// the empty pane beside a short line, while a narrow block still draws
+    /// a narrow buffer.
     private func updateTile() {
-        guard !paintableRect.isEmpty else { return }
+        let content = CGRect(origin: .zero, size: scrollView.contentSize)
+        guard !content.isEmpty else { return }
         var visible = scrollView.bounds
         if let window {
             visible = visible.intersection(scrollView.convert(window.bounds, from: window))
         }
-        visible = visible.intersection(paintableRect)
+        visible = visible.intersection(content)
         guard !visible.isEmpty else { return }
 
         let margin = Self.tileMargin
         if tile.contains(visible), tile.height <= visible.height + margin * 2, tile.width <= visible.width + margin * 2 {
             return
         }
-        tile = visible.insetBy(dx: -margin, dy: -margin).intersection(paintableRect)
+        tile = visible.insetBy(dx: -margin, dy: -margin).intersection(content)
         let painted = codeView.paintedRect(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
             .offsetBy(dx: codeOrigin.x, dy: codeOrigin.y)
             .integral
