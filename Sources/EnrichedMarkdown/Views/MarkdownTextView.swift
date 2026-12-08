@@ -437,13 +437,6 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         trackEnclosingScrollView()
         setDecorationNeedsDisplay()
         spoilerOverlays.update()
-        paintFadeForViewport()
-    }
-
-    /// Lets a fade paint the lines that come into view before they are drawn.
-    private func paintFadeForViewport() {
-        guard fadesInAppendedText else { return }
-        appendedTextFade.viewportDidChange()
     }
 
     override func didMoveToWindow() {
@@ -488,7 +481,6 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         enclosingScrollView = found
         scrollObservation = found?.observe(\.contentOffset, options: []) { [weak self] _, _ in
             self?.updateDecorationFrames()
-            self?.paintFadeForViewport()
         }
     }
 

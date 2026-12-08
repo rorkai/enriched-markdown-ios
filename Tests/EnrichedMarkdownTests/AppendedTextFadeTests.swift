@@ -18,11 +18,6 @@ final class AppendedTextFadeTests: XCTestCase {
         return MarkdownStyleConfiguration.resolve(layers: [.default, theme], traitCollection: traits)
     }()
 
-    /// Enough paragraphs to fill more than a window and to fade more than a frame paints whole.
-    private static let manyParagraphs = (1...40)
-        .map { "Paragraph \($0) adds a sentence that wraps onto a second line here." }
-        .joined(separator: "\n\n")
-
     private var time: CFTimeInterval = 100
     private var windows: [UIWindow] = []
 
@@ -156,25 +151,67 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(added, expected, accuracy: expected * 0.02, "the next addition showed on its first frame")
     }
 
-    func testALongAdditionIsHiddenWhereTheWindowShowsItAndWhereItScrollsIntoView() {
-        let markdown = "Prefix\n\n" + Self.manyParagraphs
-        let before = drawnInk(of: installedTextView(showing: "Prefix"), near: Self.ink)
-        let expected = installedTextView(showing: markdown, inScrollView: true)
-        let textView = installedTextView(showing: "Prefix", fades: true, inScrollView: true)
+    func testATrailingNewlineAfterABreakKeepsTheFade() {
+        let start = "Prefix\n\n---\n\nA"
+        let before = drawnInk(of: installedTextView(showing: start), near: Self.ink)
+        let after = drawnInk(of: installedTextView(showing: start + " Tail"), near: Self.ink)
+        let textView = installedTextView(showing: start, fades: true)
 
-        show(markdown, in: textView)
+        show(start + " Tail", in: textView)
+        show(start + " Tail\n", in: textView)
         let first = drawnInk(of: textView, near: Self.ink)
-        scrollToTheEnd(of: textView)
-        scrollToTheEnd(of: expected)
-        let scrolled = drawnInk(of: textView, near: Self.ink)
         advance(by: AppendedTextFade.duration, in: textView)
         let last = drawnInk(of: textView, near: Self.ink)
-        let shown = drawnInk(of: expected, near: Self.ink)
 
-        XCTAssertGreaterThan(textView.frame.height, 1_200, "the added text does not reach past the window")
-        XCTAssertEqual(first, before, accuracy: before * 0.02, "added lines below the old height showed")
-        XCTAssertEqual(scrolled, 0, "lines that scrolled into view showed")
-        XCTAssertEqual(last, shown, accuracy: shown * 0.005)
+        XCTAssertEqual(first, before, accuracy: (after - before) * 0.02, "the trailing newline showed the fading text")
+        XCTAssertEqual(last, after, accuracy: after * 0.005)
+    }
+
+    func testAnAdditionLongerThanAFadeShowsAtOnce() {
+        let markdown = "Prefix " + words(AppendedTextFade.longestFade / 5 + 1)
+        let expected = drawnInk(of: installedTextView(showing: markdown), near: Self.ink)
+        let textView = installedTextView(showing: "Prefix", fades: true)
+
+        show(markdown, in: textView)
+
+        XCTAssertEqual(drawnInk(of: textView, near: Self.ink), expected, accuracy: expected * 0.005)
+    }
+
+    func testAnAdditionThatTakesTheFadePastItsLengthShowsTheOlderTextAtOnce() {
+        let older = "Prefix " + words(AppendedTextFade.longestFade / 10 + 10)
+        let newer = older + " " + words(AppendedTextFade.longestFade / 10 + 10)
+        let expected = drawnInk(of: installedTextView(showing: older), near: Self.ink)
+        let textView = installedTextView(showing: "Prefix", fades: true)
+
+        show(older, in: textView)
+        show(newer, in: textView)
+
+        XCTAssertEqual(drawnInk(of: textView, near: Self.ink), expected, accuracy: expected * 0.02)
+    }
+
+    func testAnAdditionInMoreColorsThanAFadeShowsAtOnce() {
+        let links = String(repeating: "[a](https://example.com)b", count: AppendedTextFade.mostFadingColorRuns / 2 + 1)
+        let markdown = "Prefix " + links
+        let expected = installedTextView(showing: markdown)
+        let textView = installedTextView(showing: "Prefix", fades: true)
+
+        show(markdown, in: textView)
+
+        XCTAssertLessThan(textView.attributedText.length - 6, AppendedTextFade.longestFade)
+        let ink = drawnInk(of: expected, near: Self.ink), linkInk = drawnInk(of: expected, near: Self.linkInk)
+        XCTAssertEqual(drawnInk(of: textView, near: Self.ink), ink, accuracy: ink * 0.005)
+        XCTAssertEqual(drawnInk(of: textView, near: Self.linkInk), linkInk, accuracy: linkInk * 0.005)
+    }
+
+    func testAnAdditionToAParagraphLongerThanARedrawShowsAtOnce() {
+        let paragraph = "Prefix [" + words(AppendedTextFade.longestRedraw / 5) + "](https://example.com)"
+        let expected = drawnInk(of: installedTextView(showing: paragraph + " Tail"), near: Self.ink)
+        let textView = installedTextView(showing: paragraph, fades: true)
+
+        show(paragraph + " Tail", in: textView)
+
+        XCTAssertGreaterThan(textView.attributedText.length, AppendedTextFade.longestRedraw)
+        XCTAssertEqual(drawnInk(of: textView, near: Self.ink), expected, accuracy: expected * 0.005)
     }
 
     func testAFadeThroughTheModifierEndsOnItsOwnFrames() throws {
@@ -216,26 +253,16 @@ final class AppendedTextFadeTests: XCTestCase {
     // MARK: - Support
 
     /// A text view in its own window showing `markdown`, whose fades run on the test's clock.
-    private func installedTextView(
-        showing markdown: String,
-        fades: Bool = false,
-        inScrollView: Bool = false
-    ) -> MarkdownTextView {
+    private func installedTextView(showing markdown: String, fades: Bool = false) -> MarkdownTextView {
         let textView = MarkdownTextView()
         textView.backgroundColor = .clear
         textView.styleConfig = Self.config
         textView.appendedTextFade.now = { [unowned self] in time }
         textView.fadesInAppendedText = fades
         textView.frame = CGRect(x: 0, y: 0, width: 320, height: 10)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 1_600))
         window.overrideUserInterfaceStyle = .light
-        if inScrollView {
-            let scrollView = UIScrollView(frame: window.bounds)
-            scrollView.addSubview(textView)
-            window.addSubview(scrollView)
-        } else {
-            window.addSubview(textView)
-        }
+        window.addSubview(textView)
         window.makeKeyAndVisible()
         windows.append(window)
         show(markdown, in: textView)
@@ -277,10 +304,9 @@ final class AppendedTextFadeTests: XCTestCase {
         textView.frame.size.height = fit.height
     }
 
-    private func scrollToTheEnd(of textView: MarkdownTextView) {
-        guard let scrollView = textView.superview as? UIScrollView else { return }
-        scrollView.contentSize = textView.frame.size
-        scrollView.contentOffset.y = textView.frame.maxY - scrollView.bounds.height
+    /// `count` words of four letters, which take five characters each with their spaces.
+    private func words(_ count: Int) -> String {
+        Array(repeating: "word", count: count).joined(separator: " ")
     }
 
     private func advance(by interval: CFTimeInterval, in textView: MarkdownTextView) {

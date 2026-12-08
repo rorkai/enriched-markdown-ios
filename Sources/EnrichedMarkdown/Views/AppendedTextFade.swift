@@ -5,21 +5,28 @@ import UIKit
 /// A render whose markdown extends the previous markdown and whose text is longer starts a
 /// fade of what it added. On every frame the layout manager draws the fading characters in
 /// their own colors at the fade's opacity, through rendering attributes, which leave layout
-/// alone, and only the paragraphs that hold them redraw. A short fade, such as the chunk a
-/// stream adds, is painted whole. A longer one paints only the lines that the text view shows
-/// in its window, and paints the lines that come into view when it resizes or scrolls before
-/// they are drawn, so a frame costs what the screen shows, not what a render added or how
-/// long the document is. Attachments, such as scrollable code blocks and tables, and the
-/// drawn block decorations show at once.
+/// alone, and only the paragraphs that hold them redraw. At most ``longestFade`` characters
+/// fade at once, more than a stream adds while a fade runs, and the paragraphs that hold them
+/// are at most ``longestRedraw`` characters long, so a frame paints and redraws a bounded
+/// amount of text however long the document is. A larger addition, such as history that
+/// loads or a stream that catches up, and an addition to a longer paragraph show at once.
+/// Attachments, such as scrollable code blocks and tables, and the drawn block decorations
+/// show at once.
 @MainActor
 final class AppendedTextFade {
     /// How long added text takes to reach full opacity.
     static let duration: CFTimeInterval = 0.3
 
-    /// The most fading characters that a frame paints whole, without first finding the lines
-    /// on screen. That covers what a stream adds in 0.3 s and paints in about a millisecond
-    /// even when every word has a color of its own.
-    static let wholePaintLimit = 500
+    /// The most characters that fade at once.
+    static let longestFade = 500
+
+    /// The most runs of one text color that fade at once, which bounds a frame's work for
+    /// highlighted code, where a run can be a single character.
+    static let mostFadingColorRuns = 150
+
+    /// The most characters in the paragraphs that hold fading text, which the text view
+    /// redraws whole on every frame.
+    static let longestRedraw = 2_000
 
     /// The attributes that color text and the lines drawn through and under it.
     private static let colorKeys: [NSAttributedString.Key] = [.foregroundColor, .underlineColor, .strikethroughColor]
@@ -28,13 +35,6 @@ final class AppendedTextFade {
     private struct Fade {
         let location: Int
         let startTime: CFTimeInterval
-    }
-
-    /// The characters on the lines that the text view showed in its window, and the part of
-    /// the text view that the window showed then.
-    private struct ShownLines {
-        let shown: CGRect
-        let range: NSRange
     }
 
     /// The clock that fades are timed by, which tests replace.
@@ -49,10 +49,6 @@ final class AppendedTextFade {
     /// The range that carries rendering attributes, or nil when none does.
     private var paintedRange: NSRange?
 
-    /// The lines on screen, kept until the text changes or the window shows another part of
-    /// the text view.
-    private var shownLines: ShownLines?
-
     init(textView: UITextView) {
         self.textView = textView
     }
@@ -60,8 +56,12 @@ final class AppendedTextFade {
     /// Starts fading what `next` adds to `previous`, once the text view shows `next`, and
     /// ends every fade when `next` does not add to `previous`.
     ///
-    /// The first frame of the fade is painted before this returns, so added text never
-    /// shows at full opacity first.
+    /// A render that shows the same characters from markdown that only grew, such as a
+    /// trailing newline after a table, whose attachment is a new instance, keeps the fades. An
+    /// addition that would take the fading text past ``longestFade``, ``mostFadingColorRuns``
+    /// or ``longestRedraw`` ends the oldest fades early, and one that is past them on its own
+    /// shows at once with the rest. The first frame of a fade is painted before this returns,
+    /// so added text never shows at full opacity first.
     func textDidChange(
         from previous: NSAttributedString,
         markdown previousMarkdown: String?,
@@ -69,7 +69,11 @@ final class AppendedTextFade {
         markdown nextMarkdown: String?
     ) {
         clearPaintedRange()
-        shownLines = nil
+        if Self.markdown(nextMarkdown, extends: previousMarkdown),
+           previous.length == next.length, (previous.string as NSString).isEqual(to: next.string) {
+            paintFrame()
+            return
+        }
         guard let location = Self.appendedLocation(
             from: previous,
             markdown: previousMarkdown,
@@ -81,6 +85,13 @@ final class AppendedTextFade {
         }
         fades.removeAll { $0.location >= location }
         fades.append(Fade(location: location, startTime: now()))
+        while fades.count > 1, !fadingTextFits(in: next) {
+            fades.removeFirst()
+        }
+        guard fadingTextFits(in: next) else {
+            stop()
+            return
+        }
         paintFrame()
         startDisplayLink()
     }
@@ -92,17 +103,9 @@ final class AppendedTextFade {
         stop()
     }
 
-    /// Paints the lines that came into view, before they are drawn, when the window shows
-    /// another part of a text view whose fade is too long to paint whole.
-    func viewportDidChange() {
-        guard let textView, let shownLines, shownLines.shown != Self.shownArea(of: textView) else { return }
-        paintFrame()
-    }
-
     /// Ends every fade and shows the text at full opacity.
     func stop() {
         fades.removeAll()
-        shownLines = nil
         clearPaintedRange()
         displayLink?.invalidate()
         displayLink = nil
@@ -125,20 +128,14 @@ final class AppendedTextFade {
         }
         var changedRange: NSRange?
         for index in finished.reversed() {
-            if let paintedRange, let fadeRange = fadeRange(at: index, length: length) {
-                let range = NSIntersectionRange(fadeRange, paintedRange)
-                if range.length > 0 {
-                    removeRenderingAttributes(in: range, layoutManager: layoutManager, contentManager: contentManager)
-                    changedRange = Self.union(changedRange, range)
-                }
+            if let range = fadeRange(at: index, length: length) {
+                removeRenderingAttributes(in: range, layoutManager: layoutManager, contentManager: contentManager)
+                changedRange = Self.union(changedRange, range)
             }
             fades.remove(at: index)
         }
-        let paintableRange = paintableRange(from: fades[0].location, length: length, in: textView)
         for index in fades.indices {
-            guard let fadeRange = fadeRange(at: index, length: length) else { continue }
-            let range = NSIntersectionRange(fadeRange, paintableRange)
-            guard range.length > 0 else { continue }
+            guard let range = fadeRange(at: index, length: length) else { continue }
             let progress = (time - fades[index].startTime) / Self.duration
             paint(range, at: CGFloat(progress * (2 - progress)), in: textView)
             paintedRange = Self.union(paintedRange, range)
@@ -185,6 +182,22 @@ final class AppendedTextFade {
         }
     }
 
+    /// Whether the text from the first fade to the end of `text` stays within
+    /// ``longestFade`` characters and ``mostFadingColorRuns`` runs of one color, and the text
+    /// from the start of its paragraph within ``longestRedraw`` characters.
+    private func fadingTextFits(in text: NSAttributedString) -> Bool {
+        guard let first = fades.first, text.length - first.location <= Self.longestFade else { return false }
+        let paragraph = (text.string as NSString).paragraphRange(for: NSRange(location: first.location, length: 0))
+        guard text.length - paragraph.location <= Self.longestRedraw else { return false }
+        var runs = 0
+        let range = NSRange(location: first.location, length: text.length - first.location)
+        text.enumerateAttribute(.foregroundColor, in: range) { _, _, stop in
+            runs += 1
+            stop.pointee = ObjCBool(runs > Self.mostFadingColorRuns)
+        }
+        return runs <= Self.mostFadingColorRuns
+    }
+
     /// Draws the characters in `range` in their own colors at `opacity`, one run of each color
     /// at a time, so text in one color with bold or code inside it costs one run.
     private func paint(_ range: NSRange, at opacity: CGFloat, in textView: UITextView) {
@@ -220,56 +233,6 @@ final class AppendedTextFade {
         let start = min(fades[index].location, length)
         let end = index + 1 < fades.count ? min(fades[index + 1].location, length) : length
         return end > start ? NSRange(location: start, length: end - start) : nil
-    }
-
-    /// The fading characters from `start` on that a frame paints.
-    private func paintableRange(from start: Int, length: Int, in textView: UITextView) -> NSRange {
-        let fadingRange = NSRange(location: start, length: max(length - start, 0))
-        guard fadingRange.length > Self.wholePaintLimit else { return fadingRange }
-        let shown = Self.shownArea(of: textView)
-        if let shownLines, shownLines.shown == shown {
-            return shownLines.range
-        }
-        let range = lines(from: start, within: shown, of: textView)
-        shownLines = ShownLines(shown: shown, range: range)
-        return range
-    }
-
-    /// The part of the text view that its window shows, in the text view's coordinates. The
-    /// text view clips what it draws to its bounds.
-    private static func shownArea(of textView: UITextView) -> CGRect {
-        guard let window = textView.window else { return .null }
-        return textView.bounds.intersection(textView.convert(window.bounds, from: window))
-    }
-
-    /// The characters on the lines from `start` on that reach into `shown`.
-    private func lines(from start: Int, within shown: CGRect, of textView: UITextView) -> NSRange {
-        let none = NSRange(location: start, length: 0)
-        guard !shown.isEmpty,
-              let layoutManager = textView.textLayoutManager,
-              let contentManager = layoutManager.textContentManager,
-              let location = contentManager.location(contentManager.documentRange.location, offsetBy: start)
-        else { return none }
-        let top = shown.minY - textView.textContainerInset.top
-        let bottom = shown.maxY - textView.textContainerInset.top
-        var range: NSRange?
-        layoutManager.enumerateTextLayoutFragments(from: location, options: .ensuresLayout) { fragment in
-            let frame = fragment.layoutFragmentFrame
-            guard frame.minY < bottom else { return false }
-            guard frame.maxY > top, let paragraph = fragment.textElement?.elementRange?.location else { return true }
-            let paragraphStart = contentManager.offset(from: contentManager.documentRange.location, to: paragraph)
-            for line in fragment.textLineFragments {
-                let lineFrame = line.typographicBounds.offsetBy(dx: 0, dy: frame.minY)
-                guard lineFrame.maxY > top, lineFrame.minY < bottom else { continue }
-                let lineRange = NSRange(
-                    location: paragraphStart + line.characterRange.location,
-                    length: line.characterRange.length
-                )
-                range = Self.union(range, lineRange)
-            }
-            return true
-        }
-        return range ?? none
     }
 
     /// Redraws the paragraphs that hold `range`.
