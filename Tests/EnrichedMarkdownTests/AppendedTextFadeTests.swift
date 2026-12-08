@@ -421,13 +421,8 @@ final class AppendedTextFadeTests: XCTestCase {
     }
 
     func testAnAdditionInsideARunOfTheOtherDirectionHidesOnlyTheNewLetters() {
-        for (start, next) in [("Build של", "Build שלום"), ("שלום Bui", "שלום Build")] {
-            let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(next, config: Self.config))
-            let added = (rendered.string as NSString).range(of: String(next.dropFirst(start.count)))
-            rendered.addAttribute(.foregroundColor, value: UIColor.clear, range: added)
-            let reference = installedTextView(showing: next)
-            reference.setMarkdownAttributedText(rendered, markdown: next)
-            let hidden = drawnPixels(of: reference)
+        for (start, next) in [("Build של", "Build שלום"), ("Build ש", "Build של"), ("שלום Bui", "שלום Build")] {
+            let hidden = drawnPixels(of: next, hidingWhatItAddsTo: start)
             let full = drawnPixels(of: installedTextView(showing: next))
             let textView = installedTextView(showing: start, fades: true)
 
@@ -437,18 +432,66 @@ final class AppendedTextFadeTests: XCTestCase {
         }
     }
 
+    func testAnAdditionToLatinTextInARightToLeftParagraphHidesOnlyItself() {
+        let render = { MarkdownRenderer.render($0, config: Self.config, writingDirection: .rightToLeft) }
+        let hiddenText = NSMutableAttributedString(attributedString: render("Build it."))
+        hiddenText.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 8, length: 1))
+        let hidden = drawnPixels(of: installedTextView(showing: hiddenText, markdown: "Build it."))
+        let full = drawnPixels(of: installedTextView(showing: render("Build it."), markdown: "Build it."))
+        let textView = installedTextView(showing: render("Build it"), markdown: "Build it", fades: true)
+
+        textView.setMarkdownAttributedText(render("Build it."), markdown: "Build it.")
+        resize(textView, width: textView.frame.width)
+
+        XCTAssertLessThan(distance(drawnPixels(of: textView), hidden), distance(full, hidden) * 0.1)
+    }
+
+    func testMarksThatReachAcrossALineKeepTheirOwnOpacity() {
+        let large = MarkdownStyleConfiguration.resolve(
+            layers: [.default, Self.theme],
+            traitCollection: ThemeResolver.traitCollection(colorScheme: .light, dynamicTypeSize: .xxLarge)
+        )
+        for (start, added) in [
+            ("ตอนนี้ฉันกำลังเรียนรู้เรื่องกุ้ง", " และเกี๊ยวที่กรุงเทพฯ"),
+            ("दृष्टि कृषि गृह हृदय पृथ्वी", " and more Latin words to wrap below")
+        ] {
+            let next = start + added
+            let hidden = drawnPixels(of: next, hidingWhatItAddsTo: start, width: 300, config: large)
+            let full = drawnPixels(of: installedTextView(showing: next, width: 300, config: large))
+            let textView = installedTextView(showing: start, fades: true, width: 300, config: large)
+
+            show(next, in: textView, config: large)
+            let drawn = drawnPixels(of: textView)
+
+            XCTAssertLessThan(min(distance(drawn, hidden), distance(drawn, full)), distance(full, hidden) * 0.001, start)
+        }
+    }
+
     func testAFadeRunsOnTheLiveClock() {
         let textView = installedTextView(showing: "Prefix", fades: true)
         textView.appendedTextFade.frozenTime = nil
 
         show("Prefix Tail", in: textView)
         CATransaction.flush()
-        Thread.sleep(forTimeInterval: AppendedTextFade.duration / 2)
-        let opacities = textView.subviews.compactMap { $0.layer.mask?.presentation() }
-            .flatMap { $0.sublayers ?? [] }.map(\.opacity)
+        let fading = textView.subviews.compactMap { $0.layer.mask?.sublayers }.joined()
+            .filter { $0.animation(forKey: "opacity") != nil }
+        Thread.sleep(forTimeInterval: AppendedTextFade.duration / 3)
+        let opacities = fading.compactMap { $0.presentation()?.opacity }
 
         XCTAssertFalse(opacities.isEmpty, "no fade ran")
-        XCTAssertGreaterThan(opacities.min() ?? 0, 0.5, "the fade did not advance with the clock")
+        XCTAssert(opacities.allSatisfy { $0 > 0 && $0 < 1 }, "the fade was not partway at a third of its time: \(opacities)")
+    }
+
+    func testALayoutPassAfterTheFadeEndsShowsTheTextWithoutAMask() {
+        let textView = installedTextView(showing: "Prefix", fades: true)
+        show("Prefix Tail", in: textView)
+        XCTAssertTrue(isMasked(textView))
+
+        advance(by: AppendedTextFade.duration * 2, in: textView)
+        textView.setNeedsLayout()
+        textView.layoutIfNeeded()
+
+        XCTAssertFalse(isMasked(textView))
     }
 
     func testReduceMotionShowsAddedTextAtOnce() throws {
@@ -521,6 +564,33 @@ final class AppendedTextFadeTests: XCTestCase {
         windows.append(window)
         show(markdown, in: textView, config: config)
         return textView
+    }
+
+    private func installedTextView(
+        showing text: NSAttributedString,
+        markdown: String,
+        fades: Bool = false
+    ) -> MarkdownTextView {
+        let textView = installedTextView(showing: "", fades: fades)
+        textView.setMarkdownAttributedText(text, markdown: markdown)
+        resize(textView, width: textView.frame.width)
+        return textView
+    }
+
+    /// `markdown`'s pixels with the text it adds to `start` drawn clear, as a fade's first frame
+    /// should show it.
+    private func drawnPixels(
+        of markdown: String,
+        hidingWhatItAddsTo start: String,
+        width: CGFloat = 320,
+        config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
+    ) -> [UInt8] {
+        let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(markdown, config: config))
+        let added = (rendered.string as NSString).range(of: String(markdown.dropFirst(start.count)), options: .backwards)
+        rendered.addAttribute(.foregroundColor, value: UIColor.clear, range: added)
+        let reference = installedTextView(showing: markdown, width: width, config: config)
+        reference.setMarkdownAttributedText(rendered, markdown: markdown)
+        return drawnPixels(of: reference)
     }
 
     private func hostedText(_ markdown: String, fades: Bool, reducesMotion: Bool = false) -> AnyView {

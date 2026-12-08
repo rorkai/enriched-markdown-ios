@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 /// Fades in the text that each render adds to the end of a text view's document.
@@ -9,8 +10,9 @@ import UIKit
 final class AppendedTextFade {
     static let duration: CFTimeInterval = 0.3
 
-    /// When a render rewrites text that already showed, a diff finds what is new. A longer
-    /// rewrite, such as a late link definition that restyles text far back, shows at once.
+    /// When a render rewrites text that already showed, a diff finds what is new. If the rewrite
+    /// starts more than `longestRewrite` UTF-16 units before the old end, as when a late link
+    /// definition restyles text far back, the new text shows at once.
     /// A rewrite at both limits takes 0.1 ms to give up on (2026-12-08).
     static let longestRewrite = 2_000
     static let mostRewriteEdits = 64
@@ -49,7 +51,7 @@ final class AppendedTextFade {
         to next: NSAttributedString,
         markdown nextMarkdown: String?
     ) {
-        removeFinishedFades()
+        dropFinishedFades()
         guard previous.length > 0, Self.markdown(nextMarkdown, continues: previousMarkdown),
               let change = Self.change(
                   from: previous.string as NSString,
@@ -99,6 +101,11 @@ final class AppendedTextFade {
     /// changes width or an image above it loads, so call it on every layout pass.
     func layoutDidChange() {
         guard let textView, !fades.isEmpty else { return }
+        dropFinishedFades()
+        guard !fades.isEmpty else {
+            stop()
+            return
+        }
         let origin = CGPoint(
             x: textView.textContainerInset.left - textView.bounds.minX,
             y: textView.textContainerInset.top - textView.bounds.minY
@@ -294,15 +301,22 @@ final class AppendedTextFade {
     }
 
     private func removeFinishedFades() {
-        let now = frozenTime ?? CACurrentMediaTime()
-        let finished = fades.prefix { now - $0.beginTime >= Self.duration }.count
-        guard finished > 0 else { return }
-        fades.removeFirst(finished)
+        guard dropFinishedFades() else { return }
         if fades.isEmpty {
             stop()
         } else {
             layoutDidChange()
         }
+    }
+
+    /// A layout pass can end after the fades it was for, as the first layout of a long document
+    /// does, so it drops them before it measures any text.
+    @discardableResult
+    private func dropFinishedFades() -> Bool {
+        let now = frozenTime ?? CACurrentMediaTime()
+        let finished = fades.prefix { now - $0.beginTime >= Self.duration }.count
+        fades.removeFirst(finished)
+        return finished > 0
     }
 
     /// Hides one subview's part of the fading text.
@@ -359,8 +373,8 @@ final class AppendedTextFade {
     }
 
     /// The text from `location` on, in text container coordinates: the rest of its line, and
-    /// everything from the first line that starts at or after it. Nil if glyphs there reach out
-    /// of their line box, because old and new glyphs then overlap and no mask can hide only one.
+    /// everything from the first line that starts at or after it. Nil if glyphs reach across an
+    /// edge between old and new text, because no mask can then hide only the new ones.
     ///
     /// On a line that also holds older text only the new glyphs and the space after them are
     /// covered. Below that line everything is, so new list markers and attachments fade too.
@@ -376,18 +390,18 @@ final class AppendedTextFade {
         )
         let frame = fragment.layoutFragmentFrame
         let lines = fragment.textLineFragments
-        var neighbors: [NSTextLineFragment] = []
+        var edges: [(above: NSTextLineFragment?, below: NSTextLineFragment)] = []
         var top: CGFloat?
         var rects: [CGRect] = []
         for (index, line) in lines.enumerated() {
             let lineStart = paragraphStart + line.characterRange.location
             if lineStart >= location {
-                neighbors += lines[max(index - 1, 0)...index]
+                edges.append((index > 0 ? lines[index - 1] : nil, line))
                 top = index == 0 ? frame.minY : frame.minY + line.typographicBounds.minY
                 break
             }
             if location < lineStart + line.characterRange.length {
-                neighbors += lines[max(index - 1, 0)...index]
+                edges.append((index > 0 ? lines[index - 1] : nil, line))
                 rects += Self.rest(
                     of: line,
                     in: line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY),
@@ -400,12 +414,14 @@ final class AppendedTextFade {
         }
         if top == nil {
             layoutManager.enumerateTextLayoutFragments(from: fragment.rangeInElement.endLocation) { following in
-                neighbors += [lines.last, following.textLineFragments.first].compactMap { $0 }
+                if let below = following.textLineFragments.first {
+                    edges.append((lines.last, below))
+                }
                 top = following.layoutFragmentFrame.minY
                 return false
             }
         }
-        guard neighbors.allSatisfy(Self.inkFits) else { return nil }
+        guard Self.inkStaysApart(across: edges) else { return nil }
         if let top {
             rects.append(CGRect(x: canvas.minX, y: top, width: canvas.width, height: canvas.maxY - top))
         }
@@ -415,9 +431,10 @@ final class AppendedTextFade {
     /// The new glyphs on `line`, which starts with older text, widened to the canvas edge where
     /// they reach the end of the line, so that an underline past the last glyph is covered too.
     ///
-    /// If the carets along the line all move one way, the new glyphs lie past the caret where
-    /// they start. A line that mixes directions needs text segments, which took 10 ms for the
-    /// last characters of 5,000 paragraphs (2026-12-08).
+    /// In a left-to-right paragraph without right-to-left text the new glyphs lie right of the
+    /// caret where they start. Carets cannot tell that, because right-to-left letters after a
+    /// left-to-right word move their carets right too. Other paragraphs need text segments,
+    /// which took 12 ms for the last characters of 5,000 paragraphs (2026-12-08).
     private static func rest(
         of line: NSTextLineFragment,
         in bounds: CGRect,
@@ -426,15 +443,9 @@ final class AppendedTextFade {
         layoutManager: NSTextLayoutManager,
         canvas: CGRect
     ) -> [CGRect] {
-        let range = line.characterRange
-        let carets = (range.location..<NSMaxRange(range)).map { bounds.minX + line.locationForCharacter(at: $0).x }
-        let steps = zip(carets, carets.dropFirst()).map { $1 - $0 }
-        let caret = carets[start.index - range.location]
-        if steps.allSatisfy({ $0 >= -0.5 }) {
+        if runsLeftToRight(line) {
+            let caret = bounds.minX + line.locationForCharacter(at: start.index).x
             return [CGRect(x: caret, y: bounds.minY, width: canvas.maxX - caret, height: bounds.height)]
-        }
-        if steps.allSatisfy({ $0 <= 0.5 }) {
-            return [CGRect(x: canvas.minX, y: bounds.minY, width: caret - canvas.minX, height: bounds.height)]
         }
         guard let contentManager = layoutManager.textContentManager,
               let end = contentManager.location(start.location, offsetBy: length),
@@ -450,22 +461,59 @@ final class AppendedTextFade {
         return rects
     }
 
-    /// Whether every glyph of `line` stays inside its line box. A fixed line height below the
-    /// font's own, as the default theme's 26 pt gives from 23 pt text up, pushes glyphs into the
-    /// lines around them.
-    private static func inkFits(_ line: NSTextLineFragment) -> Bool {
+    /// Right-to-left letters and digits, and the controls that change direction. Other digits
+    /// and punctuation take the direction of the text around them, even across a line break, so
+    /// the whole paragraph is checked.
+    private static let reorderingCharacters: CharacterSet = {
+        let ranges: [ClosedRange<Unicode.Scalar>] = [
+            "\u{0590}"..."\u{08FF}", "\u{FB1D}"..."\u{FDFF}", "\u{FE70}"..."\u{FEFF}",
+            "\u{10800}"..."\u{10FFF}", "\u{1E800}"..."\u{1EFFF}",
+            "\u{200E}"..."\u{200F}", "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}"
+        ]
+        let set = ranges.reduce(into: CharacterSet()) { $0.insert(charactersIn: $1) }
+        return CharacterSet(bitmapRepresentation: set.bitmapRepresentation)
+    }()
+
+    private static func runsLeftToRight(_ line: NSTextLineFragment) -> Bool {
+        let paragraph = line.attributedString
+        let style = paragraph.attribute(.paragraphStyle, at: line.characterRange.location, effectiveRange: nil)
+        return !TextLayoutHelpers.paragraphIsRTL(style as? NSParagraphStyle)
+            && (paragraph.string as NSString).rangeOfCharacter(from: reorderingCharacters).location == NSNotFound
+    }
+
+    /// Whether the glyphs on each side of each edge stay on their own side. A fixed line height
+    /// below the font's own pushes glyphs into the lines around them. Thai tone marks reach
+    /// further than the font's ascender, so the shaped glyphs are measured.
+    private static func inkStaysApart(across edges: [(above: NSTextLineFragment?, below: NSTextLineFragment)]) -> Bool {
+        var overhangs: [ObjectIdentifier: (top: CGFloat, bottom: CGFloat)] = [:]
+        func overhang(of line: NSTextLineFragment) -> (top: CGFloat, bottom: CGFloat) {
+            if let known = overhangs[ObjectIdentifier(line)] { return known }
+            let measured = inkOverhang(of: line)
+            overhangs[ObjectIdentifier(line)] = measured
+            return measured
+        }
+        return edges.allSatisfy { edge in
+            (edge.above.map { overhang(of: $0).bottom <= 0 } ?? true) && overhang(of: edge.below).top <= 0
+        }
+    }
+
+    /// How far the shaped glyphs of `line` reach above and below its line box. Core Text applies
+    /// the baseline offset that centers text in a taller line, so the ink bounds include it.
+    /// A run does not retain its line, so the line has to outlive the reads of its runs.
+    private static func inkOverhang(of line: NSTextLineFragment) -> (top: CGFloat, bottom: CGFloat) {
+        let text = line.attributedString.attributedSubstring(from: line.characterRange)
         let baseline = line.glyphOrigin.y
-        let below = line.typographicBounds.height - baseline
-        var fits = true
-        line.attributedString.enumerateAttributes(in: line.characterRange) { attributes, _, stop in
-            guard let font = attributes[.font] as? UIFont else { return }
-            let raise = (attributes[.baselineOffset] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
-            if font.ascender + raise > baseline + 0.5 || -font.descender - raise > below + 0.5 {
-                fits = false
-                stop.pointee = true
+        let depth = line.typographicBounds.height - baseline
+        let shaped = CTLineCreateWithAttributedString(text)
+        return withExtendedLifetime(shaped) {
+            let runs = CTLineGetGlyphRuns(shaped) as? [CTRun] ?? []
+            return runs.reduce((top: -CGFloat.infinity, bottom: -CGFloat.infinity)) { overhang, run in
+                let ink = CTRunGetImageBounds(run, nil, CFRange())
+                let isAttachment = text.attribute(.attachment, at: CTRunGetStringRange(run).location, effectiveRange: nil) != nil
+                guard !ink.isEmpty, !isAttachment else { return overhang }
+                return (max(overhang.top, ink.maxY - baseline), max(overhang.bottom, -ink.minY - depth))
             }
         }
-        return fits
     }
 
     /// Lays out only the fragment at `location`. Enumerating with `.ensuresLayout` lays out
