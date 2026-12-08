@@ -1,67 +1,56 @@
 import UIKit
 
-/// Fades in the characters that each render adds to the end of a text view's document.
+/// Fades in the text that each render adds to the end of a text view's document.
 ///
-/// A render whose markdown extends the previous markdown and whose text is longer starts a
-/// fade of what it added. On every frame the layout manager draws the fading characters in
-/// their own colors at the fade's opacity, through rendering attributes, which leave layout
-/// alone, and only the paragraphs that hold them redraw. At most ``longestFade`` characters
-/// fade at once, more than a stream adds while a fade runs, and the paragraphs that hold them
-/// are at most ``longestRedraw`` characters long, so a frame paints and redraws a bounded
-/// amount of text however long the document is. A larger addition, such as history that
-/// loads or a stream that catches up, and an addition to a longer paragraph show at once.
-/// Attachments, such as scrollable code blocks and tables, and the drawn block decorations
-/// show at once.
+/// Opacity goes through rendering attributes, so a fade never changes layout. The limits
+/// below keep each frame cheap. A larger addition usually comes from loaded history rather
+/// than a stream, so it shows at once.
 @MainActor
 final class AppendedTextFade {
-    /// How long added text takes to reach full opacity.
     static let duration: CFTimeInterval = 0.3
 
-    /// The most characters that fade at once.
+    /// Streamed replies added at most 426 characters during one fade (2026-12-08). Recheck if
+    /// streams get faster.
     static let longestFade = 500
 
-    /// The most runs of one text color that fade at once, which bounds a frame's work for
-    /// highlighted code, where a run can be a single character.
+    /// Highlighted code can change color on every character. 500 single-character runs took 8
+    /// to 20 ms a frame (2026-12-08).
     static let mostFadingColorRuns = 150
 
-    /// The most characters in the paragraphs that hold fading text, which the text view
-    /// redraws whole on every frame.
+    /// A fading paragraph redraws whole on every frame. One of 25,000 characters took 106 ms,
+    /// and streamed paragraphs stayed under 1,600 characters (2026-12-08).
     static let longestRedraw = 2_000
 
-    /// The attributes that color text and the lines drawn through and under it.
     private static let colorKeys: [NSAttributedString.Key] = [.foregroundColor, .underlineColor, .strikethroughColor]
 
-    /// Added text from `location` up to the next fade or the end of the document.
+    /// Covers the text from `location` to the next fade or the end of the document.
     private struct Fade {
         let location: Int
         let startTime: CFTimeInterval
     }
 
-    /// The clock that fades are timed by, which tests replace.
+    /// Tests replace the clock.
     var now: () -> CFTimeInterval = CACurrentMediaTime
 
     private weak var textView: UITextView?
 
-    /// The fades in progress, ordered by location.
+    /// Ordered by location.
     private var fades: [Fade] = []
     private var displayLink: CADisplayLink?
-
-    /// The range that carries rendering attributes, or nil when none does.
     private var paintedRange: NSRange?
 
     init(textView: UITextView) {
         self.textView = textView
     }
 
-    /// Starts fading what `next` adds to `previous`, once the text view shows `next`, and
-    /// ends every fade when `next` does not add to `previous`.
+    /// Starts fading what `next` adds to `previous`, or ends every fade if `next` is not an
+    /// addition. Call it after the text view shows `next`. It paints the first frame before
+    /// it returns, so new text never flashes at full opacity.
     ///
-    /// A render that shows the same characters from markdown that only grew, such as a
-    /// trailing newline after a table, whose attachment is a new instance, keeps the fades. An
-    /// addition that would take the fading text past ``longestFade``, ``mostFadingColorRuns``
-    /// or ``longestRedraw`` ends the oldest fades early, and one that is past them on its own
-    /// shows at once with the rest. The first frame of a fade is painted before this returns,
-    /// so added text never shows at full opacity first.
+    /// Each render creates new attachments, so the same text can compare unequal. If the
+    /// markdown only grew and the characters did not change, the fades keep running. If the
+    /// fading text would pass a limit, the oldest fades end early, or all of them if the new
+    /// text passes it alone.
     func textDidChange(
         from previous: NSAttributedString,
         markdown previousMarkdown: String?,
@@ -96,8 +85,7 @@ final class AppendedTextFade {
         startDisplayLink()
     }
 
-    /// Ends every fade when a render that draws the same text comes from markdown that does
-    /// not extend the previous markdown, because the text it shows then replaced the old.
+    /// Ends every fade if the new markdown replaced the old one instead of extending it.
     func sameTextDidRender(markdown previousMarkdown: String?, to nextMarkdown: String?) {
         guard !Self.markdown(nextMarkdown, extends: previousMarkdown) else { return }
         stop()
@@ -111,8 +99,7 @@ final class AppendedTextFade {
         displayLink = nil
     }
 
-    /// Paints the fading characters at their opacity for the current time, and stops once
-    /// none fades.
+    /// Paints the current frame, and stops once every fade has finished.
     func paintFrame() {
         let time = now()
         guard let textView, let layoutManager = textView.textLayoutManager,
@@ -146,15 +133,11 @@ final class AppendedTextFade {
         }
     }
 
-    /// Where the added text starts in `next`, or nil when `next` is not an addition to
-    /// `previous`.
+    /// Where the added text starts in `next`, or nil if `next` is not an addition.
     ///
-    /// Text is added when the markdown grows by text at its end and the rendered text grows
-    /// with it. The fade covers as many characters at the end as the rendered text grew by.
-    /// A render can restyle text it rendered before, as when a closing `**` turns literal
-    /// asterisks into bold, so the strings can part well before the new text, and fading from
-    /// there would fade in text that already showed. The start moves back to the start of the
-    /// character it falls inside, such as an emoji that replaced the last character before.
+    /// The fade covers as many characters as the text grew by. The strings can differ much
+    /// earlier, because a render can restyle older text, as when a closing `**` turns
+    /// literal asterisks into bold.
     static func appendedLocation(
         from previous: NSAttributedString,
         markdown previousMarkdown: String?,
@@ -166,10 +149,9 @@ final class AppendedTextFade {
         return (next.string as NSString).rangeOfComposedCharacterSequence(at: previous.length).location
     }
 
-    /// Whether `next` is `previous` with more text at its end.
+    /// Whether `next` is `previous` with more at the end.
     ///
-    /// The strings are compared as blocks of UTF-8 bytes, because walking a long document
-    /// character by character on every streamed chunk takes milliseconds of the main thread.
+    /// Comparing characters took 43 ms for a 5 MB document, and bytes take 0.2 ms (2026-12-08).
     static func markdown(_ next: String?, extends previous: String?) -> Bool {
         guard var next, var previous else { return false }
         return next.withUTF8 { nextBytes in
@@ -182,9 +164,6 @@ final class AppendedTextFade {
         }
     }
 
-    /// Whether the text from the first fade to the end of `text` stays within
-    /// ``longestFade`` characters and ``mostFadingColorRuns`` runs of one color, and the text
-    /// from the start of its paragraph within ``longestRedraw`` characters.
     private func fadingTextFits(in text: NSAttributedString) -> Bool {
         guard let first = fades.first, text.length - first.location <= Self.longestFade else { return false }
         let paragraph = (text.string as NSString).paragraphRange(for: NSRange(location: first.location, length: 0))
@@ -198,8 +177,6 @@ final class AppendedTextFade {
         return runs <= Self.mostFadingColorRuns
     }
 
-    /// Draws the characters in `range` in their own colors at `opacity`, one run of each color
-    /// at a time, so text in one color with bold or code inside it costs one run.
     private func paint(_ range: NSRange, at opacity: CGFloat, in textView: UITextView) {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
@@ -227,18 +204,14 @@ final class AppendedTextFade {
         }
     }
 
-    /// The text of the fade at `index`, up to the next fade or the end of a document of
-    /// `length` characters, or nil when it is empty.
     private func fadeRange(at index: Int, length: Int) -> NSRange? {
         let start = min(fades[index].location, length)
         let end = index + 1 < fades.count ? min(fades[index + 1].location, length) : length
         return end > start ? NSRange(location: start, length: end - start) : nil
     }
 
-    /// Redraws the paragraphs that hold `range`.
-    ///
-    /// The text view draws every paragraph in a view of its own, and redrawing the whole text
-    /// view redraws all of them, which takes hundreds of milliseconds in a long document.
+    /// Redraws only the paragraphs that hold `range`. Redrawing the whole text view took 2.2 s
+    /// at 5,000 paragraphs (2026-12-08).
     private func redraw(_ range: NSRange, in textView: UITextView) {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,

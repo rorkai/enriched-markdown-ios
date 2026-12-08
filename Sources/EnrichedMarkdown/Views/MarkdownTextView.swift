@@ -28,8 +28,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// document. This can.
     private var renderedText: NSAttributedString?
 
-    /// The markdown of the last render, which drew the same text as `renderedText`, or nil
-    /// when it was not given.
+    /// The markdown behind `renderedText`, if the caller passed it.
     private var renderedMarkdown: String?
 
     private struct CachedFit {
@@ -67,10 +66,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
 
     private(set) var trailingSpacing = TrailingSpacing()
 
-    /// Whether text that a new render adds to the end of the document fades in.
-    ///
-    /// Only a render whose markdown extends the previous render's markdown adds text, so a
-    /// render fades in only when the caller gives its markdown.
+    /// Fades in text that a render adds to the end. It needs the markdown passed to
+    /// `setMarkdownAttributedText(_:markdown:)`.
     var fadesInAppendedText: Bool = false {
         didSet {
             if !fadesInAppendedText {
@@ -312,7 +309,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         return plain
     }
 
-    /// Shows `attributedText`, rendered from `markdown` when the caller knows it.
+    /// Pass the `markdown` that `attributedText` came from so that appended text can fade in.
     func setMarkdownAttributedText(_ attributedText: NSAttributedString, markdown: String? = nil) {
         // Identity first, and not as an optimization: the round trip through
         // `attributedText` does not compare equal to what was set, so the

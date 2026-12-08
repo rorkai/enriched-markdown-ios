@@ -252,7 +252,7 @@ final class AppendedTextFadeTests: XCTestCase {
 
     // MARK: - Support
 
-    /// A text view in its own window showing `markdown`, whose fades run on the test's clock.
+    /// Its fades run on `time`.
     private func installedTextView(showing markdown: String, fades: Bool = false) -> MarkdownTextView {
         let textView = MarkdownTextView()
         textView.backgroundColor = .clear
@@ -273,7 +273,7 @@ final class AppendedTextFadeTests: XCTestCase {
         AnyView(EnrichedMarkdownText(markdown).markdownTheme(Self.theme).markdownFadesInAppendedText(fades))
     }
 
-    /// An `EnrichedMarkdownText` in its own window, once it shows `markdown`.
+    /// Returns once the view shows `markdown`.
     private func hostedTextView(
         showing markdown: String,
         fades: Bool
@@ -290,7 +290,7 @@ final class AppendedTextFadeTests: XCTestCase {
         return (host, textView)
     }
 
-    /// Runs the main run loop until `condition` holds, for at most two seconds.
+    /// Gives up after two seconds.
     private func runMainLoop(until condition: () -> Bool) {
         let deadline = Date(timeIntervalSinceNow: 2)
         while !condition(), Date() < deadline {
@@ -304,7 +304,7 @@ final class AppendedTextFadeTests: XCTestCase {
         textView.frame.size.height = fit.height
     }
 
-    /// `count` words of four letters, which take five characters each with their spaces.
+    /// Five characters per word, counting the space.
     private func words(_ count: Int) -> String {
         Array(repeating: "word", count: count).joined(separator: " ")
     }
@@ -314,8 +314,7 @@ final class AppendedTextFadeTests: XCTestCase {
         textView.appendedTextFade.paintFrame()
     }
 
-    /// The opacity summed over the pixels drawn in `color`'s hue, as the text view's layers
-    /// show it in its window after a display pass.
+    /// Sums the alpha of the pixels in `color`'s hue that the window shows.
     private func drawnInk(of textView: MarkdownTextView, near color: UIColor) -> Double {
         textView.layoutIfNeeded()
         func display(_ layer: CALayer) {

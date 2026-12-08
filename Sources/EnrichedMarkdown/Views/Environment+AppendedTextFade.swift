@@ -12,11 +12,10 @@ public extension EnvironmentValues {
 }
 
 public extension View {
-    /// Fades in the text that a new render adds to the end of a document, as when markdown
-    /// streams in a chunk at a time, instead of showing each chunk at once. The first render,
-    /// a render of different markdown, a render whose text does not grow, an addition of more
-    /// than 500 characters, and an addition to a paragraph longer than 2,000 characters show
-    /// at once.
+    /// Fades in the text that each render adds to the end of the document, as when markdown
+    /// streams in. If the new markdown does not start with the previous markdown, the text
+    /// shows at once. So does an addition of more than 500 characters or 150 color runs, and
+    /// text added to a paragraph longer than 2,000 characters.
     func markdownFadesInAppendedText(_ isEnabled: Bool = true) -> some View {
         environment(\.markdownFadesInAppendedText, isEnabled)
     }
