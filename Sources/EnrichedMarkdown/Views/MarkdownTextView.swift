@@ -28,7 +28,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// document. This can.
     private var renderedText: NSAttributedString?
 
-    /// The markdown that `renderedText` was rendered from, or nil when it was not given.
+    /// The markdown of the last render, which drew the same text as `renderedText`, or nil
+    /// when it was not given.
     private var renderedMarkdown: String?
 
     private struct CachedFit {
@@ -319,7 +320,13 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         // document — measured at 30 re-assignments a second under a parent
         // that re-evaluates at frame rate.
         if let renderedText, renderedText === attributedText { return }
-        guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else { return }
+        guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else {
+            if fadesInAppendedText, markdown != renderedMarkdown {
+                appendedTextFade.sameTextDidRender(markdown: renderedMarkdown, to: markdown)
+            }
+            renderedMarkdown = markdown
+            return
+        }
         carryScrollOffsets(from: renderedText, to: attributedText)
         let previousText = renderedText
         let previousMarkdown = renderedMarkdown
@@ -430,6 +437,13 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         trackEnclosingScrollView()
         setDecorationNeedsDisplay()
         spoilerOverlays.update()
+        paintFadeForViewport()
+    }
+
+    /// Lets a fade paint the lines that come into view before they are drawn.
+    private func paintFadeForViewport() {
+        guard fadesInAppendedText else { return }
+        appendedTextFade.viewportDidChange()
     }
 
     override func didMoveToWindow() {
@@ -474,6 +488,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         enclosingScrollView = found
         scrollObservation = found?.observe(\.contentOffset, options: []) { [weak self] _, _ in
             self?.updateDecorationFrames()
+            self?.paintFadeForViewport()
         }
     }
 
