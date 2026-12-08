@@ -32,6 +32,17 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
     // MARK: - Verbatim slices
 
+    func testALeadingEscapeStaysInTheCopy() {
+        var fadeOptions = MarkdownParsingOptions.commonMark
+        fadeOptions.sourceSpans = true
+        for options in [MarkdownParsingOptions.commonMark, fadeOptions] {
+            XCTAssertEqual(
+                copyMarkdown(selecting: "# heading", in: "intro\n\n\\# heading\n\nend", options: options),
+                "\\# heading"
+            )
+        }
+    }
+
     func testParagraphSubstringIsSlicedVerbatim() {
         XCTAssertEqual(
             copyMarkdown(selecting: "second paragraph", in: "first paragraph\n\nsecond paragraph"),

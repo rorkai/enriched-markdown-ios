@@ -18,6 +18,7 @@ static_assert(static_cast<int>(Markdown::NodeType::Admonition) == 32,
 
 struct EMCParseResult {
   std::shared_ptr<Markdown::MarkdownASTNode> root;
+  Markdown::SourceSpans sourceSpans;
 };
 
 struct EMASTAttributeIterator {
@@ -37,7 +38,7 @@ extern "C" {
 
 EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latexMath, int superscript, int subscript,
                                   int highlight, int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines,
-                                  int admonitions) {
+                                  int admonitions, int sourceSpans) {
   auto *result = new (std::nothrow) EMCParseResult();
   if (!result) {
     return nullptr;
@@ -53,10 +54,12 @@ EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latex
   flags.permissiveAutolinks = permissiveAutolinks != 0;
   flags.preserveBlankLines = preserveBlankLines != 0;
   flags.admonitions = admonitions != 0;
+  flags.sourceSpans = sourceSpans != 0;
 
   Markdown::MD4CParser parser;
   // TODO: when implementing flavor support, pass isGFM based on the flavor instead of the default.
   result->root = parser.parse(markdown ? std::string(markdown) : "", flags);
+  result->sourceSpans = parser.takeSourceSpans();
   return result;
 }
 
@@ -85,19 +88,24 @@ const char *em_ast_node_content(const void *node) {
   return asNode(node)->content.c_str();
 }
 
-size_t em_ast_node_source_span_count(const void *node) {
-  if (!node) {
+size_t em_ast_node_source_span_count(const EMCParseResult *result, const void *node) {
+  if (!result || !node) {
     return 0;
   }
-  return asNode(node)->sourceSpans.size();
+  auto spans = result->sourceSpans.find(asNode(node));
+  return spans == result->sourceSpans.end() ? 0 : spans->second.size();
 }
 
-void em_ast_node_source_span_at(const void *node, size_t index, size_t *contentStart, size_t *sourceStart,
-                                size_t *length) {
-  if (!node || index >= asNode(node)->sourceSpans.size()) {
+void em_ast_node_source_span_at(const EMCParseResult *result, const void *node, size_t index,
+                                size_t *contentStart, size_t *sourceStart, size_t *length) {
+  if (!result || !node) {
     return;
   }
-  const auto &span = asNode(node)->sourceSpans[index];
+  auto spans = result->sourceSpans.find(asNode(node));
+  if (spans == result->sourceSpans.end() || index >= spans->second.size()) {
+    return;
+  }
+  const auto &span = spans->second[index];
   *contentStart = span.contentStart;
   *sourceStart = span.sourceStart;
   *length = span.length;

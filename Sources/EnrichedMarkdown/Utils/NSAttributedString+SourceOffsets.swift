@@ -58,6 +58,17 @@ final class MarkdownSourceSpans: NSObject {
 }
 
 extension NSAttributedString {
+    /// The index of the first character in `range` that has a source range, if any does.
+    func firstCharacterWithSourceRange(in range: NSRange) -> Int? {
+        var result: Int?
+        enumerateAttribute(MarkdownAttribute.sourceRange, in: range) { value, run, stop in
+            guard value != nil else { return }
+            result = run.location
+            stop.pointee = true
+        }
+        return result
+    }
+
     /// The index after the last character that markdown bytes before `sourceStart` produced,
     /// read from the source ranges and spans the renderer tags runs with. Characters without a
     /// source range, such as paragraph breaks, count as later ones. An attachment belongs to the

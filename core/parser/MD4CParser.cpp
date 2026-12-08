@@ -22,8 +22,11 @@ public:
   std::vector<std::shared_ptr<MarkdownASTNode>> nodeStack;
   std::string currentText;
   std::vector<SourceSpan> currentSpans;
+  SourceSpans sourceSpans;
   const char *inputText = nullptr;
   size_t inputSize = 0;
+  bool recordsSourceSpans = false;
+  size_t lastSourceEnd = 0;
   bool inHtmlBlock = false;
   std::string htmlBlockContent;
 
@@ -49,6 +52,8 @@ public:
     currentText.clear();
     currentText.reserve(256);
     currentSpans.clear();
+    sourceSpans.clear();
+    lastSourceEnd = 0;
     inHtmlBlock = false;
     htmlBlockContent.clear();
   }
@@ -57,10 +62,12 @@ public:
     if (!currentText.empty() && !nodeStack.empty()) {
       auto textNode = std::make_shared<MarkdownASTNode>(NodeType::Text);
       textNode->content = std::move(currentText);
-      textNode->sourceSpans = std::move(currentSpans);
+      if (!currentSpans.empty()) {
+        sourceSpans.emplace(textNode.get(), std::move(currentSpans));
+        currentSpans.clear();
+      }
       nodeStack.back()->addChild(std::move(textNode));
       currentText.clear();
-      currentSpans.clear();
     }
   }
 
@@ -79,7 +86,7 @@ public:
 
   void appendText(const char *text, size_t size) {
     uint32_t offset;
-    if (sourceOffset(text, size, offset)) {
+    if (recordsSourceSpans && sourceOffset(text, size, offset)) {
       auto contentStart = static_cast<uint32_t>(currentText.size());
       if (!currentSpans.empty() && currentSpans.back().contentStart + currentSpans.back().length == contentStart &&
           currentSpans.back().sourceStart + currentSpans.back().length == offset) {
@@ -87,8 +94,33 @@ public:
       } else {
         currentSpans.push_back({contentStart, offset, static_cast<uint32_t>(size)});
       }
+      lastSourceEnd = offset + size;
     }
     currentText.append(text, size);
+  }
+
+  void noteSourceText(const char *text, size_t size) {
+    uint32_t offset;
+    if (recordsSourceSpans && sourceOffset(text, size, offset)) {
+      lastSourceEnd = offset + size;
+    }
+  }
+
+  // md4c reports no position for an image, and a reference image's destination lies in its
+  // definition. md4c passes any other `![` as text, unless it sits in a link's destination or
+  // title, so the first one after the last text it passed opens the image.
+  bool imageStart(uint32_t &offset) {
+    if (!recordsSourceSpans || !inputText) {
+      return false;
+    }
+    for (size_t index = lastSourceEnd; index + 1 < inputSize; ++index) {
+      if (inputText[index] == '!' && inputText[index + 1] == '[') {
+        offset = static_cast<uint32_t>(index);
+        lastSourceEnd = index + 2;
+        return true;
+      }
+    }
+    return false;
   }
 
   void pushNode(std::shared_ptr<MarkdownASTNode> node) {
@@ -379,8 +411,8 @@ public:
             node->setAttribute(ATTR_URL, url);
           }
           uint32_t offset;
-          if (imgDetail->src.text && impl->sourceOffset(imgDetail->src.text, imgDetail->src.size, offset)) {
-            node->sourceSpans.push_back({0, offset, 0});
+          if (impl->imageStart(offset)) {
+            impl->sourceSpans[node.get()].push_back({0, offset, 0});
           }
           std::string title = impl->getAttributeText(&imgDetail->title);
           if (!title.empty()) {
@@ -445,6 +477,10 @@ public:
     if (!userdata || !text || size == 0)
       return 0;
     auto *impl = static_cast<Impl *>(userdata);
+
+    if (type != MD_TEXT_NORMAL && type != MD_TEXT_CODE && type != MD_TEXT_LATEXMATH) {
+      impl->noteSourceText(text, size);
+    }
 
     if (type == MD_TEXT_SOFTBR) {
       impl->addInlineNode(std::make_shared<MarkdownASTNode>(NodeType::SoftBreak));
@@ -835,6 +871,12 @@ MD4CParser::MD4CParser() : impl_(std::make_unique<Impl>()) {}
 
 MD4CParser::~MD4CParser() = default;
 
+SourceSpans MD4CParser::takeSourceSpans() {
+  SourceSpans spans = std::move(impl_->sourceSpans);
+  impl_->sourceSpans.clear();
+  return spans;
+}
+
 std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, const Md4cFlags &md4cFlags,
                                                    bool isGFM) {
   if (markdown.empty()) {
@@ -854,6 +896,7 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
   impl_->reset(estimatedDepth);
   impl_->inputText = markdown.c_str();
   impl_->inputSize = markdown.size();
+  impl_->recordsSourceSpans = md4cFlags.sourceSpans;
 
   unsigned flags = MD_FLAG_NOHTMLSPANS | MD_FLAG_SPOILERS;
   if (isGFM) {

@@ -1,8 +1,11 @@
 #pragma once
 
 #include "MarkdownASTNode.hpp"
+#include <cstdint>
 #include <string>
 #include <memory>
+#include <unordered_map>
+#include <vector>
 
 namespace Markdown {
 
@@ -16,7 +19,23 @@ struct Md4cFlags {
     bool hardSoftBreaks = false;
     bool preserveBlankLines = false;
     bool admonitions = true;
+    // Whether the parse records where text nodes and images come from in the input, for
+    // MD4CParser::takeSourceSpans.
+    bool sourceSpans = false;
 };
+
+// Bytes of a node's content, starting at contentStart, that are a verbatim copy of the input
+// starting at sourceStart. Text that md4c makes up, such as code indentation and line ends,
+// has no span.
+struct SourceSpan {
+    uint32_t contentStart;
+    uint32_t sourceStart;
+    uint32_t length;
+};
+
+// Where each text node's content came from in the input, in content order. An image holds one
+// zero-length span at its opening `![`, so an image without alt text still has a position.
+using SourceSpans = std::unordered_map<const MarkdownASTNode *, std::vector<SourceSpan>>;
 
 class MD4CParser {
 public:
@@ -28,6 +47,10 @@ public:
         const std::string& markdown,
         const Md4cFlags& flags = Md4cFlags{},
         bool isGFM = true);
+
+    // The spans of the last parse, if its flags turned sourceSpans on. Nodes keep their layout,
+    // so a parse without spans costs what it did before.
+    SourceSpans takeSourceSpans();
 
 private:
     class Impl;

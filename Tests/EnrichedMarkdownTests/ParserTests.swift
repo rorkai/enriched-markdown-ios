@@ -103,13 +103,24 @@ final class ParserTests: XCTestCase {
         func spans(_ node: MarkdownASTNode?) -> [[Int]]? {
             node?.sourceSpans.map { [$0.contentStart, $0.contentLength, $0.sourceStart, $0.sourceLength] }
         }
-        let ast = parser.parseMarkdown("- ```\n  one\n  two\n  ```\n\n![](pic.png)\n\né😀 x")
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        let source = "- ```\n  one\n  two\n  ```\n\n![](a&b.png) ![][p]\n\né😀 x\n\n[p]: /pic.png"
+        let ast = parser.parseMarkdown(source, options: options)
 
         let code = ast.first(ofType: .codeBlock)?.first(ofType: .text)
         XCTAssertEqual(code?.content, "one\ntwo\n")
         XCTAssertEqual(spans(code), [[0, 3, 8, 3], [4, 3, 14, 3]])
-        XCTAssertEqual(spans(ast.first(ofType: .image)), [[0, 0, 29, 0]])
-        XCTAssertEqual(spans(ast.all(ofType: .text).last), [[0, 5, 39, 8]])
+        XCTAssertEqual(ast.all(ofType: .image).map(spans), [[[0, 0, 25, 0]], [[0, 0, 38, 0]]])
+        XCTAssertEqual(spans(ast.all(ofType: .text).last), [[0, 5, 46, 8]])
+        XCTAssertEqual(spans(parser.parseMarkdown(source).first(ofType: .text)), [])
+    }
+
+    func testNodesWithTheSameContentAreEqualWhateverTheirSpans() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        let text = parser.parseMarkdown("abc", options: options).first(ofType: .text)
+        XCTAssertEqual(text, MarkdownASTNode(type: .text, content: "abc"))
     }
 
     func testParsesUnicodeContent() {

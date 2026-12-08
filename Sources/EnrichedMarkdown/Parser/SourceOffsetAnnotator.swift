@@ -75,6 +75,17 @@ package enum SourceOffsetAnnotator {
             return nil
         }
 
+        /// Where the bytes that produced a node's content start, if `span` is its first copied part.
+        /// If a backslash escapes the first character, the range starts at the backslash, so a
+        /// copied `\#` stays literal.
+        func start(of span: MarkdownSourceSpan) -> Int {
+            let start = span.sourceStart
+            guard span.contentStart == 0, start > 0, start < source.count,
+                  source[start - 1] == UInt8(ascii: "\\"), isEscapablePunctuation(source[start])
+            else { return start }
+            return start - 1
+        }
+
         /// Where the bytes that produced `content` end, if `span` is its last copied part. When the
         /// source repeats the text the parser added after that part, the range covers it too. For
         /// example, the line end after the last line of a closed code block counts.
@@ -93,27 +104,56 @@ package enum SourceOffsetAnnotator {
         /// skipping only blank lines so the scan cannot jump over later
         /// nodes' content.
         mutating func matchThematicBreak() -> (start: Int, end: Int)? {
-            var lineStart = cursor
-            if lineStart > 0, source[lineStart - 1] != UInt8(ascii: "\n") {
-                while lineStart < source.count, source[lineStart] != UInt8(ascii: "\n") {
-                    lineStart += 1
-                }
-                lineStart += 1
-            }
-
+            var lineStart = nextLineStart()
             while lineStart < source.count {
-                var lineEnd = lineStart
-                while lineEnd < source.count, source[lineEnd] != UInt8(ascii: "\n") {
-                    lineEnd += 1
-                }
+                let lineEnd = endOfLine(from: lineStart)
                 if isThematicBreakLine(source[lineStart..<lineEnd]) {
                     cursor = lineEnd
                     return (lineStart, lineEnd)
                 }
                 guard isBlankLine(source[lineStart..<lineEnd]) else { return nil }
-                lineStart = lineEnd + 1
+                lineStart = nextLine(after: lineEnd)
             }
             return nil
+        }
+
+        /// The first character of the next line at or after the cursor that is not blank, after
+        /// any quote markers and indentation, as an empty range. It places a block that has no
+        /// text, such as a table whose cells are all empty.
+        mutating func matchBlockStart() -> (start: Int, end: Int)? {
+            var lineStart = nextLineStart()
+            while lineStart < source.count {
+                let lineEnd = endOfLine(from: lineStart)
+                if let first = source[lineStart..<lineEnd].firstIndex(where: {
+                    !isIndentation($0) && $0 != UInt8(ascii: ">")
+                }) {
+                    cursor = first
+                    return (first, first)
+                }
+                lineStart = nextLine(after: lineEnd)
+            }
+            return nil
+        }
+
+        private func nextLineStart() -> Int {
+            guard cursor > 0, cursor <= source.count, source[cursor - 1] != UInt8(ascii: "\n") else {
+                return cursor
+            }
+            return nextLine(after: endOfLine(from: cursor))
+        }
+
+        /// Where the line from `start` ends, before its line feed and a carriage return in front
+        /// of it.
+        private func endOfLine(from start: Int) -> Int {
+            var end = start
+            while end < source.count, source[end] != UInt8(ascii: "\n") {
+                end += 1
+            }
+            return end > start && source[end - 1] == UInt8(ascii: "\r") ? end - 1 : end
+        }
+
+        private func nextLine(after lineEnd: Int) -> Int {
+            lineEnd < source.count && source[lineEnd] == UInt8(ascii: "\r") ? lineEnd + 2 : lineEnd + 1
         }
 
         /// Matches `needle` at `index`, letting a source backslash escape
@@ -255,13 +295,7 @@ package enum SourceOffsetAnnotator {
         scanner: inout Scanner
     ) -> (node: MarkdownASTNode, range: (start: Int, end: Int)?) {
         if node.type == .text {
-            if let first = node.sourceSpans.first, let last = node.sourceSpans.last {
-                let range = (start: first.sourceStart, end: scanner.end(of: last, in: node.content))
-                scanner.cursor = max(scanner.cursor, range.end)
-                return (annotated(node, children: node.children, range: range), range)
-            }
-            guard let range = scanner.match(node.content) else { return (node, nil) }
-            return (annotated(node, children: node.children, range: range), range)
+            return annotateText(node, scanner: &scanner)
         }
         if node.type == .thematicBreak {
             guard let range = scanner.matchThematicBreak() else { return (node, nil) }
@@ -270,27 +304,43 @@ package enum SourceOffsetAnnotator {
 
         var children: [MarkdownASTNode] = []
         children.reserveCapacity(node.children.count)
-        var start: Int?
-        var end: Int?
+        var range: (start: Int, end: Int)?
         for child in node.children {
             let result = annotateNode(child, scanner: &scanner)
             children.append(result.node)
-            guard let range = result.range else { continue }
+            guard let childRange = result.range else { continue }
             // The scanner only moves forward, so child ranges are ordered.
-            if start == nil {
-                start = range.start
-            }
-            end = range.end
+            range = (range?.start ?? childRange.start, childRange.end)
         }
+        if range == nil {
+            range = anchor(of: node, scanner: &scanner)
+        }
+        return (annotated(node, children: children, range: range), range)
+    }
 
-        if start == nil, node.type == .image, let anchor = node.sourceSpans.first {
-            start = anchor.sourceStart
-            end = anchor.sourceStart
+    private static func annotateText(
+        _ node: MarkdownASTNode,
+        scanner: inout Scanner
+    ) -> (node: MarkdownASTNode, range: (start: Int, end: Int)?) {
+        if let first = node.sourceSpans.first, let last = node.sourceSpans.last {
+            let range = (start: scanner.start(of: first), end: scanner.end(of: last, in: node.content))
+            scanner.cursor = max(scanner.cursor, range.end)
+            return (annotated(node, children: node.children, range: range), range)
         }
-        guard let start, let end else {
-            return (annotated(node, children: children, range: nil), nil)
+        guard let range = scanner.match(node.content) else { return (node, nil) }
+        return (annotated(node, children: node.children, range: range), range)
+    }
+
+    /// An empty range where an image or a table that has no text starts.
+    private static func anchor(of node: MarkdownASTNode, scanner: inout Scanner) -> (start: Int, end: Int)? {
+        switch node.type {
+        case .image:
+            return node.sourceSpans.first.map { ($0.sourceStart, $0.sourceStart) }
+        case .table:
+            return scanner.matchBlockStart()
+        default:
+            return nil
         }
-        return (annotated(node, children: children, range: (start, end)), (start, end))
     }
 
     private static func annotated(

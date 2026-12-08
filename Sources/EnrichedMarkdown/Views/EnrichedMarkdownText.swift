@@ -62,6 +62,9 @@ public struct EnrichedMarkdownText: View {
     public var body: some View {
         // Resolved once: `styleConfig` rebuilds the whole config on each read.
         let config = styleConfig
+        let fades = fadesInAppendedText && !reducesMotion
+        var options = options
+        options.sourceSpans = fades
         let inputs = MarkdownRenderInputs(
             markdown: markdown,
             config: config,
@@ -79,7 +82,7 @@ public struct EnrichedMarkdownText: View {
             attributedText: renderStore.attributedText,
             source: renderStore.source,
             isBottomMarginEnabled: bottomMarginVisibility == .visible,
-            fadesInAppendedText: fadesInAppendedText && !reducesMotion,
+            fadesInAppendedText: fades,
             styleConfig: config,
             openURL: { openURL($0) },
             onLinkPress: onLinkPress,

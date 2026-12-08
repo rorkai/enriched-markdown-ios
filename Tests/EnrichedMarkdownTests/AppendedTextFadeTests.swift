@@ -20,6 +20,13 @@ final class AppendedTextFadeTests: XCTestCase {
         return MarkdownStyleConfiguration.resolve(layers: [.default, theme], traitCollection: traits)
     }()
 
+    /// The options that the view parses with while it fades appended text.
+    private static let options: MarkdownParsingOptions = {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        return options
+    }()
+
     private var windows: [UIWindow] = []
 
     override func tearDown() {
@@ -37,11 +44,11 @@ final class AppendedTextFadeTests: XCTestCase {
         _ next: String,
         fades: [(start: Int, sourceStart: Int)] = []
     ) -> [Int] {
-        let previousText = MarkdownRenderer.render(previous, config: Self.config)
+        let previousText = MarkdownRenderer.render(previous, config: Self.config, options: Self.options)
         return AppendedTextFade.starts(
             of: fades + [(previousText.length, previous.utf8.count)],
             from: previousText,
-            to: MarkdownRenderer.render(next, config: Self.config)
+            to: MarkdownRenderer.render(next, config: Self.config, options: Self.options)
         )
     }
 
@@ -100,18 +107,18 @@ final class AppendedTextFadeTests: XCTestCase {
 
     func testALateReferenceDefinitionKeepsTheBlocksAfterItShown() {
         let list = "[r]\n\n- ```\n  one\n  two\n  ```\n"
-        let listText = MarkdownRenderer.render(list + "\n[r]: /url", config: Self.config).string as NSString
+        let listText = MarkdownRenderer.render(list + "\n[r]: /url", config: Self.config, options: Self.options).string as NSString
         XCTAssertGreaterThanOrEqual(starts(list, list + "\n[r]: /url")[0], NSMaxRange(listText.range(of: "two")))
 
         let image = "[r]\n\n![](pic.png)\n"
-        let imageText = MarkdownRenderer.render(image + "\n[r]: /url", config: Self.config).string as NSString
+        let imageText = MarkdownRenderer.render(image + "\n[r]: /url", config: Self.config, options: Self.options).string as NSString
         XCTAssertGreaterThan(starts(image, image + "\n[r]: /url")[0], imageText.range(of: "\u{FFFC}").location)
     }
 
     func testClosingAFenceKeepsItsLastLineShown() {
         let fence = "[r]\n\n```\nold"
         let next = fence + "\n```\n\n[r]: /url"
-        let text = MarkdownRenderer.render(next, config: Self.config).string as NSString
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
         XCTAssertGreaterThanOrEqual(starts(fence, next)[0], NSMaxRange(text.range(of: "old")))
     }
 
@@ -124,22 +131,47 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(starts("Prefix _word_", "Prefix _word_s", fades: [(7, 8)]), [8, 13])
     }
 
+    func testNewTextThatRepeatsShownCharactersStillFades() {
+        XCTAssertEqual(starts("See [](url", "See [](url)[raw]"), [4])
+    }
+
+    func testAnImageBelongsToTheMarkdownWhereItStarts() {
+        XCTAssertEqual(starts("[p]: /pic.png\n\nHello", "[p]: /pic.png\n\nHello world ![][p]"), [5])
+
+        let image = "[r]\n\n![](a&b.png)\n"
+        let text = MarkdownRenderer.render(image + "\n[r]: /url", config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThan(starts(image, image + "\n[r]: /url")[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testALateReferenceDefinitionKeepsARuleAndAnEmptyTableShown() {
+        for block in ["---", "| |\r\n|-|\r\n| |"] {
+            let previous = "[r]\r\n\r\n" + block
+            let next = previous + "\r\n\r\n[r]: /url"
+            let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+            XCTAssertGreaterThan(starts(previous, next)[0], text.range(of: "\u{FFFC}").location, block)
+        }
+    }
+
     func testFindingWhereFadesStartInALongRestyledRunIsQuick() {
-        let words = Array(repeating: "word", count: 400_000).joined(separator: " ")
-        let previous = MarkdownRenderer.render("*" + words, config: Self.config)
-        let next = MarkdownRenderer.render("*" + words + "* more", config: Self.config)
-        let fades = (1...4).map { (start: $0 * 400_000, sourceStart: $0 * 400_000 + 1) }
+        for unit in ["word", "xéxxx"] {
+            let words = Array(repeating: unit, count: 400_000).joined(separator: " ")
+            let previous = MarkdownRenderer.render("*" + words, config: Self.config, options: Self.options)
+            let next = MarkdownRenderer.render("*" + words + "* more", config: Self.config, options: Self.options)
+            let fades = (1...4).map { index in
+                (start: index * 80_000 * (unit.utf16.count + 1), sourceStart: index * 80_000 * (unit.utf8.count + 1) + 1)
+            }
 
-        let started = threadTime()
-        let starts = AppendedTextFade.starts(
-            of: fades + [(previous.length, words.utf8.count + 1)],
-            from: previous,
-            to: next
-        )
-        let elapsed = threadTime() - started
+            let started = threadTime()
+            let starts = AppendedTextFade.starts(
+                of: fades + [(previous.length, words.utf8.count + 1)],
+                from: previous,
+                to: next
+            )
+            let elapsed = threadTime() - started
 
-        XCTAssertEqual(starts, fades.map(\.start) + [words.utf8.count])
-        XCTAssertLessThan(elapsed, 0.005, "finding where 5 fades start in a 2 MB run took \(elapsed) s")
+            XCTAssertEqual(starts, fades.map(\.start) + [words.utf16.count], unit)
+            XCTAssertLessThan(elapsed, 0.005, "finding where 5 fades start in a run of \(unit) took \(elapsed) s")
+        }
     }
 
     private func threadTime() -> TimeInterval {
@@ -532,7 +564,7 @@ final class AppendedTextFadeTests: XCTestCase {
     }
 
     func testAnAdditionToLatinTextInARightToLeftParagraphHidesOnlyItself() {
-        let render = { MarkdownRenderer.render($0, config: Self.config, writingDirection: .rightToLeft) }
+        let render = { MarkdownRenderer.render($0, config: Self.config, options: Self.options, writingDirection: .rightToLeft) }
         let hiddenText = NSMutableAttributedString(attributedString: render("Build it."))
         hiddenText.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 8, length: 1))
         let hidden = drawnPixels(of: installedTextView(showing: hiddenText, markdown: "Build it."))
@@ -729,7 +761,7 @@ final class AppendedTextFadeTests: XCTestCase {
         width: CGFloat = 320,
         config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) -> [UInt8] {
-        let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(markdown, config: config))
+        let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(markdown, config: config, options: Self.options))
         let added = (rendered.string as NSString).range(of: String(markdown.dropFirst(start.count)), options: .backwards)
         rendered.addAttribute(.foregroundColor, value: UIColor.clear, range: added)
         let reference = installedTextView(showing: markdown, width: width, config: config)
@@ -777,7 +809,7 @@ final class AppendedTextFadeTests: XCTestCase {
         in textView: MarkdownTextView,
         config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) {
-        textView.setMarkdownAttributedText(MarkdownRenderer.render(markdown, config: config), markdown: markdown)
+        textView.setMarkdownAttributedText(MarkdownRenderer.render(markdown, config: config, options: Self.options), markdown: markdown)
         resize(textView, width: textView.frame.width)
     }
 

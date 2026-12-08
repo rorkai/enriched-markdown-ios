@@ -49,9 +49,9 @@ public struct MarkdownASTNode: Sendable, Equatable {
     public let content: String
     public let attributes: [String: String]
     public let children: [MarkdownASTNode]
-    /// Where the parser copied a text node's content from, in content order. Text the parser
-    /// makes up, such as code indentation and line ends, has no span. An image holds one empty
-    /// span at its destination.
+    /// Where the parser copied a text node's content from, in content order, if the parse options
+    /// ask for it. Text the parser makes up, such as code indentation and line ends, has no span.
+    /// An image holds one empty span at its opening `![`. Equality ignores the spans.
     package var sourceSpans: [MarkdownSourceSpan] = []
 
     public init(
@@ -68,5 +68,10 @@ public struct MarkdownASTNode: Sendable, Equatable {
 
     public func attribute(_ key: String) -> String? {
         attributes[key]
+    }
+
+    public static func == (lhs: MarkdownASTNode, rhs: MarkdownASTNode) -> Bool {
+        lhs.type == rhs.type && lhs.content == rhs.content && lhs.attributes == rhs.attributes
+            && lhs.children == rhs.children
     }
 }

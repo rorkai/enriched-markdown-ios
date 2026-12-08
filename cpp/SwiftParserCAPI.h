@@ -10,7 +10,7 @@ typedef struct EMCParseResult EMCParseResult;
 
 EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latexMath, int superscript, int subscript,
                                   int highlight, int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines,
-                                  int admonitions);
+                                  int admonitions, int sourceSpans);
 
 void em_parse_result_release(EMCParseResult *result);
 
@@ -21,9 +21,9 @@ const char *em_ast_node_content(const void *node);
 size_t em_ast_node_child_count(const void *node);
 const void *em_ast_node_child_at(const void *node, size_t index);
 
-size_t em_ast_node_source_span_count(const void *node);
-void em_ast_node_source_span_at(const void *node, size_t index, size_t *contentStart, size_t *sourceStart,
-                                size_t *length);
+size_t em_ast_node_source_span_count(const EMCParseResult *result, const void *node);
+void em_ast_node_source_span_at(const EMCParseResult *result, const void *node, size_t index,
+                                size_t *contentStart, size_t *sourceStart, size_t *length);
 
 typedef struct EMASTAttributeIterator EMASTAttributeIterator;
 
