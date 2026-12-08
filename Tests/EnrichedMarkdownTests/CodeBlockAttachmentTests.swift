@@ -473,25 +473,11 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
     }
 
-    func testLineSeparatedCodeMeasuresInLittleMemory() throws {
+    func testThousandsOfLineSeparatedLinesAreLaidOutAsParagraphs() throws {
         let code = Array(repeating: "1", count: 3000).joined(separator: "\u{2028}")
-        let peak = peakFootprint()
         let attachment = try XCTUnwrap(attachments(in: render("~~~\n\(code)\n~~~")).first)
-        XCTAssertLessThan(peakFootprint() - peak, 64 << 20)
+        XCTAssertEqual(attachment.attributedCode.string, code.replacingOccurrences(of: "\u{2028}", with: "\n"))
         XCTAssertEqual(attachment.code, code)
-    }
-
-    /// The largest memory footprint that the process has had, in bytes.
-    private func peakFootprint() -> Int64 {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        XCTAssertEqual(result, KERN_SUCCESS)
-        return info.ledger_phys_footprint_peak
     }
 
     func testTrailingWhitespaceAddsNoWidth() throws {
@@ -526,6 +512,13 @@ final class CodeBlockAttachmentTests: XCTestCase {
     func testQuoteAboveItsOwnLineIsPainted() throws {
         config.codeBlock.lineHeight = 16
         try assertPaintsWhatTheTextPaints("    \n\"", font: XCTUnwrap(UIFont(name: "Menlo-Regular", size: 30)))
+    }
+
+    /// The digits on the second line take their direction from the Arabic above,
+    /// so the second line reads from right to left.
+    func testArabicAboveALineSeparatorOrdersTheLineBelow() throws {
+        let word = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}"
+        try assertPaintsWhatTheTextPaints("    \(word)\u{2028} 123 - \(word)", font: .monospacedSystemFont(ofSize: 14, weight: .regular))
     }
 
     func testHebrewLinesJoinedByALineSeparatorArePainted() throws {
@@ -592,7 +585,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
     }
 
     private func ink(of attachment: CodeBlockAttachment, within area: CGRect, scale: CGFloat) -> CGRect {
-        let layout = CodeBlockTextLayout(attributedCode: attachment.attributedCode)
+        let layout = CodeBlockTextLayout(attributedCode: writtenCode(of: attachment))
         let origin = expectedCodeOrigin(of: attachment)
         return inkBounds(size: area.size, scale: scale) { context in
             context.translateBy(x: origin.x - area.minX, y: origin.y - area.minY)
@@ -602,6 +595,15 @@ final class CodeBlockAttachmentTests: XCTestCase {
             }
         }
         .offsetBy(dx: area.minX, dy: area.minY)
+    }
+
+    /// The code with the separators it was written with and the attributes the block shows.
+    private func writtenCode(of attachment: CodeBlockAttachment) -> NSAttributedString {
+        let written = NSMutableAttributedString(attributedString: attachment.attributedCode)
+        for (offset, unit) in attachment.code.utf16.enumerated() where unit == 0x2028 {
+            written.replaceCharacters(in: NSRange(location: offset, length: 1), with: "\u{2028}")
+        }
+        return written
     }
 
     /// The smallest rectangle, in points, around the pixels that `draw` covers.

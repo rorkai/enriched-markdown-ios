@@ -27,6 +27,28 @@ extension PerformanceBenchmarks {
         measure { _ = render() }
     }
 
+    /// One line of JSON whose names another font draws, as an API response might print it.
+    private static let mixedScriptJSON = "~~~\n["
+        + (1...1000).map { "{\"id\":\($0),\"name\":\"東京\"}" }.joined(separator: ",")
+        + "]\n~~~"
+
+    /// Builds the pane of a block and draws its first tile.
+    func testFirstTileOfMixedScriptJSON() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let rendered = MarkdownRenderer.render(Self.mixedScriptJSON, config: Self.config, codeBlockLayout: .scrollable)
+        let attachment = try XCTUnwrap(Self.codeBlockAttachments(in: rendered).first)
+        measure {
+            let view = CodeBlockAttachmentView(attachment: attachment)
+            window.addSubview(view)
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: attachment.layout.totalHeight)
+            view.layoutIfNeeded()
+            view.firstSubview(of: CodeBlockContentView.self)?.layer.displayIfNeeded()
+            view.removeFromSuperview()
+        }
+    }
+
     // MARK: - Fixture checks
 
     static func codeBlockAttachments(in text: NSAttributedString) -> [CodeBlockAttachment] {

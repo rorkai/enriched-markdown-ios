@@ -29,9 +29,9 @@ extension PerformanceBenchmarks {
         + (1...1700).map { "v\($0)," }.joined(separator: " ")
         + "\n```"
 
-    /// Scrolls a block of one long highlighted line from end to end in steps
-    /// that each move the tile. Nothing draws the tile here, so this times the
-    /// tile updates alone.
+    /// Scrolls a block of one long highlighted line in 2,000 pt steps that
+    /// each move the tile. Nothing draws the tile here, so this times the tile
+    /// updates alone.
     func testTileUpdatesAlongALongHighlightedLine() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.isHidden = false

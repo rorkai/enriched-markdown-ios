@@ -441,22 +441,20 @@ final class CodeBlockTextLayout {
                 let origin = CGPoint(x: bounds.minX + line.glyphOrigin.x, y: bounds.minY + line.glyphOrigin.y)
                 ink = CGRect(x: origin.x + image.minX, y: origin.y - image.maxY, width: image.width, height: image.height)
             }
-            for run in substitutedRuns(of: coreTextLine, in: paragraph) {
-                let characters = CTRunGetStringRange(run)
-                let start = line.locationForCharacter(at: characters.location).x
-                let end = line.locationForCharacter(at: characters.location + characters.length).x
-                ink = ink.union(CGRect(x: bounds.minX + min(start, end), y: bounds.minY, width: abs(end - start), height: bounds.height))
+            if paintsInAnotherFont(coreTextLine, in: paragraph) {
+                ink = ink.union(bounds)
             }
             return MeasuredLine(maxX: bounds.minX + width, ink: ink)
         }
     }
 
-    /// The runs that paint in a font other than the one the text asks for.
-    /// TextKit 2 can draw another glyph there than Core Text measures, as the
-    /// iOS 26.1 simulator did for `你` in Menlo on 2026-12-08, so the extent
-    /// that TextKit gives the run counts as painted too.
-    private static func substitutedRuns(of line: CTLine, in paragraph: NSAttributedString) -> [CTRun] {
-        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { run in
+    /// Whether a run of the line paints in a font other than the one the text
+    /// asks for. TextKit 2 can draw another glyph there than Core Text
+    /// measures, as the iOS 26.1 simulator did for `你` in Menlo on 2026-12-08.
+    /// Asking TextKit where each such run sits is slow on a long line, so the
+    /// whole line counts as painted instead.
+    private static func paintsInAnotherFont(_ line: CTLine, in paragraph: NSAttributedString) -> Bool {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
             let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont
             let requested = paragraph.attribute(.font, at: CTRunGetStringRange(run).location, effectiveRange: nil) as? UIFont
             return font?.fontName != requested?.fontName && !CTRunGetImageBounds(run, nil, CFRange()).isEmpty

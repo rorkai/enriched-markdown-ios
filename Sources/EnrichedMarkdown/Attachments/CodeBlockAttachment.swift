@@ -160,18 +160,33 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         return code.isEmpty ? "\(opening)\n\(fence)" : "\(opening)\n\(code)\n\(fence)"
     }
 
-    /// Turns each line separator into a newline, which ends the line the same
-    /// way. TextKit 2 lays out a paragraph at once, and on iOS 26 a paragraph of
-    /// thousands of lines takes hundreds of megabytes. Call it after
+    /// Turns the line separators of a long paragraph into newlines. On iOS 26,
+    /// TextKit 2 keeps about 23 bytes for each line and each character of its
+    /// paragraph, so 3,000 one-digit lines joined by line separators took
+    /// 426 MiB (measured 2026-12-08). A newline ends a line the same way, but
+    /// it also ends the context that orders right-to-left text. So a paragraph
+    /// keeps its separators while its lines times its length stay within
+    /// 20,000, which costs under half a megabyte. The limit applies from
+    /// iOS 27 too, so a block reads the same on every version. Call it after
     /// highlighting, so a highlighter reads the code as written. Copying uses
     /// `code`, which keeps the separators.
-    static func endParagraphsAtLineSeparators(in attributedCode: NSMutableAttributedString) {
+    static func endLongParagraphsAtLineSeparators(in attributedCode: NSMutableAttributedString) {
         let code = attributedCode.string as NSString
+        var paragraphs: [(range: NSRange, separators: [Int])] = []
         var separator = code.range(of: "\u{2028}", options: .literal)
         while separator.location != NSNotFound {
-            attributedCode.replaceCharacters(in: separator, with: "\n")
+            if let last = paragraphs.last, separator.location < NSMaxRange(last.range) {
+                paragraphs[paragraphs.count - 1].separators.append(separator.location)
+            } else {
+                paragraphs.append((code.paragraphRange(for: separator), [separator.location]))
+            }
             let rest = NSMaxRange(separator)
             separator = code.range(of: "\u{2028}", options: .literal, range: NSRange(location: rest, length: code.length - rest))
+        }
+        for paragraph in paragraphs where (paragraph.separators.count + 1) * paragraph.range.length > 20_000 {
+            for location in paragraph.separators {
+                attributedCode.replaceCharacters(in: NSRange(location: location, length: 1), with: "\n")
+            }
         }
     }
 
