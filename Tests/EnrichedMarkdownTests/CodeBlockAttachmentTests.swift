@@ -377,10 +377,10 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
         let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self), file: file, line: line)
         let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self), file: file, line: line)
-        let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self), file: file, line: line)
+        XCTAssertNotNil(view.firstSubview(of: CodeBlockContentView.self), file: file, line: line)
         scrollView.contentOffset.x = max(scrollView.contentSize.width - scrollView.bounds.width, 0)
 
-        let lastGlyphEnd = expectedCodeOrigin(of: attachment).x + selectionEnd(of: codeView.textLayout)
+        let lastGlyphEnd = expectedCodeOrigin(of: attachment).x + selectionEnd(of: attachment.attributedCode)
         XCTAssertLessThanOrEqual(lastGlyphEnd, scrollView.bounds.maxX, "beyond the scroll limit", file: file, line: line)
         assertPaneShowsTheText(of: attachment, in: scrollView, file: file, line: line)
     }
@@ -393,8 +393,14 @@ final class CodeBlockAttachmentTests: XCTestCase {
         return count
     }
 
-    private func selectionEnd(of textLayout: CodeBlockTextLayout) -> CGFloat {
-        let layoutManager = textLayout.layoutManager
+    private func selectionEnd(of code: NSAttributedString) -> CGFloat {
+        let contentStorage = NSTextContentStorage()
+        let layoutManager = NSTextLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layoutManager.textContainer = container
+        contentStorage.addTextLayoutManager(layoutManager)
+        contentStorage.attributedString = code
         layoutManager.ensureLayout(for: layoutManager.documentRange)
         var end: CGFloat = 0
         layoutManager.enumerateTextSegments(in: layoutManager.documentRange, type: .standard, options: []) { _, frame, _, _ in
@@ -473,19 +479,13 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
     }
 
-    func testThousandsOfBrokenLinesReachTextKitAsParagraphs() throws {
+    func testThousandsOfBrokenLinesAreSeparateLines() throws {
         for line in ["1", "\u{05D0}"] {
             for lineBreak in ["\u{2028}", "\u{0085}", "\u{000C}"] {
                 let code = Array(repeating: line, count: 3000).joined(separator: lineBreak)
                 let attachment = try XCTUnwrap(attachments(in: render("~~~\n\(code)\n~~~")).first)
                 XCTAssertEqual(attachment.attributedCode.string, code)
-                let textLayout = CodeBlockTextLayout(attributedCode: attachment.attributedCode)
-                var paragraphs = 0
-                textLayout.layoutManager.textContentManager?.enumerateTextElements(from: nil) { _ in
-                    paragraphs += 1
-                    return true
-                }
-                XCTAssertEqual(paragraphs, 3000)
+                XCTAssertEqual(attachment.lines.count, 3000)
             }
         }
     }
@@ -528,8 +528,8 @@ final class CodeBlockAttachmentTests: XCTestCase {
             let block = try XCTUnwrap(attachments(in: render("~~~\n\(code)\n~~~")).first)
             let expected = try XCTUnwrap(attachments(in: render("~~~\n\(reference)\n~~~")).first)
             XCTAssertEqual(block.layout.codeSize, expected.layout.codeSize)
-            let size = CodeBlockTextLayout(attributedCode: block.attributedCode).size
-            let expectedSize = CodeBlockTextLayout(attributedCode: expected.attributedCode).size
+            let size = block.lines.size
+            let expectedSize = expected.lines.size
             XCTAssertEqual(size.width, expectedSize.width, accuracy: 0.5)
             XCTAssertEqual(size.height, expectedSize.height)
         }
@@ -643,26 +643,10 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
     /// The smallest rectangle, in points, around the pixels that `draw` covers.
     private func inkBounds(size: CGSize, scale: CGFloat, draw: (CGContext) -> Void) -> CGRect {
-        let width = Int(ceil(size.width * scale))
-        let height = Int(ceil(size.height * scale))
-        guard width > 0, height > 0, let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return .null }
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: scale, y: -scale)
-        UIGraphicsPushContext(context)
-        draw(context)
-        UIGraphicsPopContext()
-        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return .null }
-        var minX = width, minY = height, maxX = -1, maxY = -1
-        for row in 0..<height {
-            for column in 0..<width where data[(row * width + column) * 4 + 3] > 0 {
+        guard let bitmap = Bitmap(size: size, scale: scale, draw: draw) else { return .null }
+        var minX = bitmap.width, minY = bitmap.height, maxX = -1, maxY = -1
+        for row in 0..<bitmap.height {
+            for column in 0..<bitmap.width where bitmap.alpha(column, row) > 0 {
                 minX = min(minX, column)
                 maxX = max(maxX, column)
                 minY = min(minY, row)
@@ -674,6 +658,114 @@ final class CodeBlockAttachmentTests: XCTestCase {
             .applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
     }
 
+    /// How differently the pane and the unclipped text cover `area`, as a
+    /// share of the text's pixels. Each pixel row counts its ink in sixteen
+    /// columns, so a line in the wrong place counts even when the row it
+    /// lands on has as much ink.
+    private func paneDifference(
+        of attachment: CodeBlockAttachment,
+        in scrollView: UIScrollView,
+        within area: CGRect,
+        reference: ReferenceText
+    ) -> Double {
+        displayAll(scrollView.layer)
+        let scale = scrollView.traitCollection.displayScale
+        let origin = expectedCodeOrigin(of: attachment)
+        guard
+            let shown = Bitmap(size: area.size, scale: scale, draw: { context in
+                context.translateBy(x: -area.minX, y: -area.minY)
+                scrollView.layer.render(in: context)
+            }),
+            let drawn = Bitmap(size: area.size, scale: scale, draw: { context in
+                context.translateBy(x: origin.x - area.minX, y: origin.y - area.minY)
+                reference.draw(in: context, from: area.minY - origin.y - 100, to: area.maxY - origin.y + 100)
+            })
+        else { return 1 }
+        var difference = 0
+        var ink = 0
+        for row in 0..<drawn.height {
+            var columns = [Int](repeating: 0, count: 16)
+            for column in 0..<drawn.width {
+                let bin = column * 16 / drawn.width
+                if shown.alpha(column, row) > 0 { columns[bin] += 1 }
+                if drawn.alpha(column, row) > 0 {
+                    columns[bin] -= 1
+                    ink += 1
+                }
+            }
+            difference += columns.reduce(0) { $0 + abs($1) }
+        }
+        return Double(difference) / Double(max(ink, 1))
+    }
+
+    private func displayAll(_ layer: CALayer) {
+        layer.displayIfNeeded()
+        layer.sublayers?.forEach(displayAll)
+    }
+
+    /// The code laid out once by a TextKit 2 stack of its own.
+    private final class ReferenceText {
+        private let contentStorage = NSTextContentStorage()
+        private let layoutManager = NSTextLayoutManager()
+
+        init(_ code: NSAttributedString) {
+            let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            container.lineBreakMode = .byClipping
+            layoutManager.textContainer = container
+            contentStorage.addTextLayoutManager(layoutManager)
+            contentStorage.attributedString = code
+            layoutManager.ensureLayout(for: layoutManager.documentRange)
+        }
+
+        /// Draws the lines between `minY` and `maxY` of the code in a context whose origin is the code's top left.
+        func draw(in context: CGContext, from minY: CGFloat, to maxY: CGFloat) {
+            let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(minY, 0)))?.rangeInElement.location
+            layoutManager.enumerateTextLayoutFragments(from: start, options: []) { fragment in
+                guard fragment.layoutFragmentFrame.minY < maxY else { return false }
+                fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
+                return true
+            }
+        }
+    }
+
+    /// The premultiplied RGBA pixels of what `draw` paints in `size` points at `scale`.
+    private struct Bitmap {
+        let width: Int
+        let height: Int
+        private let pixels: [UInt8]
+
+        init?(size: CGSize, scale: CGFloat, draw: (CGContext) -> Void) {
+            width = Int(ceil(size.width * scale))
+            height = Int(ceil(size.height * scale))
+            guard width > 0, height > 0, let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: scale, y: -scale)
+            UIGraphicsPushContext(context)
+            draw(context)
+            UIGraphicsPopContext()
+            guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            pixels = Array(UnsafeBufferPointer(start: data, count: width * height * 4))
+        }
+
+        func alpha(_ column: Int, _ row: Int) -> UInt8 {
+            pixels[(row * width + column) * 4 + 3]
+        }
+
+        /// The red, green and blue of the first fully opaque pixel.
+        var firstOpaqueColor: [UInt8]? {
+            stride(from: 0, to: pixels.count, by: 4).first { pixels[$0 + 3] == 255 }.map { Array(pixels[$0..<$0 + 3]) }
+        }
+    }
+
     func testWideCodeScrollsSideways() throws {
         let longLine = String(repeating: "x", count: 400)
         let textView = laidOutTextView(showing: render("```\n\(longLine)\n```"))
@@ -683,9 +775,8 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertGreaterThan(scrollView.contentSize.width, scrollView.bounds.width)
     }
 
-    func testLongBlockDrawsATileThatFollowsTheScrollView() throws {
-        let code = (1...400).map { "line \($0)" }.joined(separator: "\n")
-        let rendered = render("```\n\(code)\n```")
+    /// A text view in a scroll view the size of the window, the way a chat shows a long message.
+    private func scrolledTextView(showing rendered: NSAttributedString) -> (textView: MarkdownTextView, scrollView: UIScrollView) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
@@ -701,6 +792,19 @@ final class CodeBlockAttachmentTests: XCTestCase {
         scrollView.contentSize = CGSize(width: 390, height: height)
         textView.layoutIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        return (textView, scrollView)
+    }
+
+    /// The part of the pane that the window shows.
+    private func visiblePart(of pane: UIScrollView) throws -> CGRect {
+        let window = try XCTUnwrap(pane.window)
+        return pane.bounds.intersection(pane.convert(window.bounds, from: window))
+    }
+
+    func testLongBlockDrawsATileThatFollowsTheScrollView() throws {
+        let code = (1...400).map { "line \($0)" }.joined(separator: "\n")
+        let rendered = render("```\n\(code)\n```")
+        let (textView, scrollView) = scrolledTextView(showing: rendered)
 
         let view = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
         let pane = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self))
@@ -714,6 +818,79 @@ final class CodeBlockAttachmentTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         XCTAssertGreaterThan(pane.frame.minY, 1000)
         XCTAssertEqual(pane.bounds.origin.y, pane.frame.minY - attachment.layout.contentInset)
+    }
+
+    func testJumpingToTheEndOfALongBlockShowsItsLinesInPlace() throws {
+        let words = ["let", "value", "\u{540D}\u{524D}", "\u{0418}\u{043C}\u{044F}", "\u{1F642}", "\"quoted\"", "{", "}", "=>"]
+        let code = (1...1000).map { index in
+            (0..<(index % 11)).map { words[($0 * 3 + index) % words.count] }.joined(separator: " ")
+        }.joined(separator: "\n")
+        let rendered = render("```\n\(code)\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let (textView, outer) = scrolledTextView(showing: rendered)
+        let view = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        let pane = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+
+        outer.contentOffset.y = view.frame.maxY - outer.bounds.height
+        let visible = try visiblePart(of: pane)
+        XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: visible, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
+    /// The line height is shorter than the font, so each quote paints into the
+    /// line above. The quotes of the line below a tile paint into the tile.
+    func testQuotesBelowTheTileArePaintedWhileScrolling() throws {
+        config.codeBlock.font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 30))
+        config.codeBlock.lineHeight = 16
+        let rendered = render("```\n\(Array(repeating: "\"\" \"\"", count: 200).joined(separator: "\n"))\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let reference = ReferenceText(attachment.attributedCode)
+        let (textView, outer) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+
+        var worst = 0.0
+        for offset in 0..<450 {
+            outer.contentOffset.y = CGFloat(offset)
+            let visible = try visiblePart(of: pane)
+            let bottom = CGRect(x: visible.minX, y: visible.maxY - 40, width: visible.width, height: 40)
+            worst = max(worst, paneDifference(of: attachment, in: pane, within: bottom, reference: reference))
+        }
+        XCTAssertLessThan(worst, 0.02)
+    }
+
+    func testCodeRepaintsWhenTheAppearanceChanges() throws {
+        config.codeBlock.foregroundColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
+        let textView = laidOutTextView(showing: render(python))
+        let window = try XCTUnwrap(self.window)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        func codeColor() throws -> [UInt8]? {
+            window.layoutIfNeeded()
+            displayAll(pane.layer)
+            return try Bitmap(size: visiblePart(of: pane).size, scale: pane.traitCollection.displayScale) { context in
+                pane.layer.render(in: context)
+            }?.firstOpaqueColor
+        }
+
+        window.overrideUserInterfaceStyle = .light
+        XCTAssertEqual(try codeColor(), [0, 0, 0])
+        window.overrideUserInterfaceStyle = .dark
+        XCTAssertEqual(try codeColor(), [255, 255, 255])
+    }
+
+    func testRenderingAtALargerTextSizeShowsTheLargerCode() throws {
+        let textView = laidOutTextView(showing: render(python))
+        let smaller = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        config.codeBlock.font = .monospacedSystemFont(ofSize: 26, weight: .regular)
+        let rendered = render(python)
+        textView.styleConfig = config
+        textView.setMarkdownAttributedText(rendered)
+        textView.frame.size.height = textView.sizeThatFits(CGSize(width: 380, height: CGFloat.greatestFiniteMagnitude)).height
+        textView.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let larger = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        XCTAssertFalse(larger === smaller)
+        assertPaneShowsTheText(of: attachment, in: try XCTUnwrap(larger.firstSubview(of: UIScrollView.self)))
     }
 
     func testScrollOffsetSurvivesARerender() throws {

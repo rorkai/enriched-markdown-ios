@@ -59,30 +59,13 @@ struct CodeBlockAttachmentLayout: Equatable {
     var headerCenterY: CGFloat { (headerHeight + contentInset / 2) / 2 }
     var totalHeight: CGFloat { headerHeight + contentInset * 2 + codeSize.height }
 
-    /// Pass the code after highlighting. A color change can split a ligature
-    /// and change the width.
-    static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
-        let size = typographicSize(of: attributedCode)
-        let height = attributedCode.length == 0 ? 0 : ceil(size.height)
+    static func compute(codeSize: CGSize, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
-            codeSize: CGSize(width: ceil(size.width), height: height),
+            codeSize: CGSize(width: ceil(codeSize.width), height: ceil(codeSize.height)),
             contentInset: contentInset,
             headerHeight: contentInset + ceil(style.headerFont.lineHeight)
         )
-    }
-
-    /// Before iOS 27, `boundingRect` takes seconds on long code. From iOS 27
-    /// it is faster than TextKit 2 (measured 2026-12-08). Recheck on each new iOS.
-    private static func typographicSize(of code: NSAttributedString) -> CGSize {
-        if #available(iOS 27, *) {
-            return code.boundingRect(
-                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                context: nil
-            ).size
-        }
-        return CodeBlockTextLayout(attributedCode: code).size
     }
 }
 
@@ -106,6 +89,7 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
     let language: String?
     let fenceCharacter: String
     let attributedCode: NSAttributedString
+    let lines: CodeBlockLines
     let style: CodeBlockAttachmentStyle
     let layout: CodeBlockAttachmentLayout
 
@@ -119,6 +103,7 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         language: String?,
         fenceCharacter: String,
         attributedCode: NSAttributedString,
+        lines: CodeBlockLines,
         style: CodeBlockAttachmentStyle,
         layout: CodeBlockAttachmentLayout
     ) {
@@ -126,6 +111,7 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         self.language = language
         self.fenceCharacter = fenceCharacter
         self.attributedCode = attributedCode
+        self.lines = lines
         self.style = style
         self.layout = layout
         _ = Self.providerRegistration
