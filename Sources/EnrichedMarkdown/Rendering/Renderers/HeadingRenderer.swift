@@ -45,7 +45,7 @@ final class HeadingRenderer: NodeRenderer {
         let range = NSRange(location: start, length: output.length - start)
 
         if let lineHeight = headingStyle.lineHeight {
-            ParagraphStyleHelpers.applyBlockLineHeight(to: output, range: range, lineHeight: lineHeight)
+            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, lineHeight: lineHeight)
         }
 
         if let alignment = headingStyle.textAlignment {

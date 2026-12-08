@@ -59,8 +59,6 @@ struct CodeBlockAttachmentLayout: Equatable {
     var headerCenterY: CGFloat { (headerHeight + contentInset / 2) / 2 }
     var totalHeight: CGFloat { headerHeight + contentInset * 2 + codeSize.height }
 
-    /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
-    ///
     /// Pass the code after highlighting. A color change can split a ligature
     /// and change the width.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
@@ -172,7 +170,7 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
             .paragraphStyle: paragraphStyle
         ])
         if style.lineHeight > 0 {
-            ParagraphStyleHelpers.applyBlockLineHeight(
+            ParagraphStyleHelpers.applyLineHeight(
                 to: output,
                 range: NSRange(location: 0, length: output.length),
                 lineHeight: style.lineHeight

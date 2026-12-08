@@ -21,8 +21,7 @@ open class SpoilerOverlayView: UIView {
     /// the view is added to the text view.
     public internal(set) var concealedText = NSAttributedString()
     /// The line's typographic baseline, from the top of the view, before any
-    /// per-run `.baselineOffset`: with a theme line height it can sit at the
-    /// very bottom, the offset lifting the glyphs above it.
+    /// per-run `.baselineOffset` such as a superscript's.
     public internal(set) var baseline: CGFloat = 0
     /// This segment's place among the spoiler's segments, in reading order,
     /// for effects that reveal a wrapped spoiler line by line.
