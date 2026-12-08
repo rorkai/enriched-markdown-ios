@@ -235,10 +235,7 @@ final class RendererTests: XCTestCase {
         let style = result.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.minimumLineHeight, 26)
         XCTAssertEqual(style?.maximumLineHeight, 26)
-
-        let baselineOffset = result.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? CGFloat
-        XCTAssertNotNil(baselineOffset)
-        XCTAssertGreaterThan(baselineOffset ?? 0, 0)
+        XCTAssertNil(result.attribute(.baselineOffset, at: 0, effectiveRange: nil))
     }
 
     func testHeadingUsesLargerFontThanBody() {

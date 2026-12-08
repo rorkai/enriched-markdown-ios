@@ -125,7 +125,7 @@ final class CodeBlockRenderer: NodeRenderer {
         output.addAttribute(.paragraphStyle, value: baseStyle, range: contentRange)
 
         if lineHeight > 0 {
-            ParagraphStyleHelpers.applyBlockLineHeight(to: output, range: contentRange, lineHeight: lineHeight)
+            ParagraphStyleHelpers.applyLineHeight(to: output, range: contentRange, lineHeight: lineHeight)
         }
 
         if padding > 0 {

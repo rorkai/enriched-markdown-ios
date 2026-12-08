@@ -60,7 +60,7 @@ final class ParagraphRenderer: NodeRenderer {
         let range = NSRange(location: start, length: output.length - start)
 
         if !isBlockImage, let lineHeight = paragraphStyle.lineHeight {
-            ParagraphStyleHelpers.applyBlockLineHeight(to: output, range: range, lineHeight: lineHeight)
+            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, lineHeight: lineHeight)
         }
 
         if let alignment = paragraphStyle.textAlignment {

@@ -1,4 +1,3 @@
-import CoreText
 import UIKit
 
 enum ParagraphStyleHelpers {
@@ -88,43 +87,6 @@ enum ParagraphStyleHelpers {
         return found
     }
 
-    static func applyBaselineOffset(
-        to output: NSMutableAttributedString,
-        range: NSRange
-    ) {
-        guard range.length > 0 else { return }
-
-        var maximumLineHeight: CGFloat = 0
-        output.enumerateAttribute(.paragraphStyle, in: range) { value, _, _ in
-            guard let paragraphStyle = value as? NSParagraphStyle else { return }
-            maximumLineHeight = max(paragraphStyle.maximumLineHeight, maximumLineHeight)
-        }
-        guard maximumLineHeight > 0 else { return }
-
-        output.enumerateAttribute(.font, in: range) { value, subrange, _ in
-            guard let font = value as? UIFont else { return }
-            guard output.attribute(.baselineOffset, at: subrange.location, effectiveRange: nil) == nil else {
-                return
-            }
-
-            let naturalHeight = typographicLineHeight(for: font)
-            guard naturalHeight > 0, maximumLineHeight >= naturalHeight else { return }
-
-            let leading = maximumLineHeight - naturalHeight
-            let baselineOffset = ceil(leading / 2)
-            output.addAttribute(.baselineOffset, value: baselineOffset, range: subrange)
-        }
-    }
-
-    static func applyBlockLineHeight(
-        to output: NSMutableAttributedString,
-        range: NSRange,
-        lineHeight: CGFloat
-    ) {
-        applyLineHeight(to: output, range: range, lineHeight: lineHeight)
-        applyBaselineOffset(to: output, range: range)
-    }
-
     static func applyTextAlignment(
         to output: NSMutableAttributedString,
         range: NSRange,
@@ -195,11 +157,5 @@ enum ParagraphStyleHelpers {
         let spacer = NSMutableAttributedString(attributedString: newline)
         spacer.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: 1))
         output.append(spacer)
-    }
-
-    /// Natural line height: `(-ascent) + descent`, consistent across platforms.
-    private static func typographicLineHeight(for font: UIFont) -> CGFloat {
-        let ctFont = font as CTFont
-        return CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont)
     }
 }
