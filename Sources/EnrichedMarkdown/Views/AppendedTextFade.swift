@@ -58,8 +58,7 @@ final class AppendedTextFade {
         var starts = Self.starts(
             of: fades.map { ($0.start, $0.sourceStart) } + [(previous.length, sourceStart)],
             from: previous,
-            to: next,
-            markdown: nextMarkdown
+            to: next
         )
         let added = starts.removeLast()
         var end = added
@@ -166,26 +165,21 @@ final class AppendedTextFade {
     /// Where each fade starts in `next`, given where it started in `previous` and the markdown
     /// length it began after.
     ///
-    /// Text that `previous` and `next` share at the start keeps its fades. Past that, a character
-    /// is new to a fade if the first markdown byte that produced it is at or after the fade's
-    /// `sourceStart`, so the letters of a URL that a closing `)` hides never count as new prose.
-    /// A table or an image belongs to the bytes where it starts, so a table whose header row showed
-    /// as text stays shown when its delimiter row arrives.
+    /// A fade that starts before the first character where `previous` and `next` differ keeps its
+    /// start. Past that, a character is new to a fade if the first markdown byte that produced it
+    /// is at or after the fade's `sourceStart`, so the letters of a URL that a closing `)` hides
+    /// never count as new prose. A table or an image belongs to the bytes where it starts, so a
+    /// table whose header row showed as text stays shown when its delimiter row arrives.
     static func starts(
         of fades: [(start: Int, sourceStart: Int)],
         from previous: NSAttributedString,
-        to next: NSAttributedString,
-        markdown: String
+        to next: NSAttributedString
     ) -> [Int] {
-        let unchanged = commonPrefixLength(previous.string as NSString, next.string as NSString)
-        var source = markdown
-        return source.withUTF8 { bytes in
-            fades.map { fade in
-                let start = fade.start <= unchanged
-                    ? fade.start
-                    : max(unchanged, next.end(ofTextBefore: fade.sourceStart, in: bytes))
-                return characterBoundary(atOrAfter: start, in: next.string as NSString)
-            }
+        let text = next.string as NSString
+        let unchanged = commonPrefixLength(previous.string as NSString, text)
+        return fades.map { fade in
+            let start = fade.start < unchanged ? fade.start : max(unchanged, next.end(ofTextBefore: fade.sourceStart))
+            return characterBoundary(atOrAfter: start, in: text)
         }
     }
 

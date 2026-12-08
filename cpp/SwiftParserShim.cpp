@@ -85,6 +85,24 @@ const char *em_ast_node_content(const void *node) {
   return asNode(node)->content.c_str();
 }
 
+size_t em_ast_node_source_span_count(const void *node) {
+  if (!node) {
+    return 0;
+  }
+  return asNode(node)->sourceSpans.size();
+}
+
+void em_ast_node_source_span_at(const void *node, size_t index, size_t *contentStart, size_t *sourceStart,
+                                size_t *length) {
+  if (!node || index >= asNode(node)->sourceSpans.size()) {
+    return;
+  }
+  const auto &span = asNode(node)->sourceSpans[index];
+  *contentStart = span.contentStart;
+  *sourceStart = span.sourceStart;
+  *length = span.length;
+}
+
 size_t em_ast_node_child_count(const void *node) {
   if (!node) {
     return 0;

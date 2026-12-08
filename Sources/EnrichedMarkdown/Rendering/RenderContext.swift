@@ -62,6 +62,9 @@ enum MarkdownAttribute {
     /// run (`NSValue`-wrapped `NSRange`; not a range into the rendered
     /// string). Absent when the run's text is not contiguous in the source.
     static let sourceRange = NSAttributedString.Key("EnrichedMarkdownSourceRange")
+    /// Where in the source each character of a run came from, as ``MarkdownSourceSpans``. Only
+    /// runs that a text node produced have it.
+    static let sourceSpans = NSAttributedString.Key("EnrichedMarkdownSourceSpans")
     static let trailingSpacing = NSAttributedString.Key("EnrichedMarkdownTrailingSpacing")
 }
 

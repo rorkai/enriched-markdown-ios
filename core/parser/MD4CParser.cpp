@@ -1,6 +1,7 @@
 #include "MD4CParser.hpp"
 #include "../md4c/md4c.h"
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -20,7 +21,9 @@ public:
   std::shared_ptr<MarkdownASTNode> root;
   std::vector<std::shared_ptr<MarkdownASTNode>> nodeStack;
   std::string currentText;
+  std::vector<SourceSpan> currentSpans;
   const char *inputText = nullptr;
+  size_t inputSize = 0;
   bool inHtmlBlock = false;
   std::string htmlBlockContent;
 
@@ -45,6 +48,7 @@ public:
     nodeStack.push_back(root);
     currentText.clear();
     currentText.reserve(256);
+    currentSpans.clear();
     inHtmlBlock = false;
     htmlBlockContent.clear();
   }
@@ -53,9 +57,38 @@ public:
     if (!currentText.empty() && !nodeStack.empty()) {
       auto textNode = std::make_shared<MarkdownASTNode>(NodeType::Text);
       textNode->content = std::move(currentText);
+      textNode->sourceSpans = std::move(currentSpans);
       nodeStack.back()->addChild(std::move(textNode));
       currentText.clear();
+      currentSpans.clear();
     }
+  }
+
+  // md4c passes text that it copies from the input as a pointer into the input, and text that it
+  // makes up, such as code indentation, from its own buffers.
+  bool sourceOffset(const char *text, size_t size, uint32_t &offset) const {
+    auto address = reinterpret_cast<uintptr_t>(text);
+    auto start = reinterpret_cast<uintptr_t>(inputText);
+    if (!inputText || address < start || address - start > inputSize || size > inputSize - (address - start) ||
+        inputSize > UINT32_MAX) {
+      return false;
+    }
+    offset = static_cast<uint32_t>(address - start);
+    return true;
+  }
+
+  void appendText(const char *text, size_t size) {
+    uint32_t offset;
+    if (sourceOffset(text, size, offset)) {
+      auto contentStart = static_cast<uint32_t>(currentText.size());
+      if (!currentSpans.empty() && currentSpans.back().contentStart + currentSpans.back().length == contentStart &&
+          currentSpans.back().sourceStart + currentSpans.back().length == offset) {
+        currentSpans.back().length += static_cast<uint32_t>(size);
+      } else {
+        currentSpans.push_back({contentStart, offset, static_cast<uint32_t>(size)});
+      }
+    }
+    currentText.append(text, size);
   }
 
   void pushNode(std::shared_ptr<MarkdownASTNode> node) {
@@ -345,6 +378,10 @@ public:
           if (!url.empty()) {
             node->setAttribute(ATTR_URL, url);
           }
+          uint32_t offset;
+          if (imgDetail->src.text && impl->sourceOffset(imgDetail->src.text, imgDetail->src.size, offset)) {
+            node->sourceSpans.push_back({0, offset, 0});
+          }
           std::string title = impl->getAttributeText(&imgDetail->title);
           if (!title.empty()) {
             node->setAttribute(ATTR_TITLE, title);
@@ -428,7 +465,7 @@ public:
 
     // Handle text content (normal text, code text, LaTeX math, etc.)
     if (type == MD_TEXT_NORMAL || type == MD_TEXT_CODE || type == MD_TEXT_LATEXMATH) {
-      impl->currentText.append(text, size);
+      impl->appendText(text, size);
     }
 
     return 0;
@@ -816,6 +853,7 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
 
   impl_->reset(estimatedDepth);
   impl_->inputText = markdown.c_str();
+  impl_->inputSize = markdown.size();
 
   unsigned flags = MD_FLAG_NOHTMLSPANS | MD_FLAG_SPOILERS;
   if (isGFM) {

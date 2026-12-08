@@ -1,9 +1,10 @@
 import Foundation
 
-/// Annotates a parsed AST with `srcStart`/`srcEnd` attributes — UTF-8 byte
-/// ranges into the original source — without any parser involvement: text
-/// nodes carry source bytes in document order, so one forward scan locates
-/// each run, and containers aggregate their descendants' ranges.
+/// Annotates a parsed AST with `srcStart`/`srcEnd` attributes, which hold UTF-8 byte ranges
+/// into the original source. A text node takes its range from the source spans the parser
+/// records. Text without spans, such as text promoted from an HTML block, is found by one forward
+/// scan, because text nodes carry source bytes in document order. Containers aggregate their
+/// descendants' ranges, and an image without alt text takes the position of its destination.
 ///
 /// Ranges cover the source bytes that produce a node's literal text; syntax
 /// markers sit outside them, except that a backslash escape or entity
@@ -40,23 +41,15 @@ package enum SourceOffsetAnnotator {
     }
 
     /// Adds the node's range to a run's attributes under
-    /// `MarkdownAttribute.sourceRange`, when annotated.
+    /// `MarkdownAttribute.sourceRange`, when annotated, and a text node's spans under
+    /// `MarkdownAttribute.sourceSpans`.
     package static func tagSourceRange(in attributes: inout [NSAttributedString.Key: Any], of node: MarkdownASTNode) {
         if let value = sourceRangeValue(of: node) {
             attributes[MarkdownAttribute.sourceRange] = value
         }
-    }
-
-    /// The offset in `source` that each UTF-8 byte of `content` came from, if `content` matches
-    /// all of `source` the way ``annotate(_:source:)`` matches a text node. A byte that a backslash
-    /// escape, an entity or a line break produced takes the offset where that escape, entity or
-    /// break starts.
-    package static func sourceOffsets(of content: String, in source: [UInt8]) -> [Int]? {
-        let needle = Array(content.utf8)
-        var offsets: [Int]? = []
-        offsets?.reserveCapacity(needle.count)
-        let end = Scanner(source: source).matchRemainder(of: needle, from: 0, sourceIndex: 0, offsets: &offsets)
-        return end == source.count ? offsets : nil
+        if node.type == .text, !node.sourceSpans.isEmpty {
+            attributes[MarkdownAttribute.sourceSpans] = MarkdownSourceSpans(node.sourceSpans)
+        }
     }
 
     // MARK: - Internals
@@ -80,6 +73,20 @@ package enum SourceOffsetAnnotator {
                 index += 1
             }
             return nil
+        }
+
+        /// Where the bytes that produced `content` end, if `span` is its last copied part. When the
+        /// source repeats the text the parser added after that part, the range covers it too. For
+        /// example, the line end after the last line of a closed code block counts.
+        func end(of span: MarkdownSourceSpan, in content: String) -> Int {
+            let end = span.sourceStart + span.sourceLength
+            let addedLength = content.utf16.count - span.contentStart - span.contentLength
+            guard addedLength > 0 else { return end }
+            let added = content.utf8[content.utf16.index(content.utf16.endIndex, offsetBy: -addedLength)...]
+            guard end + added.count <= source.count, source[end..<end + added.count].elementsEqual(added) else {
+                return end
+            }
+            return end + added.count
         }
 
         /// The line of the next thematic break at or after the cursor,
@@ -115,29 +122,20 @@ package enum SourceOffsetAnnotator {
         /// entity reference match either nothing (the shared
         /// core drops entity text) or one decoded scalar of the needle.
         private func matchFlexible(_ needle: [UInt8], at index: Int) -> Int? {
-            var offsets: [Int]?
-            return matchRemainder(of: needle, from: 0, sourceIndex: index, offsets: &offsets)
+            matchRemainder(of: needle, from: 0, sourceIndex: index)
         }
 
-        /// Records the source offset of each needle byte in `offsets`, unless it is nil.
-        func matchRemainder(
-            of needle: [UInt8],
-            from needleStart: Int,
-            sourceIndex start: Int,
-            offsets: inout [Int]?
-        ) -> Int? {
+        private func matchRemainder(of needle: [UInt8], from needleStart: Int, sourceIndex start: Int) -> Int? {
             var sourceIndex = start
             var needleIndex = needleStart
             while needleIndex < needle.count {
                 guard sourceIndex < source.count else { return nil }
                 if source[sourceIndex] == needle[needleIndex] {
-                    offsets?.append(sourceIndex)
                     sourceIndex += 1
                     needleIndex += 1
                     continue
                 }
                 if needle[needleIndex] == UInt8(ascii: " "), isLineBreak(source[sourceIndex]) {
-                    offsets?.append(sourceIndex)
                     sourceIndex += 1
                     while sourceIndex < source.count, isIndentation(source[sourceIndex]) {
                         sourceIndex += 1
@@ -149,7 +147,6 @@ package enum SourceOffsetAnnotator {
                    sourceIndex + 1 < source.count,
                    source[sourceIndex + 1] == needle[needleIndex],
                    isEscapablePunctuation(needle[needleIndex]) {
-                    offsets?.append(sourceIndex)
                     sourceIndex += 2
                     needleIndex += 1
                     continue
@@ -159,23 +156,13 @@ package enum SourceOffsetAnnotator {
                     // never starts on one, so the forward scan anchors the text
                     // after a leading entity precisely. Entities are rare, so
                     // trying both readings stays cheap.
-                    let recorded = offsets?.count ?? 0
                     if needleIndex > 0,
-                       let end = matchRemainder(of: needle, from: needleIndex, sourceIndex: entityEnd, offsets: &offsets) {
+                       let end = matchRemainder(of: needle, from: needleIndex, sourceIndex: entityEnd) {
                         return end
                     }
-                    offsets?.removeSubrange(recorded...)
-                    if let scalarLength = scalarLength(of: needle, at: needleIndex) {
-                        offsets?.append(contentsOf: repeatElement(sourceIndex, count: scalarLength))
-                        if let end = matchRemainder(
-                            of: needle,
-                            from: needleIndex + scalarLength,
-                            sourceIndex: entityEnd,
-                            offsets: &offsets
-                        ) {
-                            return end
-                        }
-                        offsets?.removeSubrange(recorded...)
+                    if let scalarLength = scalarLength(of: needle, at: needleIndex),
+                       let end = matchRemainder(of: needle, from: needleIndex + scalarLength, sourceIndex: entityEnd) {
+                        return end
                     }
                 }
                 return nil
@@ -268,6 +255,11 @@ package enum SourceOffsetAnnotator {
         scanner: inout Scanner
     ) -> (node: MarkdownASTNode, range: (start: Int, end: Int)?) {
         if node.type == .text {
+            if let first = node.sourceSpans.first, let last = node.sourceSpans.last {
+                let range = (start: first.sourceStart, end: scanner.end(of: last, in: node.content))
+                scanner.cursor = max(scanner.cursor, range.end)
+                return (annotated(node, children: node.children, range: range), range)
+            }
             guard let range = scanner.match(node.content) else { return (node, nil) }
             return (annotated(node, children: node.children, range: range), range)
         }
@@ -291,6 +283,10 @@ package enum SourceOffsetAnnotator {
             end = range.end
         }
 
+        if start == nil, node.type == .image, let anchor = node.sourceSpans.first {
+            start = anchor.sourceStart
+            end = anchor.sourceStart
+        }
         guard let start, let end else {
             return (annotated(node, children: children, range: nil), nil)
         }
@@ -307,11 +303,13 @@ package enum SourceOffsetAnnotator {
             attributes[sourceStartKey] = String(range.start)
             attributes[sourceEndKey] = String(range.end)
         }
-        return MarkdownASTNode(
+        var result = MarkdownASTNode(
             type: node.type,
             content: node.content,
             attributes: attributes,
             children: children
         )
+        result.sourceSpans = node.sourceSpans
+        return result
     }
 }

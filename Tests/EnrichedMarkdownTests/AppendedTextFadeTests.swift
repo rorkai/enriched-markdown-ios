@@ -41,8 +41,7 @@ final class AppendedTextFadeTests: XCTestCase {
         return AppendedTextFade.starts(
             of: fades + [(previousText.length, previous.utf8.count)],
             from: previousText,
-            to: MarkdownRenderer.render(next, config: Self.config),
-            markdown: next
+            to: MarkdownRenderer.render(next, config: Self.config)
         )
     }
 
@@ -89,6 +88,64 @@ final class AppendedTextFadeTests: XCTestCase {
     func testAnAdditionThatExtendsAShownCharacterStartsAfterIt() {
         XCTAssertEqual(starts("Like 👍", "Like 👍🏽 more"), [9])
         XCTAssertEqual(starts("Flag 🇺", "Flag 🇺🇸"), [9])
+    }
+
+    func testAnAdditionInsideARestyledRunStartsAtItsCharacter() {
+        XCTAssertEqual(starts("**é😀x", "**é😀xy**"), [4])
+    }
+
+    func testClosingALinkBeforePunctuationAddsOnlyThePunctuation() {
+        XCTAssertEqual(starts("See [go](https://example.org", "See [go](https://example.org)."), [6])
+    }
+
+    func testALateReferenceDefinitionKeepsTheBlocksAfterItShown() {
+        let list = "[r]\n\n- ```\n  one\n  two\n  ```\n"
+        let listText = MarkdownRenderer.render(list + "\n[r]: /url", config: Self.config).string as NSString
+        XCTAssertGreaterThanOrEqual(starts(list, list + "\n[r]: /url")[0], NSMaxRange(listText.range(of: "two")))
+
+        let image = "[r]\n\n![](pic.png)\n"
+        let imageText = MarkdownRenderer.render(image + "\n[r]: /url", config: Self.config).string as NSString
+        XCTAssertGreaterThan(starts(image, image + "\n[r]: /url")[0], imageText.range(of: "\u{FFFC}").location)
+    }
+
+    func testClosingAFenceKeepsItsLastLineShown() {
+        let fence = "[r]\n\n```\nold"
+        let next = fence + "\n```\n\n[r]: /url"
+        let text = MarkdownRenderer.render(next, config: Self.config).string as NSString
+        XCTAssertGreaterThanOrEqual(starts(fence, next)[0], NSMaxRange(text.range(of: "old")))
+    }
+
+    func testTextTheParserRewritesKeepsItsShownLetters() {
+        XCTAssertEqual(starts("`a\r\nb", "`a\r\nbc`"), [3])
+        XCTAssertEqual(starts("**a &amp;&", "**a &amp;&b**"), [3])
+    }
+
+    func testAFadeAtTheFirstChangedCharacterFollowsItsText() {
+        XCTAssertEqual(starts("Prefix _word_", "Prefix _word_s", fades: [(7, 8)]), [8, 13])
+    }
+
+    func testFindingWhereFadesStartInALongRestyledRunIsQuick() {
+        let words = Array(repeating: "word", count: 400_000).joined(separator: " ")
+        let previous = MarkdownRenderer.render("*" + words, config: Self.config)
+        let next = MarkdownRenderer.render("*" + words + "* more", config: Self.config)
+        let fades = (1...4).map { (start: $0 * 400_000, sourceStart: $0 * 400_000 + 1) }
+
+        let started = threadTime()
+        let starts = AppendedTextFade.starts(
+            of: fades + [(previous.length, words.utf8.count + 1)],
+            from: previous,
+            to: next
+        )
+        let elapsed = threadTime() - started
+
+        XCTAssertEqual(starts, fades.map(\.start) + [words.utf8.count])
+        XCTAssertLessThan(elapsed, 0.005, "finding where 5 fades start in a 2 MB run took \(elapsed) s")
+    }
+
+    private func threadTime() -> TimeInterval {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000
     }
 
     func testOnlyMarkdownThatGrowsOrStaysContinues() {

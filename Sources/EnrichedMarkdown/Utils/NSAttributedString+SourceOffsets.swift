@@ -1,13 +1,69 @@
 import UIKit
 
+/// The source spans of the text node that produced a run. The run starts with that node's content.
+/// Two instances with the same spans are equal, so two renders of the same markdown are equal too.
+final class MarkdownSourceSpans: NSObject {
+    let spans: [MarkdownSourceSpan]
+
+    init(_ spans: [MarkdownSourceSpan]) {
+        self.spans = spans
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        (object as? MarkdownSourceSpans)?.spans == spans
+    }
+
+    override var hash: Int {
+        var hasher = Hasher()
+        hasher.combine(spans.count)
+        hasher.combine(spans.first?.sourceStart)
+        return hasher.finalize()
+    }
+
+    /// The offset in `run` of its first character that a source byte at or after `sourceStart`
+    /// produced, or the run's length if there is none. Text the parser made up belongs to the
+    /// span before it.
+    func firstCharacter(producedAtOrAfter sourceStart: Int, in run: NSRange, of text: NSString) -> Int {
+        var low = 0
+        var high = spans.count
+        while low < high {
+            let middle = (low + high) / 2
+            if spans[middle].sourceStart + spans[middle].sourceLength <= sourceStart {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        guard low < spans.count else { return run.length }
+        let span = spans[low]
+        let bytes = sourceStart - span.sourceStart
+        guard bytes > 0 else { return min(span.contentStart, run.length) }
+        if span.contentLength == span.sourceLength {
+            return min(span.contentStart + bytes, run.length)
+        }
+        var offset = span.contentStart
+        var walked = 0
+        while walked < bytes, offset < min(span.contentStart + span.contentLength, run.length) {
+            let unit = text.character(at: run.location + offset)
+            if UTF16.isLeadSurrogate(unit) {
+                walked += 4
+                offset += 2
+            } else {
+                walked += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3
+                offset += 1
+            }
+        }
+        return min(offset, run.length)
+    }
+}
+
 extension NSAttributedString {
     /// The index after the last character that markdown bytes before `sourceStart` produced,
-    /// read from the source ranges the renderer tags runs with. Characters without a source range,
-    /// such as paragraph breaks, count as later ones. An attachment belongs to the byte where its
-    /// source starts.
-    ///
-    /// - Parameter source: The UTF-8 bytes of the markdown that this text was rendered from.
-    func end(ofTextBefore sourceStart: Int, in source: UnsafeBufferPointer<UInt8>) -> Int {
+    /// read from the source ranges and spans the renderer tags runs with. Characters without a
+    /// source range, such as paragraph breaks, count as later ones. An attachment belongs to the
+    /// byte where its source starts. If a run without source spans has bytes on both sides of
+    /// `sourceStart`, all of it counts as later text.
+    func end(ofTextBefore sourceStart: Int) -> Int {
         var result = 0
         let whole = NSRange(location: 0, length: length)
         enumerateAttribute(MarkdownAttribute.sourceRange, in: whole, options: .reverse) { value, run, stop in
@@ -18,34 +74,14 @@ extension NSAttributedString {
                 result = NSMaxRange(run)
                 return
             }
-            result = firstCharacter(in: run, from: bytes, producedAtOrAfter: sourceStart, in: source)
+            guard let spans = attribute(MarkdownAttribute.sourceSpans, at: run.location, effectiveRange: nil)
+                as? MarkdownSourceSpans
+            else {
+                result = run.location
+                return
+            }
+            result = run.location + spans.firstCharacter(producedAtOrAfter: sourceStart, in: run, of: string as NSString)
         }
         return result
-    }
-
-    /// The first character of `run` that bytes at or after `sourceStart` produced. If the run's
-    /// text does not match its source, the whole run counts as later text.
-    private func firstCharacter(
-        in run: NSRange,
-        from bytes: NSRange,
-        producedAtOrAfter sourceStart: Int,
-        in source: UnsafeBufferPointer<UInt8>
-    ) -> Int {
-        guard NSMaxRange(bytes) <= source.count else { return run.location }
-        let content = (string as NSString).substring(with: run)
-        guard let offsets = SourceOffsetAnnotator.sourceOffsets(
-            of: content,
-            in: Array(source[bytes.location..<NSMaxRange(bytes)])
-        ) else { return run.location }
-        var utf8 = 0
-        var utf16 = 0
-        for scalar in content.unicodeScalars {
-            if bytes.location + offsets[utf8] >= sourceStart {
-                return run.location + utf16
-            }
-            utf8 += UTF8.width(scalar)
-            utf16 += UTF16.width(scalar)
-        }
-        return NSMaxRange(run)
     }
 }

@@ -97,6 +97,21 @@ final class ParserTests: XCTestCase {
         XCTAssertTrue(codeText?.content.contains("val x = 1") == true)
     }
 
+    /// The fade of streamed text reads these spans. The parser core comes from upstream, so a sync
+    /// that drops this fork's change to it fails here first.
+    func testTextNodesRecordWhereTheParserCopiedThem() {
+        func spans(_ node: MarkdownASTNode?) -> [[Int]]? {
+            node?.sourceSpans.map { [$0.contentStart, $0.contentLength, $0.sourceStart, $0.sourceLength] }
+        }
+        let ast = parser.parseMarkdown("- ```\n  one\n  two\n  ```\n\n![](pic.png)\n\né😀 x")
+
+        let code = ast.first(ofType: .codeBlock)?.first(ofType: .text)
+        XCTAssertEqual(code?.content, "one\ntwo\n")
+        XCTAssertEqual(spans(code), [[0, 3, 8, 3], [4, 3, 14, 3]])
+        XCTAssertEqual(spans(ast.first(ofType: .image)), [[0, 0, 29, 0]])
+        XCTAssertEqual(spans(ast.all(ofType: .text).last), [[0, 5, 39, 8]])
+    }
+
     func testParsesUnicodeContent() {
         let ast = parser.parseMarkdown("Cześć 🌍")
 

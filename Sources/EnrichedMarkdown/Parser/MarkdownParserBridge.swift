@@ -62,11 +62,52 @@ enum MarkdownParserBridge {
 
         let rawType = em_ast_node_type(nodePointer)
         let content = String(cString: em_ast_node_content(nodePointer))
-        return MarkdownASTNode(
+        var node = MarkdownASTNode(
             type: NodeType(rawValue: Int(rawType)) ?? .document,
             content: content,
             attributes: attributes,
             children: children
         )
+        node.sourceSpans = sourceSpans(of: nodePointer, content: content)
+        return node
+    }
+
+    /// The parser's spans with their content offsets moved from UTF-8 to UTF-16, in one pass over
+    /// the content.
+    private static func sourceSpans(of nodePointer: UnsafeRawPointer, content: String) -> [MarkdownSourceSpan] {
+        let count = em_ast_node_source_span_count(nodePointer)
+        guard count > 0 else { return [] }
+        var content = content
+        return content.withUTF8 { bytes in
+            var spans: [MarkdownSourceSpan] = []
+            spans.reserveCapacity(count)
+            var byte = 0
+            var utf16 = 0
+            func advance(to target: Int) {
+                while byte < min(target, bytes.count) {
+                    let unit = bytes[byte]
+                    if unit & 0xC0 != 0x80 {
+                        utf16 += unit >= 0xF0 ? 2 : 1
+                    }
+                    byte += 1
+                }
+            }
+            for index in 0..<count {
+                var contentStart = 0
+                var sourceStart = 0
+                var length = 0
+                em_ast_node_source_span_at(nodePointer, index, &contentStart, &sourceStart, &length)
+                advance(to: contentStart)
+                let start = utf16
+                advance(to: contentStart + length)
+                spans.append(MarkdownSourceSpan(
+                    contentStart: start,
+                    contentLength: utf16 - start,
+                    sourceStart: sourceStart,
+                    sourceLength: length
+                ))
+            }
+            return spans
+        }
     }
 }

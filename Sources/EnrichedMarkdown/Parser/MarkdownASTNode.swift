@@ -34,11 +34,25 @@ public enum NodeType: Int, CaseIterable, Sendable {
     case admonition
 }
 
+/// A part of a text node's content that is a verbatim copy of the markdown source.
+package struct MarkdownSourceSpan: Sendable, Equatable {
+    /// The UTF-16 offset in the node's content where the copy starts.
+    package let contentStart: Int
+    package let contentLength: Int
+    /// The UTF-8 offset in the markdown where the copied bytes start.
+    package let sourceStart: Int
+    package let sourceLength: Int
+}
+
 public struct MarkdownASTNode: Sendable, Equatable {
     public let type: NodeType
     public let content: String
     public let attributes: [String: String]
     public let children: [MarkdownASTNode]
+    /// Where the parser copied a text node's content from, in content order. Text the parser
+    /// makes up, such as code indentation and line ends, has no span. An image holds one empty
+    /// span at its destination.
+    package var sourceSpans: [MarkdownSourceSpan] = []
 
     public init(
         type: NodeType,
