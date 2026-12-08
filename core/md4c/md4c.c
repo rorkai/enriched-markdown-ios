@@ -314,6 +314,7 @@ struct MD_LINE_ANALYSIS_tag {
     OFF beg;
     OFF end;
     unsigned indent;        /* Indentation level. */
+    OFF opener;             /* Where the line's content starts, after container marks and indentation. */
 };
 
 struct MD_LINE_tag {
@@ -472,6 +473,12 @@ md_text_with_null_replacement(MD_CTX* ctx, MD_TEXTTYPE type, const CHAR* str, SZ
             MD_LOG("Aborted from enter_block() callback.");                 \
             goto abort;                                                     \
         }                                                                   \
+    } while(0)
+
+#define MD_REPORT_OPENER(off)                                               \
+    do {                                                                    \
+        if(ctx->parser.opener != NULL)                                      \
+            ctx->parser.opener((off), ctx->userdata);                       \
     } while(0)
 
 #define MD_LEAVE_BLOCK(type, arg)                                           \
@@ -5026,6 +5033,8 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                     title_mark = opener+2;
                     MD_ASSERT(title_mark->ch == 'D');
 
+                    if(mark->ch == '!')
+                        MD_REPORT_OPENER(mark->beg);
                     MD_CHECK(md_enter_leave_span_a(ctx, (mark->ch != ']'),
                                 (opener->ch == '!' ? MD_SPAN_IMG : MD_SPAN_A),
                                 STR(dest_mark->beg), dest_mark->end - dest_mark->beg, false,
@@ -5356,6 +5365,9 @@ struct MD_BLOCK_tag {
      * MD_BLOCK_OL:     Start item number.
      */
     MD_SIZE n_lines;
+
+    /* Where the block opens in the input, for MD_PARSER::opener. */
+    OFF opener;
 };
 
 struct MD_CONTAINER_tag {
@@ -5369,6 +5381,7 @@ struct MD_CONTAINER_tag {
     unsigned contents_indent;
     OFF block_byte_off;
     OFF task_mark_off;
+    OFF mark_off;
 };
 
 
@@ -5562,8 +5575,11 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
             break;
     }
 
-    if(!is_in_tight_list  ||  block->type != MD_BLOCK_P)
+    if(!is_in_tight_list  ||  block->type != MD_BLOCK_P) {
+        if(block->type != MD_BLOCK_BLANK)
+            MD_REPORT_OPENER(block->opener);
         MD_ENTER_BLOCK(block->type, (void*) &det);
+    }
 
     /* Process the block contents accordingly to is type. */
     switch(block->type) {
@@ -5672,6 +5688,7 @@ md_process_all_blocks(MD_CTX* ctx)
             }
 
             if(block->flags & MD_BLOCK_CONTAINER_OPENER) {
+                MD_REPORT_OPENER(block->opener);
                 MD_ENTER_BLOCK(block->type, &det);
 
                 if(block->type == MD_BLOCK_UL || block->type == MD_BLOCK_OL) {
@@ -5784,6 +5801,7 @@ md_start_new_block(MD_CTX* ctx, const MD_LINE_ANALYSIS* line)
     block->flags = 0;
     block->data = line->data;
     block->n_lines = 0;
+    block->opener = line->opener;
 
     ctx->current_block = block;
     return 0;
@@ -5939,6 +5957,7 @@ md_flush_blank_lines(MD_CTX* ctx)
     block->flags = 0;
     block->data = ctx->n_blank_lines;
     block->n_lines = 0;
+    block->opener = 0;
 
     ctx->n_blank_lines = 0;
     return 0;
@@ -5946,7 +5965,7 @@ md_flush_blank_lines(MD_CTX* ctx)
 
 static int
 md_push_container_bytes(MD_CTX* ctx, MD_BLOCKTYPE type, unsigned start,
-                        unsigned data, unsigned flags)
+                        unsigned data, unsigned flags, OFF opener)
 {
     MD_BLOCK* block;
     int ret = 0;
@@ -5962,6 +5981,7 @@ md_push_container_bytes(MD_CTX* ctx, MD_BLOCKTYPE type, unsigned start,
     block->flags = flags;
     block->data = data;
     block->n_lines = start;
+    block->opener = opener;
 
 abort:
     return ret;
@@ -6434,17 +6454,17 @@ md_enter_child_containers(MD_CTX* ctx, int n_children)
 
                 MD_CHECK(md_push_container_bytes(ctx,
                                 (is_ordered_list ? MD_BLOCK_OL : MD_BLOCK_UL),
-                                c->start, c->ch, MD_BLOCK_CONTAINER_OPENER));
+                                c->start, c->ch, MD_BLOCK_CONTAINER_OPENER, c->mark_off));
                 MD_CHECK(md_push_container_bytes(ctx, MD_BLOCK_LI,
                                 c->task_mark_off,
                                 (c->is_task ? CH(c->task_mark_off) : 0),
-                                MD_BLOCK_CONTAINER_OPENER));
+                                MD_BLOCK_CONTAINER_OPENER, c->mark_off));
                 break;
 
             case _T('>'):
                 MD_CHECK(md_push_container_bytes(ctx,
                                 (c->is_admonition ? MD_BLOCK_ADMONITION : MD_BLOCK_QUOTE),
-                                0, c->admonition_type, MD_BLOCK_CONTAINER_OPENER));
+                                0, c->admonition_type, MD_BLOCK_CONTAINER_OPENER, c->mark_off));
                 break;
 
             default:
@@ -6477,16 +6497,16 @@ md_leave_child_containers(MD_CTX* ctx, int n_keep)
             case _T('*'):
                 MD_CHECK(md_push_container_bytes(ctx, MD_BLOCK_LI,
                                 c->task_mark_off, (c->is_task ? CH(c->task_mark_off) : 0),
-                                MD_BLOCK_CONTAINER_CLOSER));
+                                MD_BLOCK_CONTAINER_CLOSER, 0));
                 MD_CHECK(md_push_container_bytes(ctx,
                                 (is_ordered_list ? MD_BLOCK_OL : MD_BLOCK_UL), 0,
-                                c->ch, MD_BLOCK_CONTAINER_CLOSER));
+                                c->ch, MD_BLOCK_CONTAINER_CLOSER, 0));
                 break;
 
             case _T('>'):
                 MD_CHECK(md_push_container_bytes(ctx,
                                 (c->is_admonition ? MD_BLOCK_ADMONITION : MD_BLOCK_QUOTE),
-                                0, c->admonition_type, MD_BLOCK_CONTAINER_CLOSER));
+                                0, c->admonition_type, MD_BLOCK_CONTAINER_CLOSER, 0));
                 break;
 
             default:
@@ -6509,6 +6529,8 @@ md_is_container_mark(MD_CTX* ctx, unsigned indent, OFF beg, OFF* p_end, MD_CONTA
 
     if(off >= ctx->size  ||  indent >= ctx->code_indent_offset)
         return false;
+
+    p_container->mark_off = beg;
 
     /* Check for block quote mark. */
     if(CH(off) == _T('>')) {
@@ -6640,6 +6662,8 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
     }
 
     while(true) {
+        line->opener = off;
+
         /* Check whether we are fenced code continuation. */
         if(pivot_line->type == MD_LINE_FENCEDCODE) {
             line->beg = off;
@@ -7032,11 +7056,11 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
         MD_CHECK(md_push_container_bytes(ctx, MD_BLOCK_LI,
                     ctx->containers[n_parents].task_mark_off,
                     (ctx->containers[n_parents].is_task ? CH(ctx->containers[n_parents].task_mark_off) : 0),
-                    MD_BLOCK_CONTAINER_CLOSER));
+                    MD_BLOCK_CONTAINER_CLOSER, 0));
         MD_CHECK(md_push_container_bytes(ctx, MD_BLOCK_LI,
                     container.task_mark_off,
                     (container.is_task ? CH(container.task_mark_off) : 0),
-                    MD_BLOCK_CONTAINER_OPENER));
+                    MD_BLOCK_CONTAINER_OPENER, container.mark_off));
         ctx->containers[n_parents].is_task = container.is_task;
         ctx->containers[n_parents].task_mark_off = container.task_mark_off;
     }

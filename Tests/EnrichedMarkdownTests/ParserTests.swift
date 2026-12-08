@@ -1,4 +1,5 @@
 import EnrichedMarkdown
+import EnrichedMarkdownCppShim
 import XCTest
 
 final class ParserTests: XCTestCase {
@@ -114,6 +115,42 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(ast.all(ofType: .image).map(spans), [[[0, 0, 25, 0]], [[0, 0, 38, 0]]])
         XCTAssertEqual(spans(ast.all(ofType: .text).last), [[0, 5, 46, 8]])
         XCTAssertEqual(spans(parser.parseMarkdown(source).first(ofType: .text)), [])
+    }
+
+    /// md4c reports where these open. A sync that drops this fork's change to md4c fails here.
+    func testBlocksAndImagesRecordWhereTheParserFoundThem() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        let parts = [
+            "| |\n|-|\n| |",
+            "| |\n|-|\n| |",
+            "Title\r\n---",
+            "***",
+            "| a |\n|-|\n| a | ![x](y) |",
+            "``` ![\n```",
+            "> ![](z)"
+        ]
+        let offsets = parts.indices.map { index in parts[..<index].reduce(0) { $0 + $1.utf8.count + 2 } }
+        let ast = parser.parseMarkdown(parts.joined(separator: "\n\n"), options: options)
+        func openers(_ type: NodeType) -> [[Int]] {
+            ast.all(ofType: type).map { $0.sourceSpans.map(\.sourceStart) }
+        }
+
+        XCTAssertEqual(openers(.table), [[offsets[0]], [offsets[1]], [offsets[4]]])
+        XCTAssertEqual(openers(.thematicBreak), [[offsets[3]]])
+        XCTAssertEqual(openers(.codeBlock), [[offsets[5]]])
+        XCTAssertEqual(openers(.image), [[offsets[6] + 2]])
+        XCTAssertEqual(parser.parseMarkdown(parts.joined(separator: "\n\n")).all(ofType: .table).map(\.sourceSpans), [[], [], []])
+    }
+
+    func testTheTenArgumentEntryPointStillParses() throws {
+        let result = try XCTUnwrap(em_parse_markdown("![](a.png)", 0, 0, 0, 0, 0, 0, 0, 0, 1))
+        defer { em_parse_result_release(result) }
+        let root = try XCTUnwrap(em_ast_root(result))
+        let paragraph = try XCTUnwrap(em_ast_node_child_at(root, 0))
+        let image = try XCTUnwrap(em_ast_node_child_at(paragraph, 0))
+        XCTAssertEqual(em_ast_node_type(image), Int32(NodeType.image.rawValue))
+        XCTAssertEqual(em_ast_node_source_span_count(result, image), 0)
     }
 
     func testNodesWithTheSameContentAreEqualWhateverTheirSpans() {

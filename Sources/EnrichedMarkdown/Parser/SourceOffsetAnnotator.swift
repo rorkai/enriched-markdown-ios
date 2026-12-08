@@ -4,7 +4,8 @@ import Foundation
 /// into the original source. A text node takes its range from the source spans the parser
 /// records. Text without spans, such as text promoted from an HTML block, is found by one forward
 /// scan, because text nodes carry source bytes in document order. Containers aggregate their
-/// descendants' ranges, and an image without alt text takes the position of its destination.
+/// descendants' ranges. With source spans, a table, a code block and a thematic break start where
+/// the parser reports that they open, and so does an image without alt text.
 ///
 /// Ranges cover the source bytes that produce a node's literal text; syntax
 /// markers sit outside them, except that a backslash escape or entity
@@ -104,56 +105,41 @@ package enum SourceOffsetAnnotator {
         /// skipping only blank lines so the scan cannot jump over later
         /// nodes' content.
         mutating func matchThematicBreak() -> (start: Int, end: Int)? {
-            var lineStart = nextLineStart()
+            var lineStart = cursor
+            if lineStart > 0, source[lineStart - 1] != UInt8(ascii: "\n") {
+                while lineStart < source.count, source[lineStart] != UInt8(ascii: "\n") {
+                    lineStart += 1
+                }
+                lineStart += 1
+            }
+
             while lineStart < source.count {
-                let lineEnd = endOfLine(from: lineStart)
+                var lineEnd = lineStart
+                while lineEnd < source.count, source[lineEnd] != UInt8(ascii: "\n") {
+                    lineEnd += 1
+                }
                 if isThematicBreakLine(source[lineStart..<lineEnd]) {
                     cursor = lineEnd
                     return (lineStart, lineEnd)
                 }
                 guard isBlankLine(source[lineStart..<lineEnd]) else { return nil }
-                lineStart = nextLine(after: lineEnd)
+                lineStart = lineEnd + 1
             }
             return nil
         }
 
-        /// The first character of the next line at or after the cursor that is not blank, after
-        /// any quote markers and indentation, as an empty range. It places a block that has no
-        /// text, such as a table whose cells are all empty.
-        mutating func matchBlockStart() -> (start: Int, end: Int)? {
-            var lineStart = nextLineStart()
-            while lineStart < source.count {
-                let lineEnd = endOfLine(from: lineStart)
-                if let first = source[lineStart..<lineEnd].firstIndex(where: {
-                    !isIndentation($0) && $0 != UInt8(ascii: ">")
-                }) {
-                    cursor = first
-                    return (first, first)
-                }
-                lineStart = nextLine(after: lineEnd)
-            }
-            return nil
-        }
-
-        private func nextLineStart() -> Int {
-            guard cursor > 0, cursor <= source.count, source[cursor - 1] != UInt8(ascii: "\n") else {
-                return cursor
-            }
-            return nextLine(after: endOfLine(from: cursor))
-        }
-
-        /// Where the line from `start` ends, before its line feed and a carriage return in front
-        /// of it.
-        private func endOfLine(from start: Int) -> Int {
-            var end = start
+        /// The thematic break that opens at `opener`, up to the end of its line and before a
+        /// carriage return there.
+        mutating func thematicBreak(openingAt opener: Int) -> (start: Int, end: Int) {
+            var end = min(opener, source.count)
             while end < source.count, source[end] != UInt8(ascii: "\n") {
                 end += 1
             }
-            return end > start && source[end - 1] == UInt8(ascii: "\r") ? end - 1 : end
-        }
-
-        private func nextLine(after lineEnd: Int) -> Int {
-            lineEnd < source.count && source[lineEnd] == UInt8(ascii: "\r") ? lineEnd + 2 : lineEnd + 1
+            if end > opener, source[end - 1] == UInt8(ascii: "\r") {
+                end -= 1
+            }
+            cursor = max(cursor, end)
+            return (opener, end)
         }
 
         /// Matches `needle` at `index`, letting a source backslash escape
@@ -298,7 +284,8 @@ package enum SourceOffsetAnnotator {
             return annotateText(node, scanner: &scanner)
         }
         if node.type == .thematicBreak {
-            guard let range = scanner.matchThematicBreak() else { return (node, nil) }
+            let range = opener(of: node).map { scanner.thematicBreak(openingAt: $0) } ?? scanner.matchThematicBreak()
+            guard let range else { return (node, nil) }
             return (annotated(node, children: node.children, range: range), range)
         }
 
@@ -312,8 +299,8 @@ package enum SourceOffsetAnnotator {
             // The scanner only moves forward, so child ranges are ordered.
             range = (range?.start ?? childRange.start, childRange.end)
         }
-        if range == nil {
-            range = anchor(of: node, scanner: &scanner)
+        if let opener = opener(of: node), node.type != .image || range == nil {
+            range = (opener, max(opener, range?.end ?? opener))
         }
         return (annotated(node, children: children, range: range), range)
     }
@@ -331,16 +318,11 @@ package enum SourceOffsetAnnotator {
         return (annotated(node, children: node.children, range: range), range)
     }
 
-    /// An empty range where an image or a table that has no text starts.
-    private static func anchor(of node: MarkdownASTNode, scanner: inout Scanner) -> (start: Int, end: Int)? {
-        switch node.type {
-        case .image:
-            return node.sourceSpans.first.map { ($0.sourceStart, $0.sourceStart) }
-        case .table:
-            return scanner.matchBlockStart()
-        default:
-            return nil
-        }
+    /// Where the parser reports that a table, a code block, a thematic break or an image opens.
+    /// A table or a code block starts there whatever text it holds, so its position stays the
+    /// same while its cells or lines arrive. An image starts there only if it has no alt text.
+    private static func opener(of node: MarkdownASTNode) -> Int? {
+        node.type == .text ? nil : node.sourceSpans.first?.sourceStart
     }
 
     private static func annotated(

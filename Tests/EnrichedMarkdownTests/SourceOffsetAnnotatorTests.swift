@@ -134,6 +134,15 @@ final class SourceOffsetAnnotatorTests: XCTestCase {
         XCTAssertEqual(range(of: tail)?.start, 8)
     }
 
+    func testWithoutSpansAnEmptyTableHasNoRange() {
+        XCTAssertNil(range(of: annotate("| |\n|-|\n| |").first(ofType: .table)))
+    }
+
+    func testWithoutSpansASetextUnderlineIsNotTakenForALaterRule() {
+        let thematicBreak = range(of: annotate("Title\r\n---\r\n\r\n***").first(ofType: .thematicBreak))
+        XCTAssertNotEqual(thematicBreak?.start, 7)
+    }
+
     func testNonAsciiOffsetsAreUTF8Bytes() {
         let source = "ż **ó** ł"
         let ast = annotate(source)

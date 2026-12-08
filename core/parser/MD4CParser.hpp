@@ -19,8 +19,8 @@ struct Md4cFlags {
     bool hardSoftBreaks = false;
     bool preserveBlankLines = false;
     bool admonitions = true;
-    // Whether the parse records where text nodes and images come from in the input, for
-    // MD4CParser::takeSourceSpans.
+    // Whether the parse records where text nodes come from in the input and where images, tables,
+    // thematic breaks and code blocks open, for MD4CParser::takeSourceSpans.
     bool sourceSpans = false;
 };
 
@@ -33,8 +33,9 @@ struct SourceSpan {
     uint32_t length;
 };
 
-// Where each text node's content came from in the input, in content order. An image holds one
-// zero-length span at its opening `![`, so an image without alt text still has a position.
+// Where each text node's content came from in the input, in content order. An image, a table, a
+// thematic break or a code block holds one zero-length span where md4c reports that it opens, so
+// it keeps that position whatever text it gains.
 using SourceSpans = std::unordered_map<const MarkdownASTNode *, std::vector<SourceSpan>>;
 
 class MD4CParser {

@@ -152,6 +152,37 @@ final class AppendedTextFadeTests: XCTestCase {
         }
     }
 
+    func testEachEmptyTableFadesFromWhereItOpens() {
+        let table = "| |\n|-|\n| |"
+        let next = table + "\n\n" + table
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        let start = starts(table, next)[0]
+        XCTAssertGreaterThan(start, text.range(of: "\u{FFFC}").location)
+        XCTAssertLessThanOrEqual(start, text.range(of: "\u{FFFC}", options: .backwards).location)
+    }
+
+    func testATableStaysShownWhenItsCellsGainText() {
+        let table = "| |\n|-|\n| |"
+        let text = MarkdownRenderer.render(table + "\n| word |", config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThan(starts(table, table + "\n| word |")[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testAnImageFadesFromItsOwnOpeningMark() {
+        for previous in ["| old |\n|-|\n| old | ![ignored](x) |", "``` ![\n```"] {
+            let next = previous + "\n\n![](good.png)"
+            let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+            let image = text.range(of: "\u{FFFC}", options: .backwards).location
+            XCTAssertLessThanOrEqual(starts(previous, next)[0], image, previous)
+        }
+    }
+
+    func testARuleAfterASetextHeadingFadesIn() {
+        let previous = "Title\r\n---"
+        let next = previous + "\r\n\r\n***"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}", options: .backwards).location)
+    }
+
     func testFindingWhereFadesStartInALongRestyledRunIsQuick() {
         for unit in ["word", "xéxxx"] {
             let words = Array(repeating: unit, count: 400_000).joined(separator: " ")
@@ -707,6 +738,30 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertNil(storage.value as? AppendedTextFade)
     }
 
+    func testTheViewParsesSourceSpansOnlyWhileItFades() throws {
+        func hasSpans(_ textView: MarkdownTextView) -> Bool {
+            var found = false
+            let text = textView.attributedText ?? NSAttributedString()
+            text.enumerateAttribute(MarkdownAttribute.sourceSpans, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                if value != nil {
+                    found = true
+                    stop.pointee = true
+                }
+            }
+            return found
+        }
+        let (host, textView) = try hostedTextView(showing: "Prefix", fades: false)
+        XCTAssertFalse(hasSpans(textView))
+
+        host.rootView = hostedText("Prefix", fades: true)
+        runMainLoop { hasSpans(textView) }
+        XCTAssertTrue(hasSpans(textView))
+
+        host.rootView = hostedText("Prefix", fades: true, reducesMotion: true)
+        runMainLoop { !hasSpans(textView) }
+        XCTAssertFalse(hasSpans(textView))
+    }
+
     func testAddedTextShowsAtOnceWithoutTheModifier() {
         let expected = drawnInk(of: installedTextView(showing: "Prefix Tail"), near: Self.ink)
         let textView = installedTextView(showing: "Prefix")
@@ -761,7 +816,7 @@ final class AppendedTextFadeTests: XCTestCase {
         width: CGFloat = 320,
         config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) -> [UInt8] {
-        let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(markdown, config: config, options: Self.options))
+        let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(markdown, config: config))
         let added = (rendered.string as NSString).range(of: String(markdown.dropFirst(start.count)), options: .backwards)
         rendered.addAttribute(.foregroundColor, value: UIColor.clear, range: added)
         let reference = installedTextView(showing: markdown, width: width, config: config)
@@ -809,7 +864,8 @@ final class AppendedTextFadeTests: XCTestCase {
         in textView: MarkdownTextView,
         config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) {
-        textView.setMarkdownAttributedText(MarkdownRenderer.render(markdown, config: config, options: Self.options), markdown: markdown)
+        let options = textView.fadesInAppendedText ? Self.options : .commonMark
+        textView.setMarkdownAttributedText(MarkdownRenderer.render(markdown, config: config, options: options), markdown: markdown)
         resize(textView, width: textView.frame.width)
     }
 

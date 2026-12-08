@@ -10,7 +10,14 @@ typedef struct EMCParseResult EMCParseResult;
 
 EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latexMath, int superscript, int subscript,
                                   int highlight, int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines,
-                                  int admonitions, int sourceSpans);
+                                  int admonitions);
+
+// Like em_parse_markdown. If sourceSpans is nonzero, the result also holds the spans that
+// em_ast_node_source_span_count and em_ast_node_source_span_at return.
+EMCParseResult *em_parse_markdown_with_source_spans(const char *markdown, int underline, int latexMath,
+                                                    int superscript, int subscript, int highlight,
+                                                    int hardSoftBreaks, int permissiveAutolinks,
+                                                    int preserveBlankLines, int admonitions, int sourceSpans);
 
 void em_parse_result_release(EMCParseResult *result);
 

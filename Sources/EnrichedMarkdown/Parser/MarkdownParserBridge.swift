@@ -8,7 +8,7 @@ enum MarkdownParserBridge {
         }
 
         return markdown.withCString { cString in
-            guard let result = em_parse_markdown(
+            guard let result = em_parse_markdown_with_source_spans(
                 cString,
                 options.underline ? 1 : 0,
                 options.latexMathEnabled ? 1 : 0,
@@ -79,8 +79,9 @@ enum MarkdownParserBridge {
         return node
     }
 
-    /// The longest run of UTF-8 bytes in a span with non-ASCII text, so that finding the character
-    /// a byte produced walks at most this many bytes.
+    /// The longest run of UTF-8 bytes in a span with non-ASCII text, not counting the rest of its
+    /// last character, so that finding the character a byte produced walks a bounded number of
+    /// bytes.
     static let longestUnicodeSpan = 1_024
 
     /// The parser's spans with their content offsets moved from UTF-8 to UTF-16, in one pass over

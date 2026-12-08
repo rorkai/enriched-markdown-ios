@@ -468,6 +468,19 @@ typedef struct MD_PARSER {
   /* Reserved. Set to NULL.
      */
   void (*syntax)(void);
+
+  /* Optional (may be NULL). If set, it is called right before enter_block()
+     * of every paragraph, heading, thematic break, code block, HTML block,
+     * table, block quote, admonition, list and list item, and right before
+     * enter_span() of every image, with the offset in the input where the
+     * block or the image opens.
+     *
+     * A list item, a block quote or an admonition opens at its mark, a list
+     * at its first item's mark, an image at its '!', and any other block at
+     * the first character of its first line after container marks and
+     * indentation.
+     */
+  void (*opener)(MD_OFFSET /*offset*/, void * /*userdata*/);
 } MD_PARSER;
 
 /* For backward compatibility. Do not use in new code.

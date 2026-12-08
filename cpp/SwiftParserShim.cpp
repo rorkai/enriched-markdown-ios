@@ -38,7 +38,15 @@ extern "C" {
 
 EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latexMath, int superscript, int subscript,
                                   int highlight, int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines,
-                                  int admonitions, int sourceSpans) {
+                                  int admonitions) {
+  return em_parse_markdown_with_source_spans(markdown, underline, latexMath, superscript, subscript, highlight,
+                                             hardSoftBreaks, permissiveAutolinks, preserveBlankLines, admonitions, 0);
+}
+
+EMCParseResult *em_parse_markdown_with_source_spans(const char *markdown, int underline, int latexMath,
+                                                    int superscript, int subscript, int highlight,
+                                                    int hardSoftBreaks, int permissiveAutolinks,
+                                                    int preserveBlankLines, int admonitions, int sourceSpans) {
   auto *result = new (std::nothrow) EMCParseResult();
   if (!result) {
     return nullptr;
