@@ -15,7 +15,7 @@ import XCTest
 /// `Clock Monotonic Time`, plus `Memory Peak Physical` for the display tests)
 /// between two checkouts, or set baselines in Xcode's test report.
 final class PerformanceBenchmarks: XCTestCase {
-    private static let config = MarkdownStyleConfiguration.baseline()
+    static let config = MarkdownStyleConfiguration.baseline()
 
     override func setUpWithError() throws {
         try XCTSkipUnless(

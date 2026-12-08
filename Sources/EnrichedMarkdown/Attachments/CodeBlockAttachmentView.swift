@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 final class CodeBlockAttachmentViewProvider: NSTextAttachmentViewProvider {
@@ -51,7 +52,7 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
     private let scrollView = HorizontalBlockScrollView()
     private let codeView: CodeBlockContentView
     private var didRestoreOffset = false
-    private var codeRect = CGRect.zero
+    private var codeOrigin = CGPoint.zero
     private var tile = CGRect.zero
     private weak var enclosingScrollView: UIScrollView?
     private var scrollObservation: NSKeyValueObservation?
@@ -143,7 +144,7 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         scrollView.frame = pane
         let horizontalPadding = max(inset - border, 0)
         let contentWidth = max(layout.codeSize.width + horizontalPadding * 2, pane.width)
-        codeRect = CGRect(x: horizontalPadding, y: inset, width: layout.codeSize.width, height: pane.height - inset)
+        codeOrigin = CGPoint(x: horizontalPadding, y: inset)
         scrollView.contentSize = CGSize(width: contentWidth, height: pane.height)
         scrollView.isScrollEnabled = contentWidth > pane.width
         updateTile()
@@ -180,22 +181,29 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         }
     }
 
+    /// The code view covers only what the tile's lines paint. Glyphs that
+    /// overhang their line still draw inside the block, and a narrow block
+    /// keeps a small buffer.
     private func updateTile() {
-        guard !codeRect.isEmpty else { return }
+        let content = CGRect(origin: .zero, size: scrollView.contentSize)
+        guard !content.isEmpty else { return }
         var visible = scrollView.bounds
         if let window {
             visible = visible.intersection(scrollView.convert(window.bounds, from: window))
         }
-        visible = visible.intersection(codeRect)
+        visible = visible.intersection(content)
         guard !visible.isEmpty else { return }
 
         let margin = Self.tileMargin
         if tile.contains(visible), tile.height <= visible.height + margin * 2, tile.width <= visible.width + margin * 2 {
             return
         }
-        tile = visible.insetBy(dx: -margin, dy: -margin).intersection(codeRect)
-        codeView.frame = tile
-        codeView.bounds.origin = CGPoint(x: tile.minX - codeRect.minX, y: tile.minY - codeRect.minY)
+        tile = visible.insetBy(dx: -margin, dy: -margin).intersection(content)
+        let painted = codeView.textLayout.paintedArea(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
+        let frame = painted.bounds.offsetBy(dx: codeOrigin.x, dy: codeOrigin.y).integral.intersection(tile)
+        codeView.fragments = painted.fragments
+        codeView.frame = frame.isNull ? CGRect(origin: tile.origin, size: .zero) : frame
+        codeView.bounds.origin = CGPoint(x: codeView.frame.minX - codeOrigin.x, y: codeView.frame.minY - codeOrigin.y)
         codeView.setNeedsDisplay()
     }
 
@@ -330,22 +338,197 @@ final class CodeBlockLiftView: UIView {
     }
 }
 
-/// Its own TextKit 2 stack: the text view's lazily committed layers snapshot blank on the first lift.
-final class CodeBlockContentView: UIView {
+/// A code block's code laid out by TextKit 2 with wrapping disabled.
+final class CodeBlockTextLayout {
+    let layoutManager = NSTextLayoutManager()
     private let contentStorage = NSTextContentStorage()
-    private let layoutManager = NSTextLayoutManager()
+    /// The measured lines of each paragraph, by the paragraph's offset in the
+    /// code. The code and the container never change, so each paragraph is
+    /// measured once.
+    private var measuredParagraphs: [Int: [MeasuredLine]] = [:]
+
+    /// What a line paints, in the coordinates of its layout fragment.
+    private struct MeasuredLine {
+        /// Where the line ends, not counting trailing whitespace that paints nothing.
+        let maxX: CGFloat
+        /// The bounds of what the glyphs paint, or `.null` if they paint nothing.
+        let ink: CGRect
+    }
 
     init(attributedCode: NSAttributedString) {
-        super.init(frame: .zero)
-        isOpaque = false
-        contentMode = .redraw
-
         let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.lineBreakMode = .byClipping
         layoutManager.textContainer = container
         contentStorage.addTextLayoutManager(layoutManager)
-        contentStorage.attributedString = attributedCode
+        contentStorage.attributedString = Self.endingLongParagraphs(of: attributedCode)
+    }
+
+    /// The characters that end a line inside a paragraph. On iOS 26.1, 26.5
+    /// and 27.2, TextKit 2 broke lines at these and drew them as it draws
+    /// newlines, but not at a vertical tab or an information separator
+    /// (checked 2026-12-08).
+    private static let lineBreaks = CharacterSet(charactersIn: "\u{2028}\u{0085}\u{000C}")
+
+    /// Letters and digits of right-to-left scripts, with the mark and the
+    /// controls that start right-to-left text.
+    private static let rightToLeft: CharacterSet = {
+        var characters = CharacterSet(charactersIn: "\u{200F}\u{202B}\u{202E}\u{2067}")
+        let scripts: [ClosedRange<Unicode.Scalar>] = [
+            "\u{0590}"..."\u{08FF}", "\u{FB1D}"..."\u{FDFF}", "\u{FE70}"..."\u{FEFF}",
+            "\u{10800}"..."\u{10FFF}", "\u{1E800}"..."\u{1EFFF}"
+        ]
+        for script in scripts {
+            characters.insert(charactersIn: script)
+        }
+        return characters
+    }()
+
+    /// Puts a newline in place of each line break inside a paragraph, unless
+    /// the paragraph has right-to-left text and its lines times its length stay
+    /// within 100,000. On iOS 26, TextKit 2 keeps about 23 bytes for each line
+    /// and each character of a paragraph of plain text, and more for colored
+    /// text (measured 2026-12-08). 3,000 one-digit lines joined by line
+    /// separators took 426 MiB. A newline ends the line the same way, and
+    /// without right-to-left text it changes nothing else. With right-to-left
+    /// text a newline also ends the context that orders that text, so such a
+    /// paragraph stays whole up to the limit, an estimated 2 MiB of plain
+    /// text. The rule applies from iOS 27 too, where it keeps Core Text from
+    /// setting every line of a long paragraph for one tile.
+    private static func endingLongParagraphs(of code: NSAttributedString) -> NSAttributedString {
+        let string = code.string as NSString
+        var paragraphs: [(range: NSRange, lineBreaks: [Int])] = []
+        var lineBreak = string.rangeOfCharacter(from: lineBreaks, options: .literal)
+        while lineBreak.location != NSNotFound {
+            if let last = paragraphs.last, lineBreak.location < NSMaxRange(last.range) {
+                paragraphs[paragraphs.count - 1].lineBreaks.append(lineBreak.location)
+            } else {
+                paragraphs.append((string.paragraphRange(for: lineBreak), [lineBreak.location]))
+            }
+            let rest = NSMaxRange(lineBreak)
+            lineBreak = string.rangeOfCharacter(from: lineBreaks, options: .literal, range: NSRange(location: rest, length: string.length - rest))
+        }
+        let ending = paragraphs.filter { paragraph in
+            (paragraph.lineBreaks.count + 1) * paragraph.range.length > 100_000
+                || string.rangeOfCharacter(from: rightToLeft, options: .literal, range: paragraph.range).location == NSNotFound
+        }
+        guard !ending.isEmpty else { return code }
+        let ended = NSMutableAttributedString(attributedString: code)
+        for location in ending.flatMap(\.lineBreaks) {
+            ended.replaceCharacters(in: NSRange(location: location, length: 1), with: "\n")
+        }
+        return ended
+    }
+
+    /// The width of the widest line and the bottom of the last one.
+    var size: CGSize {
+        var size = CGSize.zero
+        layoutManager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            // Leaving out trailing whitespace only narrows a line, so a paragraph
+            // no wider than the widest line so far needs no Core Text.
+            if fragment.textLineFragments.contains(where: { frame.minX + $0.typographicBounds.maxX > size.width }) {
+                for line in measuredLines(of: fragment) {
+                    size.width = max(size.width, frame.minX + line.maxX)
+                }
+            }
+            size.height = max(size.height, frame.maxY)
+            return true
+        }
+        return size
+    }
+
+    /// The fragments whose glyphs paint between `minY` and `maxY`, and the area
+    /// they paint there with a point to spare for antialiasing. A glyph can
+    /// paint outside its own fragment, so whoever draws the area draws these
+    /// fragments rather than the ones whose frames meet it.
+    func paintedArea(from minY: CGFloat, to maxY: CGFloat) -> (fragments: [NSTextLayoutFragment], bounds: CGRect) {
+        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
+        var fragments: [NSTextLayoutFragment] = []
+        var painted = CGRect.null
+        layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            guard frame.minY < maxY else { return false }
+            var paints = false
+            for line in measuredLines(of: fragment) where !line.ink.isNull {
+                let ink = line.ink.offsetBy(dx: frame.minX, dy: frame.minY)
+                if ink.maxY > minY, ink.minY < maxY {
+                    painted = painted.union(ink)
+                    paints = true
+                }
+            }
+            if paints {
+                fragments.append(fragment)
+            }
+            return true
+        }
+        return (fragments, painted.isNull ? painted : painted.insetBy(dx: -1, dy: -1))
+    }
+
+    private func measuredLines(of fragment: NSTextLayoutFragment) -> [MeasuredLine] {
+        let offset = contentStorage.offset(from: contentStorage.documentRange.location, to: fragment.rangeInElement.location)
+        if let lines = measuredParagraphs[offset] {
+            return lines
+        }
+        let lines = Self.measure(fragment.textLineFragments)
+        measuredParagraphs[offset] = lines
+        return lines
+    }
+
+    /// TextKit 2 reports neither trailing whitespace nor what glyphs paint, so
+    /// Core Text sets the same lines again. One typesetter per paragraph keeps
+    /// the bidirectional context of its lines. Trailing whitespace adds width
+    /// only as far as its glyphs paint.
+    private static func measure(_ lines: [NSTextLineFragment]) -> [MeasuredLine] {
+        guard let paragraph = lines.first?.attributedString else { return [] }
+        let typesetter = CTTypesetterCreateWithAttributedString(paragraph)
+        return lines.map { line in
+            let range = CFRange(location: line.characterRange.location, length: line.characterRange.length)
+            let coreTextLine = CTTypesetterCreateLine(typesetter, range)
+            let bounds = line.typographicBounds
+            let image = CTLineGetImageBounds(coreTextLine, nil)
+            let trailingWhitespace = CTLineGetTrailingWhitespaceWidth(coreTextLine)
+            var width = bounds.width
+            if trailingWhitespace > 0 {
+                width = max(bounds.width - trailingWhitespace, image.isEmpty ? 0 : min(image.maxX, bounds.width))
+            }
+            var ink = CGRect.null
+            if !image.isEmpty {
+                let origin = CGPoint(x: bounds.minX + line.glyphOrigin.x, y: bounds.minY + line.glyphOrigin.y)
+                ink = CGRect(x: origin.x + image.minX, y: origin.y - image.maxY, width: image.width, height: image.height)
+            }
+            if paintsInAnotherFont(coreTextLine, in: paragraph) {
+                ink = ink.union(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width - trailingWhitespace, height: bounds.height))
+            }
+            return MeasuredLine(maxX: bounds.minX + width, ink: ink)
+        }
+    }
+
+    /// Whether a run of the line paints in a font other than the one the text
+    /// asks for. TextKit 2 can draw another glyph there than Core Text
+    /// measures, as the iOS 26.1 simulator did for `你` in Menlo on 2026-12-08.
+    /// Asking TextKit where each such run sits is slow on a long line, so the
+    /// whole line up to its trailing whitespace counts as painted instead.
+    private static func paintsInAnotherFont(_ line: CTLine, in paragraph: NSAttributedString) -> Bool {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
+            let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont
+            let requested = paragraph.attribute(.font, at: CTRunGetStringRange(run).location, effectiveRange: nil) as? UIFont
+            return font?.fontName != requested?.fontName && !CTRunGetImageBounds(run, nil, CFRange()).isEmpty
+        }
+    }
+}
+
+/// Its own TextKit 2 stack: the text view's lazily committed layers snapshot blank on the first lift.
+final class CodeBlockContentView: UIView {
+    let textLayout: CodeBlockTextLayout
+    /// The fragments that paint inside the view, as the tile last found them.
+    var fragments: [NSTextLayoutFragment] = []
+
+    init(attributedCode: NSAttributedString) {
+        textLayout = CodeBlockTextLayout(attributedCode: attributedCode)
+        super.init(frame: .zero)
+        isOpaque = false
+        contentMode = .redraw
     }
 
     @available(*, unavailable)
@@ -355,14 +538,8 @@ final class CodeBlockContentView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: rect.minY))?.rangeInElement.location
-        layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            let frame = fragment.layoutFragmentFrame
-            guard frame.minY < rect.maxY else { return false }
-            if frame.maxY > rect.minY {
-                fragment.draw(at: frame.origin, in: context)
-            }
-            return true
+        for fragment in fragments {
+            fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
         }
     }
 }

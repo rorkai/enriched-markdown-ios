@@ -60,19 +60,31 @@ struct CodeBlockAttachmentLayout: Equatable {
     var totalHeight: CGFloat { headerHeight + contentInset * 2 + codeSize.height }
 
     /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
+    ///
+    /// Pass the code after highlighting. A color change can split a ligature
+    /// and change the width.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
-        let bounding = attributedCode.boundingRect(
-            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
-        let height = attributedCode.length == 0 ? 0 : ceil(bounding.height)
+        let size = typographicSize(of: attributedCode)
+        let height = attributedCode.length == 0 ? 0 : ceil(size.height)
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
-            codeSize: CGSize(width: ceil(bounding.width), height: height),
+            codeSize: CGSize(width: ceil(size.width), height: height),
             contentInset: contentInset,
             headerHeight: contentInset + ceil(style.headerFont.lineHeight)
         )
+    }
+
+    /// Before iOS 27, `boundingRect` takes seconds on long code. From iOS 27
+    /// it is faster than TextKit 2 (measured 2026-12-08). Recheck on each new iOS.
+    private static func typographicSize(of code: NSAttributedString) -> CGSize {
+        if #available(iOS 27, *) {
+            return code.boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            ).size
+        }
+        return CodeBlockTextLayout(attributedCode: code).size
     }
 }
 
@@ -109,14 +121,15 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         language: String?,
         fenceCharacter: String,
         attributedCode: NSAttributedString,
-        style: CodeBlockAttachmentStyle
+        style: CodeBlockAttachmentStyle,
+        layout: CodeBlockAttachmentLayout
     ) {
         self.code = code
         self.language = language
         self.fenceCharacter = fenceCharacter
         self.attributedCode = attributedCode
         self.style = style
-        self.layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
+        self.layout = layout
         _ = Self.providerRegistration
         // fileType only persists with non-nil contents; the data is never read.
         super.init(data: Data("code".utf8), ofType: Self.fileType)

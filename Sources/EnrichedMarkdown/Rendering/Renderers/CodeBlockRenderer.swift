@@ -41,12 +41,14 @@ final class CodeBlockRenderer: NodeRenderer {
                 plugin.styleCodeBlock(in: attributedCode, range: range, language: language, config: config)
             }
         }
+        let layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
         let attachment = CodeBlockAttachment(
             code: code,
             language: language,
             fenceCharacter: node.attribute("fenceChar") ?? "`",
             attributedCode: attributedCode,
-            style: style
+            style: style,
+            layout: layout
         )
 
         ParagraphStyleHelpers.ensureStartingOnNewLine(in: output)
