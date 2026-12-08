@@ -47,6 +47,18 @@ package enum SourceOffsetAnnotator {
         }
     }
 
+    /// The offset in `source` that each UTF-8 byte of `content` came from, if `content` matches
+    /// all of `source` the way ``annotate(_:source:)`` matches a text node. A byte that a backslash
+    /// escape, an entity or a line break produced takes the offset where that escape, entity or
+    /// break starts.
+    package static func sourceOffsets(of content: String, in source: [UInt8]) -> [Int]? {
+        let needle = Array(content.utf8)
+        var offsets: [Int]? = []
+        offsets?.reserveCapacity(needle.count)
+        let end = Scanner(source: source).matchRemainder(of: needle, from: 0, sourceIndex: 0, offsets: &offsets)
+        return end == source.count ? offsets : nil
+    }
+
     // MARK: - Internals
 
     private struct Scanner {
@@ -103,20 +115,29 @@ package enum SourceOffsetAnnotator {
         /// entity reference match either nothing (the shared
         /// core drops entity text) or one decoded scalar of the needle.
         private func matchFlexible(_ needle: [UInt8], at index: Int) -> Int? {
-            matchRemainder(of: needle, from: 0, sourceIndex: index)
+            var offsets: [Int]?
+            return matchRemainder(of: needle, from: 0, sourceIndex: index, offsets: &offsets)
         }
 
-        private func matchRemainder(of needle: [UInt8], from needleStart: Int, sourceIndex start: Int) -> Int? {
+        /// Records the source offset of each needle byte in `offsets`, unless it is nil.
+        func matchRemainder(
+            of needle: [UInt8],
+            from needleStart: Int,
+            sourceIndex start: Int,
+            offsets: inout [Int]?
+        ) -> Int? {
             var sourceIndex = start
             var needleIndex = needleStart
             while needleIndex < needle.count {
                 guard sourceIndex < source.count else { return nil }
                 if source[sourceIndex] == needle[needleIndex] {
+                    offsets?.append(sourceIndex)
                     sourceIndex += 1
                     needleIndex += 1
                     continue
                 }
                 if needle[needleIndex] == UInt8(ascii: " "), isLineBreak(source[sourceIndex]) {
+                    offsets?.append(sourceIndex)
                     sourceIndex += 1
                     while sourceIndex < source.count, isIndentation(source[sourceIndex]) {
                         sourceIndex += 1
@@ -128,6 +149,7 @@ package enum SourceOffsetAnnotator {
                    sourceIndex + 1 < source.count,
                    source[sourceIndex + 1] == needle[needleIndex],
                    isEscapablePunctuation(needle[needleIndex]) {
+                    offsets?.append(sourceIndex)
                     sourceIndex += 2
                     needleIndex += 1
                     continue
@@ -137,13 +159,23 @@ package enum SourceOffsetAnnotator {
                     // never starts on one, so the forward scan anchors the text
                     // after a leading entity precisely. Entities are rare, so
                     // trying both readings stays cheap.
+                    let recorded = offsets?.count ?? 0
                     if needleIndex > 0,
-                       let end = matchRemainder(of: needle, from: needleIndex, sourceIndex: entityEnd) {
+                       let end = matchRemainder(of: needle, from: needleIndex, sourceIndex: entityEnd, offsets: &offsets) {
                         return end
                     }
-                    if let scalarLength = scalarLength(of: needle, at: needleIndex),
-                       let end = matchRemainder(of: needle, from: needleIndex + scalarLength, sourceIndex: entityEnd) {
-                        return end
+                    offsets?.removeSubrange(recorded...)
+                    if let scalarLength = scalarLength(of: needle, at: needleIndex) {
+                        offsets?.append(contentsOf: repeatElement(sourceIndex, count: scalarLength))
+                        if let end = matchRemainder(
+                            of: needle,
+                            from: needleIndex + scalarLength,
+                            sourceIndex: entityEnd,
+                            offsets: &offsets
+                        ) {
+                            return end
+                        }
+                        offsets?.removeSubrange(recorded...)
                     }
                 }
                 return nil
