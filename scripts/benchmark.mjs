@@ -107,11 +107,12 @@ function runBenchmarksAt(ref, options, udid) {
         });
       }
     }
-    // A base that predates the benchmarks runs the current ones.
-    const baseBenchmark = path.join(worktree, packageRelative, benchmarkFile);
-    if (!existsSync(baseBenchmark)) {
-      copyFileSync(path.join(packageDir, benchmarkFile), baseBenchmark);
-    }
+    // The base runs this checkout's benchmarks, so both sides time the same
+    // fixtures, including ones the base predates.
+    copyFileSync(
+      path.join(packageDir, benchmarkFile),
+      path.join(worktree, packageRelative, benchmarkFile)
+    );
     return runBenchmarks(
       path.join(worktree, packageRelative),
       `base-${commit.slice(0, 12)}`,

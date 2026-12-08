@@ -51,6 +51,11 @@ final class PerformanceBenchmarks: XCTestCase {
         .joined(separator: "\n")
         + "\n```"
 
+    /// One 4,000-line block without a language, which nothing colors.
+    private static let longPlainCodeBlock = "~~~\n"
+        + (0..<4000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+        + "\n~~~"
+
     /// A mix of everything the decoration views draw, long enough to scroll.
     private static let mixed = (1...60)
         .map { section in
@@ -104,6 +109,14 @@ final class PerformanceBenchmarks: XCTestCase {
         let blocks = Self.codeBlockAttachments(in: render())
         XCTAssertEqual(blocks.count, 1)
         XCTAssertGreaterThan(blocks.first.map { Self.colorRuns(in: $0.attributedCode) } ?? 0, 4000)
+        measure { _ = render() }
+    }
+
+    func testRenderLongPlainCodeBlock() {
+        let render = { MarkdownRenderer.render(Self.longPlainCodeBlock, config: Self.config, codeBlockLayout: .scrollable) }
+        let blocks = Self.codeBlockAttachments(in: render())
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertEqual(blocks.first.map { Self.colorRuns(in: $0.attributedCode) }, 1)
         measure { _ = render() }
     }
 

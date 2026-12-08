@@ -51,7 +51,8 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
     private let scrollView = HorizontalBlockScrollView()
     private let codeView: CodeBlockContentView
     private var didRestoreOffset = false
-    private var codeRect = CGRect.zero
+    private var codeOrigin = CGPoint.zero
+    private var paintableRect = CGRect.zero
     private var tile = CGRect.zero
     private weak var enclosingScrollView: UIScrollView?
     private var scrollObservation: NSKeyValueObservation?
@@ -143,7 +144,8 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         scrollView.frame = pane
         let horizontalPadding = max(inset - border, 0)
         let contentWidth = max(layout.codeSize.width + horizontalPadding * 2, pane.width)
-        codeRect = CGRect(x: horizontalPadding, y: inset, width: layout.codeSize.width, height: pane.height - inset)
+        codeOrigin = CGPoint(x: horizontalPadding, y: inset)
+        paintableRect = CGRect(x: 0, y: 0, width: contentWidth, height: pane.height)
         scrollView.contentSize = CGSize(width: contentWidth, height: pane.height)
         scrollView.isScrollEnabled = contentWidth > pane.width
         updateTile()
@@ -180,22 +182,25 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         }
     }
 
+    /// The tile spans the padding as well as the code, so a glyph that
+    /// paints past its typographic bounds, such as a trailing italic `f` or
+    /// an accent on the first line, is drawn in the padding instead of cut.
     private func updateTile() {
-        guard !codeRect.isEmpty else { return }
+        guard !paintableRect.isEmpty else { return }
         var visible = scrollView.bounds
         if let window {
             visible = visible.intersection(scrollView.convert(window.bounds, from: window))
         }
-        visible = visible.intersection(codeRect)
+        visible = visible.intersection(paintableRect)
         guard !visible.isEmpty else { return }
 
         let margin = Self.tileMargin
         if tile.contains(visible), tile.height <= visible.height + margin * 2, tile.width <= visible.width + margin * 2 {
             return
         }
-        tile = visible.insetBy(dx: -margin, dy: -margin).intersection(codeRect)
+        tile = visible.insetBy(dx: -margin, dy: -margin).intersection(paintableRect)
         codeView.frame = tile
-        codeView.bounds.origin = CGPoint(x: tile.minX - codeRect.minX, y: tile.minY - codeRect.minY)
+        codeView.bounds.origin = CGPoint(x: tile.minX - codeOrigin.x, y: tile.minY - codeOrigin.y)
         codeView.setNeedsDisplay()
     }
 
@@ -331,8 +336,8 @@ final class CodeBlockLiftView: UIView {
 }
 
 /// The TextKit 2 stack that lays out a code block's code, one line per
-/// paragraph without wrapping. The block measures its code with one and draws
-/// it with another, so the size it reserves is the size it draws.
+/// paragraph without wrapping. The block draws its code with one, and before
+/// iOS 27 measures it with another.
 final class CodeBlockTextLayout {
     let layoutManager = NSTextLayoutManager()
     private let contentStorage = NSTextContentStorage()

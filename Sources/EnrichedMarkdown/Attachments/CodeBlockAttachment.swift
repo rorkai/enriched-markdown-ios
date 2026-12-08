@@ -61,13 +61,12 @@ struct CodeBlockAttachmentLayout: Equatable {
 
     /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
     ///
-    /// Measures the highlighted code with the TextKit 2 layout that draws
-    /// it, because a color change can split a ligature, a keycap or a joined
-    /// Arabic word and change the width. That layout measures a block with
-    /// thousands of color runs in milliseconds, where `boundingRect` took
-    /// over a second.
+    /// Measures the highlighted code, because a color change can split a
+    /// ligature, a keycap or a joined Arabic word and change the width. The
+    /// size is the typographic one, so a glyph that paints past it draws into
+    /// the padding.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
-        let size = CodeBlockTextLayout(attributedCode: attributedCode).size
+        let size = typographicSize(of: attributedCode)
         let height = attributedCode.length == 0 ? 0 : ceil(size.height)
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
@@ -75,6 +74,28 @@ struct CodeBlockAttachmentLayout: Equatable {
             contentInset: contentInset,
             headerHeight: contentInset + ceil(style.headerFont.lineHeight)
         )
+    }
+
+    /// Before iOS 27, `boundingRect` slows down with every line and color run
+    /// of the code, so the TextKit 2 layout that draws it measures it. From
+    /// iOS 27, `boundingRect` returns the same size many times faster.
+    ///
+    /// Measured on iOS 26.5, 27.0 and 27.2 simulators (2026-12-08). On 26.5,
+    /// 4,000 plain lines took 4.6 s with `boundingRect` and 130 ms with
+    /// TextKit 2, and 200 highlighted lines took 2.6 s and 40 ms. On 27.2 the
+    /// same blocks took 11 ms and 166 ms, and 26 ms and 62 ms, and 27.0
+    /// ranked the two the same way. Both gave identical sizes on every
+    /// runtime. Recheck when the oldest supported iOS reaches 27, or when a
+    /// new iOS changes either method.
+    private static func typographicSize(of code: NSAttributedString) -> CGSize {
+        if #available(iOS 27, *) {
+            return code.boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            ).size
+        }
+        return CodeBlockTextLayout(attributedCode: code).size
     }
 }
 
