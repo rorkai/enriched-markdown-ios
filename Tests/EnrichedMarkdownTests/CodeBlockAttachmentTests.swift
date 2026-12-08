@@ -473,6 +473,27 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
     }
 
+    func testLineSeparatedCodeMeasuresInLittleMemory() throws {
+        let code = Array(repeating: "1", count: 3000).joined(separator: "\u{2028}")
+        let peak = peakFootprint()
+        let attachment = try XCTUnwrap(attachments(in: render("~~~\n\(code)\n~~~")).first)
+        XCTAssertLessThan(peakFootprint() - peak, 64 << 20)
+        XCTAssertEqual(attachment.code, code)
+    }
+
+    /// The largest memory footprint that the process has had, in bytes.
+    private func peakFootprint() -> Int64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        XCTAssertEqual(result, KERN_SUCCESS)
+        return info.ledger_phys_footprint_peak
+    }
+
     func testTrailingWhitespaceAddsNoWidth() throws {
         let digits = Array(repeating: "1", count: 39).joined(separator: "\n")
         let spaces = String(repeating: " ", count: 80)
@@ -494,6 +515,17 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
     func testOghamSpaceMarksArePainted() throws {
         try assertPaintsWhatTheTextPaints(String(repeating: "\u{1680}", count: 12), font: .monospacedSystemFont(ofSize: 14, weight: .regular))
+    }
+
+    /// Menlo has no `你`, so another font draws it.
+    func testSubstitutedGlyphIsPainted() throws {
+        try assertPaintsWhatTheTextPaints("你", font: XCTUnwrap(UIFont(name: "Menlo-Regular", size: 40)))
+    }
+
+    /// The line height is shorter than the font, so the quote paints above its own line.
+    func testQuoteAboveItsOwnLineIsPainted() throws {
+        config.codeBlock.lineHeight = 16
+        try assertPaintsWhatTheTextPaints("    \n\"", font: XCTUnwrap(UIFont(name: "Menlo-Regular", size: 30)))
     }
 
     func testHebrewLinesJoinedByALineSeparatorArePainted() throws {

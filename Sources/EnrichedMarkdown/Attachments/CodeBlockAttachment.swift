@@ -160,6 +160,21 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         return code.isEmpty ? "\(opening)\n\(fence)" : "\(opening)\n\(code)\n\(fence)"
     }
 
+    /// Turns each line separator into a newline, which ends the line the same
+    /// way. TextKit 2 lays out a paragraph at once, and on iOS 26 a paragraph of
+    /// thousands of lines takes hundreds of megabytes. Call it after
+    /// highlighting, so a highlighter reads the code as written. Copying uses
+    /// `code`, which keeps the separators.
+    static func endParagraphsAtLineSeparators(in attributedCode: NSMutableAttributedString) {
+        let code = attributedCode.string as NSString
+        var separator = code.range(of: "\u{2028}", options: .literal)
+        while separator.location != NSNotFound {
+            attributedCode.replaceCharacters(in: separator, with: "\n")
+            let rest = NSMaxRange(separator)
+            separator = code.range(of: "\u{2028}", options: .literal, range: NSRange(location: rest, length: code.length - rest))
+        }
+    }
+
     static func attributedCode(_ code: String, style: CodeBlockAttachmentStyle) -> NSMutableAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .left

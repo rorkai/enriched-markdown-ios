@@ -41,6 +41,7 @@ final class CodeBlockRenderer: NodeRenderer {
                 plugin.styleCodeBlock(in: attributedCode, range: range, language: language, config: config)
             }
         }
+        CodeBlockAttachment.endParagraphsAtLineSeparators(in: attributedCode)
         let layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
         let attachment = CodeBlockAttachment(
             code: code,

@@ -199,11 +199,10 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
             return
         }
         tile = visible.insetBy(dx: -margin, dy: -margin).intersection(content)
-        let painted = codeView.textLayout.paintedRect(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
-            .offsetBy(dx: codeOrigin.x, dy: codeOrigin.y)
-            .integral
-            .intersection(tile)
-        codeView.frame = painted.isNull ? CGRect(origin: tile.origin, size: .zero) : painted
+        let painted = codeView.textLayout.paintedArea(from: tile.minY - codeOrigin.y, to: tile.maxY - codeOrigin.y)
+        let frame = painted.bounds.offsetBy(dx: codeOrigin.x, dy: codeOrigin.y).integral.intersection(tile)
+        codeView.fragments = painted.fragments
+        codeView.frame = frame.isNull ? CGRect(origin: tile.origin, size: .zero) : frame
         codeView.bounds.origin = CGPoint(x: codeView.frame.minX - codeOrigin.x, y: codeView.frame.minY - codeOrigin.y)
         codeView.setNeedsDisplay()
     }
@@ -383,23 +382,31 @@ final class CodeBlockTextLayout {
         return size
     }
 
-    /// The area that the glyphs paint between `minY` and `maxY`, with a point
-    /// to spare for antialiasing.
-    func paintedRect(from minY: CGFloat, to maxY: CGFloat) -> CGRect {
+    /// The fragments whose glyphs paint between `minY` and `maxY`, and the area
+    /// they paint there with a point to spare for antialiasing. A glyph can
+    /// paint outside its own fragment, so whoever draws the area draws these
+    /// fragments rather than the ones whose frames meet it.
+    func paintedArea(from minY: CGFloat, to maxY: CGFloat) -> (fragments: [NSTextLayoutFragment], bounds: CGRect) {
         let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
+        var fragments: [NSTextLayoutFragment] = []
         var painted = CGRect.null
         layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame
             guard frame.minY < maxY else { return false }
+            var paints = false
             for line in measuredLines(of: fragment) where !line.ink.isNull {
                 let ink = line.ink.offsetBy(dx: frame.minX, dy: frame.minY)
                 if ink.maxY > minY, ink.minY < maxY {
                     painted = painted.union(ink)
+                    paints = true
                 }
+            }
+            if paints {
+                fragments.append(fragment)
             }
             return true
         }
-        return painted.isNull ? painted : painted.insetBy(dx: -1, dy: -1)
+        return (fragments, painted.isNull ? painted : painted.insetBy(dx: -1, dy: -1))
     }
 
     private func measuredLines(of fragment: NSTextLayoutFragment) -> [MeasuredLine] {
@@ -429,10 +436,30 @@ final class CodeBlockTextLayout {
             if trailingWhitespace > 0 {
                 width = max(bounds.width - trailingWhitespace, image.isEmpty ? 0 : min(image.maxX, bounds.width))
             }
-            guard !image.isEmpty else { return MeasuredLine(maxX: bounds.minX + width, ink: .null) }
-            let origin = CGPoint(x: bounds.minX + line.glyphOrigin.x, y: bounds.minY + line.glyphOrigin.y)
-            let ink = CGRect(x: origin.x + image.minX, y: origin.y - image.maxY, width: image.width, height: image.height)
+            var ink = CGRect.null
+            if !image.isEmpty {
+                let origin = CGPoint(x: bounds.minX + line.glyphOrigin.x, y: bounds.minY + line.glyphOrigin.y)
+                ink = CGRect(x: origin.x + image.minX, y: origin.y - image.maxY, width: image.width, height: image.height)
+            }
+            for run in substitutedRuns(of: coreTextLine, in: paragraph) {
+                let characters = CTRunGetStringRange(run)
+                let start = line.locationForCharacter(at: characters.location).x
+                let end = line.locationForCharacter(at: characters.location + characters.length).x
+                ink = ink.union(CGRect(x: bounds.minX + min(start, end), y: bounds.minY, width: abs(end - start), height: bounds.height))
+            }
             return MeasuredLine(maxX: bounds.minX + width, ink: ink)
+        }
+    }
+
+    /// The runs that paint in a font other than the one the text asks for.
+    /// TextKit 2 can draw another glyph there than Core Text measures, as the
+    /// iOS 26.1 simulator did for `你` in Menlo on 2026-12-08, so the extent
+    /// that TextKit gives the run counts as painted too.
+    private static func substitutedRuns(of line: CTLine, in paragraph: NSAttributedString) -> [CTRun] {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { run in
+            let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont
+            let requested = paragraph.attribute(.font, at: CTRunGetStringRange(run).location, effectiveRange: nil) as? UIFont
+            return font?.fontName != requested?.fontName && !CTRunGetImageBounds(run, nil, CFRange()).isEmpty
         }
     }
 }
@@ -440,6 +467,8 @@ final class CodeBlockTextLayout {
 /// Its own TextKit 2 stack: the text view's lazily committed layers snapshot blank on the first lift.
 final class CodeBlockContentView: UIView {
     let textLayout: CodeBlockTextLayout
+    /// The fragments that paint inside the view, as the tile last found them.
+    var fragments: [NSTextLayoutFragment] = []
 
     init(attributedCode: NSAttributedString) {
         textLayout = CodeBlockTextLayout(attributedCode: attributedCode)
@@ -455,15 +484,8 @@ final class CodeBlockContentView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        let layoutManager = textLayout.layoutManager
-        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: rect.minY))?.rangeInElement.location
-        layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            let frame = fragment.layoutFragmentFrame
-            guard frame.minY < rect.maxY else { return false }
-            if frame.maxY > rect.minY {
-                fragment.draw(at: frame.origin, in: context)
-            }
-            return true
+        for fragment in fragments {
+            fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
         }
     }
 }
