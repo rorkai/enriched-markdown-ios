@@ -86,8 +86,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertEqual(paragraph?.baseWritingDirection, .leftToRight)
 
         let layout = attachment.layout
-        XCTAssertLessThanOrEqual(layout.codeSize.height, 44, "measured, not 2 x 22: a baseline offset shortens TextKit 2 fragments")
-        XCTAssertGreaterThanOrEqual(layout.codeSize.height, 2 * attachment.style.font.lineHeight)
+        XCTAssertEqual(layout.codeSize.height, 44)
         XCTAssertEqual(layout.contentInset, 10 + attachment.style.borderWidth)
         XCTAssertEqual(layout.totalHeight, layout.headerHeight + layout.contentInset * 2 + layout.codeSize.height)
     }

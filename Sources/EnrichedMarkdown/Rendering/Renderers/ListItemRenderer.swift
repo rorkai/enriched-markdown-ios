@@ -172,10 +172,6 @@ final class ListItemRenderer: NodeRenderer {
             var attributes = metadata
             attributes[.paragraphStyle] = style
             output.addAttributes(attributes, range: applyRange)
-
-            if lineHeight > 0 {
-                ParagraphStyleHelpers.applyBaselineOffset(to: output, range: applyRange)
-            }
         }
     }
 

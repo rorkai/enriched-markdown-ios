@@ -145,7 +145,7 @@ final class BlockquoteRenderer: NodeRenderer {
             output.addAttribute(.paragraphStyle, value: style, range: applyRange)
 
             if let lineHeight = config.blockquote.lineHeight {
-                ParagraphStyleHelpers.applyBlockLineHeight(to: output, range: applyRange, lineHeight: lineHeight)
+                ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, lineHeight: lineHeight)
             }
         }
     }

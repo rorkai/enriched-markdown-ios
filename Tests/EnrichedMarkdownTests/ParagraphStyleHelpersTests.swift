@@ -42,14 +42,14 @@ final class ParagraphStyleHelpersTests: XCTestCase {
         XCTAssertEqual(contentStyle?.paragraphSpacing, 0)
     }
 
-    func testApplyBlockLineHeightSetsParagraphStyleAndBaselineOffset() {
+    func testApplyLineHeightSetsTheParagraphStyleWithoutABaselineOffset() {
         let font = UIFont.systemFont(ofSize: 16, weight: .regular)
         let output = NSMutableAttributedString(
             string: "Hello",
             attributes: [.font: font]
         )
 
-        ParagraphStyleHelpers.applyBlockLineHeight(
+        ParagraphStyleHelpers.applyLineHeight(
             to: output,
             range: NSRange(location: 0, length: output.length),
             lineHeight: 26
@@ -58,9 +58,6 @@ final class ParagraphStyleHelpersTests: XCTestCase {
         let style = output.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.minimumLineHeight, 26)
         XCTAssertEqual(style?.maximumLineHeight, 26)
-
-        let baselineOffset = output.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? CGFloat
-        XCTAssertNotNil(baselineOffset)
-        XCTAssertGreaterThan(baselineOffset ?? 0, 0)
+        XCTAssertNil(output.attribute(.baselineOffset, at: 0, effectiveRange: nil))
     }
 }
