@@ -402,11 +402,13 @@ final class AppendedTextFade {
             }
             if location < lineStart + line.characterRange.length {
                 edges.append((index > 0 ? lines[index - 1] : nil, line))
+                let shift = Self.glyphStart(atOrAfter: location - lineStart, in: line) - (location - lineStart)
+                guard let from = contentManager.location(start, offsetBy: shift) else { return [] }
                 rects += Self.rest(
                     of: line,
                     in: line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY),
-                    from: (start, location - paragraphStart),
-                    to: lineStart + line.characterRange.length - location,
+                    from: (from, location - paragraphStart + shift),
+                    to: lineStart + line.characterRange.length - location - shift,
                     layoutManager: layoutManager,
                     canvas: canvas
                 )
@@ -461,14 +463,16 @@ final class AppendedTextFade {
         return rects
     }
 
-    /// Right-to-left letters and digits, and the controls that change direction. Other digits
-    /// and punctuation take the direction of the text around them, even across a line break, so
-    /// the whole paragraph is checked.
+    /// Right-to-left letters and digits, the controls that change direction, and the private-use
+    /// characters that Apple's ICU gives a right-to-left direction. Other digits and punctuation
+    /// take the direction of the text around them, even across a line break, so the whole
+    /// paragraph is checked.
     private static let reorderingCharacters: CharacterSet = {
         let ranges: [ClosedRange<Unicode.Scalar>] = [
             "\u{0590}"..."\u{08FF}", "\u{FB1D}"..."\u{FDFF}", "\u{FE70}"..."\u{FEFF}",
             "\u{10800}"..."\u{10FFF}", "\u{1E800}"..."\u{1EFFF}",
-            "\u{200E}"..."\u{200F}", "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}"
+            "\u{200E}"..."\u{200F}", "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}",
+            "\u{F882}"..."\u{F883}", "\u{F89A}"..."\u{F89E}"
         ]
         let set = ranges.reduce(into: CharacterSet()) { $0.insert(charactersIn: $1) }
         return CharacterSet(bitmapRepresentation: set.bitmapRepresentation)
@@ -499,20 +503,49 @@ final class AppendedTextFade {
 
     /// How far the shaped glyphs of `line` reach above and below its line box. Core Text applies
     /// the baseline offset that centers text in a taller line, so the ink bounds include it.
-    /// A run does not retain its line, so the line has to outlive the reads of its runs.
     private static func inkOverhang(of line: NSTextLineFragment) -> (top: CGFloat, bottom: CGFloat) {
-        let text = line.attributedString.attributedSubstring(from: line.characterRange)
         let baseline = line.glyphOrigin.y
         let depth = line.typographicBounds.height - baseline
-        let shaped = CTLineCreateWithAttributedString(text)
-        return withExtendedLifetime(shaped) {
-            let runs = CTLineGetGlyphRuns(shaped) as? [CTRun] ?? []
-            return runs.reduce((top: -CGFloat.infinity, bottom: -CGFloat.infinity)) { overhang, run in
+        return withShapedRuns(of: line) { text, runs in
+            runs.reduce((top: -CGFloat.infinity, bottom: -CGFloat.infinity)) { overhang, run in
                 let ink = CTRunGetImageBounds(run, nil, CFRange())
                 let isAttachment = text.attribute(.attachment, at: CTRunGetStringRange(run).location, effectiveRange: nil) != nil
                 guard !ink.isEmpty, !isAttachment else { return overhang }
                 return (max(overhang.top, ink.maxY - baseline), max(overhang.bottom, -ink.minY - depth))
             }
+        }
+    }
+
+    /// The first index at or after `index` in `line`'s text where a shaped glyph starts. Arabic
+    /// draws lām and alif as one glyph, so a render that adds the alif after a shown lām would
+    /// otherwise split that glyph. The glyph keeps the opacity it had, and the fade starts after it.
+    private static func glyphStart(atOrAfter index: Int, in line: NSTextLineFragment) -> Int {
+        withShapedRuns(of: line) { text, runs in
+            var starts = IndexSet()
+            for run in runs {
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var indices = [CFIndex](repeating: 0, count: count)
+                CTRunGetGlyphs(run, CFRange(), &glyphs)
+                CTRunGetStringIndices(run, CFRange(), &indices)
+                for (glyph, index) in zip(glyphs, indices) where glyph != CGGlyph(kCGFontIndexInvalid) {
+                    starts.insert(index)
+                }
+            }
+            return starts.integerGreaterThanOrEqualTo(index) ?? text.length
+        }
+    }
+
+    /// Shapes `line` as Core Text shapes it for TextKit and passes its text and glyph runs to
+    /// `body`. A run does not retain its line, so the line outlives `body`.
+    private static func withShapedRuns<Result>(
+        of line: NSTextLineFragment,
+        _ body: (NSAttributedString, [CTRun]) -> Result
+    ) -> Result {
+        let text = line.attributedString.attributedSubstring(from: line.characterRange)
+        let shaped = CTLineCreateWithAttributedString(text)
+        return withExtendedLifetime(shaped) {
+            body(text, CTLineGetGlyphRuns(shaped) as? [CTRun] ?? [])
         }
     }
 

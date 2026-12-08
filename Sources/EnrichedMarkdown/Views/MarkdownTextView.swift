@@ -70,7 +70,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// `setMarkdownAttributedText(_:markdown:)`.
     var fadesInAppendedText: Bool = false {
         didSet {
-            if !fadesInAppendedText {
+            if oldValue, !fadesInAppendedText {
                 appendedTextFade.stop()
             }
         }

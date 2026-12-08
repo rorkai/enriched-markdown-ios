@@ -421,7 +421,10 @@ final class AppendedTextFadeTests: XCTestCase {
     }
 
     func testAnAdditionInsideARunOfTheOtherDirectionHidesOnlyTheNewLetters() {
-        for (start, next) in [("Build של", "Build שלום"), ("Build ש", "Build של"), ("שלום Bui", "שלום Build")] {
+        for (start, next) in [
+            ("Build של", "Build שלום"), ("Build ש", "Build של"), ("שלום Bui", "שלום Build"),
+            ("Build \u{F882}", "Build \u{F882}\u{F883}")
+        ] {
             let hidden = drawnPixels(of: next, hidingWhatItAddsTo: start)
             let full = drawnPixels(of: installedTextView(showing: next))
             let textView = installedTextView(showing: start, fades: true)
@@ -444,6 +447,39 @@ final class AppendedTextFadeTests: XCTestCase {
         resize(textView, width: textView.frame.width)
 
         XCTAssertLessThan(distance(drawnPixels(of: textView), hidden), distance(full, hidden) * 0.1)
+    }
+
+    func testAGlyphThatJoinsShownAndAddedLettersStaysShown() {
+        let start = "هذا هو ال", next = "هذا هو الأمر المهم"
+        let ligatureShown = drawnPixels(of: next, hidingWhatItAddsTo: "هذا هو الأ")
+        let full = drawnPixels(of: installedTextView(showing: next))
+        let textView = installedTextView(showing: start, fades: true)
+
+        show(next, in: textView)
+
+        XCTAssertLessThan(distance(drawnPixels(of: textView), ligatureShown), distance(full, ligatureShown) * 0.01)
+    }
+
+    func testThaiAndDevanagariFadeAtTheDefaultSize() {
+        for (start, added) in [
+            ("ตอนนี้ฉันกำลังเรียนรู้เรื่องกุ้ง", " และเกี๊ยวที่กรุงเทพฯ"),
+            ("दृष्टि कृषि गृह हृदय पृथ्वी", " और कुछ नए शब्द")
+        ] {
+            let next = start + added
+            let hidden = drawnPixels(of: next, hidingWhatItAddsTo: start, width: 300)
+            let full = drawnPixels(of: installedTextView(showing: next, width: 300))
+            let span = distance(full, hidden)
+            let textView = installedTextView(showing: start, fades: true, width: 300)
+
+            show(next, in: textView)
+            let first = drawnPixels(of: textView)
+            advance(by: AppendedTextFade.duration / 2, in: textView)
+            let middle = drawnPixels(of: textView)
+
+            XCTAssertLessThan(distance(first, hidden), span * 0.01, "\(start) showed on its first frame")
+            XCTAssertGreaterThan(distance(middle, hidden), span * 0.3, "\(start) did not show mid-fade")
+            XCTAssertGreaterThan(distance(middle, full), span * 0.05, "\(start) showed in full mid-fade")
+        }
     }
 
     func testMarksThatReachAcrossALineKeepTheirOwnOpacity() {
@@ -533,6 +569,16 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(drawnInk(of: textView, near: Self.ink), expected, accuracy: expected * 0.005)
     }
 
+    func testAViewWithoutTheFadeMakesNoFadeController() throws {
+        let textView = installedTextView(showing: "Prefix")
+
+        textView.fadesInAppendedText = false
+        show("Prefix Tail", in: textView)
+
+        let storage = try XCTUnwrap(Mirror(reflecting: textView).children.first { $0.label == "$__lazy_storage_$_appendedTextFade" })
+        XCTAssertNil(storage.value as? AppendedTextFade)
+    }
+
     func testAddedTextShowsAtOnceWithoutTheModifier() {
         let expected = drawnInk(of: installedTextView(showing: "Prefix Tail"), near: Self.ink)
         let textView = installedTextView(showing: "Prefix")
@@ -555,7 +601,9 @@ final class AppendedTextFadeTests: XCTestCase {
         textView.backgroundColor = .clear
         textView.styleConfig = config
         textView.fadesInAppendedText = fades
-        textView.appendedTextFade.frozenTime = 100
+        if fades {
+            textView.appendedTextFade.frozenTime = 100
+        }
         textView.frame = CGRect(x: 0, y: 0, width: width, height: 10)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
         window.overrideUserInterfaceStyle = .light
