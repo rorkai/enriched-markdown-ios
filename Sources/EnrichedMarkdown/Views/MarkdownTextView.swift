@@ -28,6 +28,9 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// document. This can.
     private var renderedText: NSAttributedString?
 
+    /// The markdown behind `renderedText`, if the caller passed it.
+    private var renderedMarkdown: String?
+
     private struct CachedFit {
         let width: CGFloat
         let text: NSAttributedString
@@ -62,6 +65,18 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     private(set) lazy var spoilerOverlays = SpoilerOverlayManager(textView: self, style: styleConfig.spoiler)
 
     private(set) var trailingSpacing = TrailingSpacing()
+
+    /// Fades in text that a render adds to the end. It needs the markdown passed to
+    /// `setMarkdownAttributedText(_:markdown:)`.
+    var fadesInAppendedText: Bool = false {
+        didSet {
+            if oldValue, !fadesInAppendedText {
+                appendedTextFade.stop()
+            }
+        }
+    }
+
+    private(set) lazy var appendedTextFade = AppendedTextFade(textView: self)
 
     var isBottomMarginEnabled: Bool = false {
         didSet {
@@ -294,19 +309,37 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         return plain
     }
 
-    func setMarkdownAttributedText(_ attributedText: NSAttributedString) {
+    /// Pass the `markdown` that `attributedText` came from so that appended text can fade in.
+    func setMarkdownAttributedText(_ attributedText: NSAttributedString, markdown: String? = nil) {
         // Identity first, and not as an optimization: the round trip through
         // `attributedText` does not compare equal to what was set, so the
         // guard below lets every update through and re-assigns the whole
         // document — measured at 30 re-assignments a second under a parent
         // that re-evaluates at frame rate.
         if let renderedText, renderedText === attributedText { return }
-        guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else { return }
+        guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else {
+            if fadesInAppendedText, markdown != renderedMarkdown {
+                appendedTextFade.sameTextDidRender(markdown: renderedMarkdown, to: markdown)
+            }
+            renderedMarkdown = markdown
+            return
+        }
         carryScrollOffsets(from: renderedText, to: attributedText)
+        let previousText = renderedText
+        let previousMarkdown = renderedMarkdown
         renderedText = attributedText
+        renderedMarkdown = markdown
         cachedFit = nil
         trailingSpacing = TrailingSpacing.read(from: attributedText)
         self.attributedText = attributedText
+        if fadesInAppendedText, let previousText {
+            appendedTextFade.textDidChange(
+                from: previousText,
+                markdown: previousMarkdown,
+                to: attributedText,
+                markdown: markdown
+            )
+        }
         adoptImageAttachments(in: attributedText)
         invalidateIntrinsicContentSize()
         setDecorationNeedsDisplay()
@@ -401,6 +434,9 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         trackEnclosingScrollView()
         setDecorationNeedsDisplay()
         spoilerOverlays.update()
+        if fadesInAppendedText {
+            appendedTextFade.layoutDidChange()
+        }
     }
 
     override func didMoveToWindow() {
@@ -525,6 +561,9 @@ private extension MarkdownTextView {
             // `.redraw` repaints on a size change only; a moved tile shows
             // other paragraphs.
             view.setNeedsDisplay()
+        }
+        if fadesInAppendedText {
+            appendedTextFade.subviewsDidMove()
         }
     }
 

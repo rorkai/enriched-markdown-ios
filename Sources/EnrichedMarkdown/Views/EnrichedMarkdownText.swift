@@ -26,6 +26,8 @@ public struct EnrichedMarkdownText: View {
     @Environment(\.markdownCodeBlockCopyHandler) private var onCodeBlockCopy
     @Environment(\.markdownBottomMarginVisibility) private var bottomMarginVisibility
     @Environment(\.markdownRendersFirstFrameSynchronously) private var rendersFirstFrameSynchronously
+    @Environment(\.markdownFadesInAppendedText) private var fadesInAppendedText
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     // The fallback for paragraphs with no strong directional character.
     @Environment(\.layoutDirection) private var layoutDirection
     @StateObject private var renderStore: MarkdownRenderStore
@@ -77,6 +79,7 @@ public struct EnrichedMarkdownText: View {
             attributedText: renderStore.attributedText,
             source: renderStore.source,
             isBottomMarginEnabled: bottomMarginVisibility == .visible,
+            fadesInAppendedText: fadesInAppendedText && !reducesMotion,
             styleConfig: config,
             openURL: { openURL($0) },
             onLinkPress: onLinkPress,

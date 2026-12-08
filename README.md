@@ -514,6 +514,16 @@ A view renders its markdown in the background, so it first lays out empty and gr
 
 The cost is that render's time on the main thread. On an iOS 26.5 simulator with a Release build, a short reply took 0.15 ms, and a 199 KB document with 30 Swift code blocks took 11 ms, or 155 ms with its code highlighted. Use it for views that show short documents, such as chat messages.
 
+### `.markdownFadesInAppendedText`
+
+```swift
+extension View {
+  func markdownFadesInAppendedText(_ isEnabled: Bool = true) -> some View   // default off
+}
+```
+
+Fades in the text that each render adds to the end of the document over 0.3 s, for markdown that streams in. It applies when the new markdown starts with the previous markdown. Otherwise the text shows at once. New text fades with its link underlines, list markers, emoji and tables. Code block and quote backgrounds show at once. Text that streams into a `.scrollable` code block or a table does not fade on its own, because the block is one attachment. It takes the block's opacity, so it shows at once unless the block is still fading in. If a render restyles text that already showed, as when a closing `**` turns asterisks into bold, that text stays shown. The new text shows at once instead if the first restyled character is more than 2,000 UTF-16 code units before the end of the previous rendering, or if the restyle takes more than 64 insertions and deletions. It also shows at once where glyphs reach out of their lines, as Thai and Devanagari marks do from 19 pt in the default theme, and while Reduce Motion is on. The view takes its new height right away. Core Animation runs the fade, so its frames do not redraw text.
+
 ### Migrating from 0.1
 
 Every 0.1 name still compiles as a deprecated alias that forwards to its replacement, with an Xcode fix-it where the shape is unchanged. They will be removed in the next major version.

@@ -121,6 +121,7 @@ extension MarkdownTextViewRepresentable {
             attributedText: attributedText,
             source: nil,
             isBottomMarginEnabled: isBottomMarginEnabled,
+            fadesInAppendedText: false,
             styleConfig: .baseline(),
             openURL: openURL,
             onLinkPress: nil,
