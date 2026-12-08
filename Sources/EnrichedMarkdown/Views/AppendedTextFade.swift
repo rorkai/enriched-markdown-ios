@@ -2,161 +2,176 @@ import UIKit
 
 /// Fades in the text that each render adds to the end of a text view's document.
 ///
-/// Opacity goes through rendering attributes, so a fade never changes layout. The limits
-/// below keep each frame cheap. A larger addition usually comes from loaded history rather
-/// than a stream, so it shows at once.
+/// The text draws once at full opacity. Masks over the text view's content hide each addition,
+/// and Core Animation raises their opacity on the render server, so no frame redraws text.
+/// Block backgrounds stay out of the masks, so a code block that grows keeps its old background.
 @MainActor
 final class AppendedTextFade {
     static let duration: CFTimeInterval = 0.3
 
-    /// Streamed replies added at most 426 characters during one fade (2026-12-08). Recheck if
-    /// streams get faster.
-    static let longestFade = 500
+    /// When a render rewrites text that already showed, a diff finds what is new. A longer
+    /// rewrite, such as a late link definition that restyles text far back, shows at once.
+    /// A rewrite at both limits takes 0.1 ms to give up on (2026-12-08).
+    static let longestRewrite = 2_000
+    static let mostRewriteEdits = 64
 
-    /// Highlighted code can change color on every character. 500 single-character runs took 8
-    /// to 20 ms a frame (2026-12-08).
-    static let mostFadingColorRuns = 150
-
-    /// A fading paragraph redraws whole on every frame. One of 25,000 characters took 106 ms,
-    /// and streamed paragraphs stayed under 1,600 characters (2026-12-08).
-    static let longestRedraw = 2_000
-
-    private static let colorKeys: [NSAttributedString.Key] = [.foregroundColor, .underlineColor, .strikethroughColor]
-
-    /// Covers the text from `location` to the next fade or the end of the document.
-    private struct Fade {
-        let location: Int
-        let startTime: CFTimeInterval
+    /// Stops the fades' clock at this time, so tests can look at a fade partway through.
+    var frozenTime: CFTimeInterval? {
+        didSet { masks.forEach { $0.setTime(frozenTime) } }
     }
 
-    /// Tests replace the clock.
-    var now: () -> CFTimeInterval = CACurrentMediaTime
+    /// Covers the text from `start` to the next fade's start or the end of the document.
+    private struct Fade {
+        let id: Int
+        var start: Int
+        let beginTime: CFTimeInterval
+    }
 
     private weak var textView: UITextView?
 
-    /// Ordered by location.
+    /// Ordered by start, which is also the order they began in.
     private var fades: [Fade] = []
-    private var displayLink: CADisplayLink?
-    private var paintedRange: NSRange?
+    private var nextID = 0
+    private var masks: [Mask] = []
 
     init(textView: UITextView) {
         self.textView = textView
     }
 
-    /// Starts fading what `next` adds to `previous`, or ends every fade if `next` is not an
-    /// addition. Call it after the text view shows `next`. It paints the first frame before
-    /// it returns, so new text never flashes at full opacity.
+    /// Starts fading what `next` adds to `previous`, or ends every fade if `next` replaced it.
+    /// Call it after the text view shows `next` and before its next layout pass.
     ///
-    /// Each render creates new attachments, so the same text can compare unequal. If the
-    /// markdown only grew and the characters did not change, the fades keep running. If the
-    /// fading text would pass a limit, the oldest fades end early, or all of them if the new
-    /// text passes it alone.
+    /// If a render rewrites text that already showed, as when a closing `**` turns literal
+    /// asterisks into bold, the visible text stays visible and fades keep their letters.
     func textDidChange(
         from previous: NSAttributedString,
         markdown previousMarkdown: String?,
         to next: NSAttributedString,
         markdown nextMarkdown: String?
     ) {
-        clearPaintedRange()
-        if Self.markdown(nextMarkdown, extends: previousMarkdown),
-           previous.length == next.length, (previous.string as NSString).isEqual(to: next.string) {
-            paintFrame()
-            return
-        }
-        guard let location = Self.appendedLocation(
-            from: previous,
-            markdown: previousMarkdown,
-            to: next,
-            markdown: nextMarkdown
-        ) else {
+        removeFinishedFades()
+        guard previous.length > 0, Self.markdown(nextMarkdown, continues: previousMarkdown),
+              let change = Self.change(
+                  from: previous.string as NSString,
+                  to: next.string as NSString,
+                  moving: fades.map(\.start)
+              )
+        else {
             stop()
             return
         }
-        fades.removeAll { $0.location >= location }
-        fades.append(Fade(location: location, startTime: now()))
-        while fades.count > 1, !fadingTextFits(in: next) {
-            fades.removeFirst()
+        var end = change.added
+        for index in fades.indices.reversed() {
+            fades[index].start = change.positions[index]
+            if fades[index].start >= end {
+                fades.remove(at: index)
+            } else {
+                end = fades[index].start
+            }
         }
-        guard fadingTextFits(in: next) else {
+        if change.added < next.length {
+            startFade(at: change.added)
+        }
+        guard let textView, !fades.isEmpty else {
             stop()
             return
         }
-        paintFrame()
-        startDisplayLink()
+        textView.setNeedsLayout()
     }
 
     /// Ends every fade if the new markdown replaced the old one instead of extending it.
     func sameTextDidRender(markdown previousMarkdown: String?, to nextMarkdown: String?) {
-        guard !Self.markdown(nextMarkdown, extends: previousMarkdown) else { return }
+        guard !Self.markdown(nextMarkdown, continues: previousMarkdown) else { return }
         stop()
     }
 
     /// Ends every fade and shows the text at full opacity.
     func stop() {
         fades.removeAll()
-        clearPaintedRange()
-        displayLink?.invalidate()
-        displayLink = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        masks.forEach { $0.detach() }
+        masks.removeAll()
+        CATransaction.commit()
     }
 
-    /// Paints the current frame, and stops once every fade has finished.
-    func paintFrame() {
-        let time = now()
-        guard let textView, let layoutManager = textView.textLayoutManager,
-              let contentManager = layoutManager.textContentManager else {
-            stop()
-            return
+    /// Moves the masks to where the fading text is laid out now. Text moves when the view
+    /// changes width or an image above it loads, so call it on every layout pass.
+    func layoutDidChange() {
+        guard let textView, !fades.isEmpty else { return }
+        let origin = CGPoint(
+            x: textView.textContainerInset.left - textView.bounds.minX,
+            y: textView.textContainerInset.top - textView.bounds.minY
+        )
+        let everywhere = CGRect(origin: .zero, size: textView.bounds.size)
+        var paths: [Int: CGPath] = [:]
+        var later: CGPath = CGMutablePath()
+        for fade in fades.reversed() {
+            let rects = area(from: fade.start, in: textView, within: everywhere.offsetBy(dx: -origin.x, dy: -origin.y))
+            let path = CGMutablePath()
+            path.addRects(rects.map { $0.offsetBy(dx: origin.x, dy: origin.y) })
+            paths[fade.id] = path.subtracting(later)
+            later = path.union(later)
         }
-        let length = textView.textStorage.length
-        let finished = fades.indices.filter { time - fades[$0].startTime >= Self.duration }
-        guard finished.count < fades.count else {
-            stop()
-            return
+        let shown = CGPath(rect: everywhere, transform: nil).subtracting(later)
+        let views = textView.subviews.filter { view in
+            (view as? MarkdownDecorationView)?.pass != .background && !view.isHidden && view.alpha > 0
+                && (view.layer.mask == nil || masks.contains { $0.layer === view.layer.mask })
         }
-        var changedRange: NSRange?
-        for index in finished.reversed() {
-            if let range = fadeRange(at: index, length: length) {
-                removeRenderingAttributes(in: range, layoutManager: layoutManager, contentManager: contentManager)
-                changedRange = Self.union(changedRange, range)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        masks.removeAll { mask in
+            guard let view = mask.view, views.contains(view) else {
+                mask.detach()
+                return true
             }
-            fades.remove(at: index)
+            return false
         }
-        for index in fades.indices {
-            guard let range = fadeRange(at: index, length: length) else { continue }
-            let progress = (time - fades[index].startTime) / Self.duration
-            paint(range, at: CGFloat(progress * (2 - progress)), in: textView)
-            paintedRange = Self.union(paintedRange, range)
-            changedRange = Self.union(changedRange, range)
+        for view in views {
+            let mask = masks.first { $0.view === view } ?? {
+                let mask = Mask(view: view, time: frozenTime)
+                masks.append(mask)
+                return mask
+            }()
+            mask.layer.frame = view.convert(textView.bounds, from: textView)
+            mask.show(shown, fades: fades, paths: paths)
         }
-        if let changedRange {
-            redraw(changedRange, in: textView)
-        }
+        CATransaction.commit()
     }
 
-    /// Where the added text starts in `next`, or nil if `next` is not an addition.
-    ///
-    /// The fade covers as many characters as the text grew by. The strings can differ much
-    /// earlier, because a render can restyle older text, as when a closing `**` turns
-    /// literal asterisks into bold.
-    static func appendedLocation(
-        from previous: NSAttributedString,
-        markdown previousMarkdown: String?,
-        to next: NSAttributedString,
-        markdown nextMarkdown: String?
-    ) -> Int? {
-        guard markdown(nextMarkdown, extends: previousMarkdown),
-              previous.length > 0, next.length > previous.length else { return nil }
-        return (next.string as NSString).rangeOfComposedCharacterSequence(at: previous.length).location
+    /// Where the text that `next` adds to `previous` starts, and where `positions` in
+    /// `previous` moved to. Nil if `next` rewrote too much of `previous` to diff.
+    static func change(
+        from previous: NSString,
+        to next: NSString,
+        moving positions: [Int]
+    ) -> (added: Int, positions: [Int])? {
+        let common = commonPrefixLength(previous, next)
+        guard common < previous.length else {
+            return (composedStart(of: previous.length, in: next), positions)
+        }
+        let rewritten = previous.length - common
+        guard rewritten <= longestRewrite else { return nil }
+        let old = Array(previous.substring(from: common).utf16)
+        let new = Array(next.substring(with: NSRange(
+            location: common,
+            length: min(next.length - common, rewritten + mostRewriteEdits)
+        )).utf16)
+        guard let path = alignment(of: old, in: new), let end = path.last else { return nil }
+        let moved = positions.map { position in
+            position < common ? position : common + (path.first { $0.old >= position - common }?.new ?? end.new)
+        }
+        return (composedStart(of: common + end.new, in: next), moved)
     }
 
-    /// Whether `next` is `previous` with more at the end.
+    /// Whether `next` is `previous`, or `previous` with more at the end.
     ///
     /// Comparing characters took 43 ms for a 5 MB document, and bytes take 0.2 ms (2026-12-08).
-    static func markdown(_ next: String?, extends previous: String?) -> Bool {
+    static func markdown(_ next: String?, continues previous: String?) -> Bool {
         guard var next, var previous else { return false }
         return next.withUTF8 { nextBytes in
             previous.withUTF8 { previousBytes in
-                nextBytes.count > previousBytes.count && (
+                nextBytes.count >= previousBytes.count && (
                     previousBytes.isEmpty
                         || memcmp(nextBytes.baseAddress, previousBytes.baseAddress, previousBytes.count) == 0
                 )
@@ -164,110 +179,233 @@ final class AppendedTextFade {
         }
     }
 
-    private func fadingTextFits(in text: NSAttributedString) -> Bool {
-        guard let first = fades.first, text.length - first.location <= Self.longestFade else { return false }
-        let paragraph = (text.string as NSString).paragraphRange(for: NSRange(location: first.location, length: 0))
-        guard text.length - paragraph.location <= Self.longestRedraw else { return false }
-        var runs = 0
-        let range = NSRange(location: first.location, length: text.length - first.location)
-        text.enumerateAttribute(.foregroundColor, in: range) { _, _, stop in
-            runs += 1
-            stop.pointee = ObjCBool(runs > Self.mostFadingColorRuns)
-        }
-        return runs <= Self.mostFadingColorRuns
+    private static func composedStart(of location: Int, in text: NSString) -> Int {
+        location < text.length ? text.rangeOfComposedCharacterSequence(at: location).location : text.length
     }
 
-    private func paint(_ range: NSRange, at opacity: CGFloat, in textView: UITextView) {
-        guard let layoutManager = textView.textLayoutManager,
-              let contentManager = layoutManager.textContentManager,
-              let rangeStart = contentManager.location(contentManager.documentRange.location, offsetBy: range.location)
-        else { return }
-        let fallback = textView.textColor ?? .label
-        let traits = textView.traitCollection
-        for key in Self.colorKeys {
-            var location = rangeStart
-            var offset = range.location
-            textView.textStorage.enumerateAttribute(key, in: range) { value, runRange, _ in
-                guard let value = value as? UIColor ?? (key == .foregroundColor ? fallback : nil),
-                      let start = contentManager.location(location, offsetBy: runRange.location - offset),
-                      let end = contentManager.location(start, offsetBy: runRange.length),
-                      let textRange = NSTextRange(location: start, end: end) else { return }
-                location = end
-                offset = NSMaxRange(runRange)
-                let color = value.resolvedColor(with: traits)
-                layoutManager.addRenderingAttribute(
-                    key,
-                    value: color.withAlphaComponent(color.cgColor.alpha * opacity),
-                    for: textRange
-                )
+    private static func commonPrefixLength(_ first: NSString, _ second: NSString) -> Int {
+        let length = min(first.length, second.length)
+        let chunk = 1_024
+        var firstBuffer = [unichar](repeating: 0, count: chunk)
+        var secondBuffer = [unichar](repeating: 0, count: chunk)
+        var location = 0
+        while location < length {
+            let count = min(chunk, length - location)
+            first.getCharacters(&firstBuffer, range: NSRange(location: location, length: count))
+            second.getCharacters(&secondBuffer, range: NSRange(location: location, length: count))
+            if memcmp(firstBuffer, secondBuffer, count * MemoryLayout<unichar>.size) != 0 {
+                return location + ((0..<count).first { firstBuffer[$0] != secondBuffer[$0] } ?? count)
+            }
+            location += count
+        }
+        return length
+    }
+
+    /// The fewest insertions and deletions that turn `old` into the start of `new`, as the
+    /// points that the edit path passes from `(0, 0)` to the end of `old`. What `new` has after
+    /// the path's end is added text. Nil past ``mostRewriteEdits``.
+    private static func alignment(of old: [UInt16], in new: [UInt16]) -> [(old: Int, new: Int)]? {
+        let offset = mostRewriteEdits + 1
+        var furthest = [Int](repeating: 0, count: 2 * offset + 1)
+        var trace: [[Int]] = []
+        for edits in 0...mostRewriteEdits {
+            trace.append(furthest)
+            for diagonal in stride(from: -edits, through: edits, by: 2) {
+                var oldIndex = Self.movesDown(diagonal, edits, furthest, offset)
+                    ? furthest[offset + diagonal + 1]
+                    : furthest[offset + diagonal - 1] + 1
+                var newIndex = oldIndex - diagonal
+                guard oldIndex <= old.count else {
+                    furthest[offset + diagonal] = oldIndex
+                    continue
+                }
+                while oldIndex < old.count, newIndex < new.count, old[oldIndex] == new[newIndex] {
+                    oldIndex += 1
+                    newIndex += 1
+                }
+                furthest[offset + diagonal] = oldIndex
+                if oldIndex == old.count, newIndex <= new.count {
+                    return backtrack(from: (oldIndex, newIndex), trace: trace, offset: offset)
+                }
             }
         }
+        return nil
     }
 
-    private func fadeRange(at index: Int, length: Int) -> NSRange? {
-        let start = min(fades[index].location, length)
-        let end = index + 1 < fades.count ? min(fades[index + 1].location, length) : length
-        return end > start ? NSRange(location: start, length: end - start) : nil
+    private static func movesDown(_ diagonal: Int, _ edits: Int, _ furthest: [Int], _ offset: Int) -> Bool {
+        diagonal == -edits || (diagonal != edits && furthest[offset + diagonal - 1] < furthest[offset + diagonal + 1])
     }
 
-    /// Redraws only the paragraphs that hold `range`. Redrawing the whole text view took 2.2 s
-    /// at 5,000 paragraphs (2026-12-08).
-    private func redraw(_ range: NSRange, in textView: UITextView) {
+    private static func backtrack(
+        from end: (old: Int, new: Int),
+        trace: [[Int]],
+        offset: Int
+    ) -> [(old: Int, new: Int)] {
+        var (oldIndex, newIndex) = end
+        var points = [end]
+        for edits in stride(from: trace.count - 1, through: 0, by: -1) {
+            let furthest = trace[edits]
+            let diagonal = oldIndex - newIndex
+            let previousDiagonal = movesDown(diagonal, edits, furthest, offset) ? diagonal + 1 : diagonal - 1
+            let previousOld = furthest[offset + previousDiagonal]
+            let previousNew = previousOld - previousDiagonal
+            while oldIndex > previousOld, newIndex > previousNew, oldIndex > 0, newIndex > 0 {
+                oldIndex -= 1
+                newIndex -= 1
+                points.append((oldIndex, newIndex))
+            }
+            if edits > 0 {
+                oldIndex = previousOld
+                newIndex = previousNew
+                points.append((oldIndex, newIndex))
+            }
+        }
+        return points.reversed()
+    }
+
+    private func startFade(at location: Int) {
+        nextID += 1
+        fades.append(Fade(id: nextID, start: location, beginTime: frozenTime ?? CACurrentMediaTime()))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((Self.duration + 0.05) * 1_000_000_000))
+            self?.removeFinishedFades()
+        }
+    }
+
+    private func removeFinishedFades() {
+        let now = frozenTime ?? CACurrentMediaTime()
+        let finished = fades.prefix { now - $0.beginTime >= Self.duration }.count
+        guard finished > 0 else { return }
+        fades.removeFirst(finished)
+        if fades.isEmpty {
+            stop()
+        } else {
+            layoutDidChange()
+        }
+    }
+
+    /// Hides one subview's part of the fading text.
+    private final class Mask {
+        weak var view: UIView?
+        let layer = CALayer()
+        private let shownLayer = CAShapeLayer()
+        private var fadeLayers: [Int: CAShapeLayer] = [:]
+
+        init(view: UIView, time: CFTimeInterval?) {
+            self.view = view
+            layer.addSublayer(shownLayer)
+            setTime(time)
+            view.layer.mask = layer
+        }
+
+        func setTime(_ time: CFTimeInterval?) {
+            layer.speed = time == nil ? 1 : 0
+            layer.timeOffset = time ?? 0
+        }
+
+        func show(_ shown: CGPath, fades: [Fade], paths: [Int: CGPath]) {
+            shownLayer.path = shown
+            for (id, fadeLayer) in fadeLayers where !fades.contains(where: { $0.id == id }) {
+                fadeLayer.removeFromSuperlayer()
+                fadeLayers[id] = nil
+            }
+            for fade in fades {
+                let fadeLayer = fadeLayers[fade.id] ?? makeFadeLayer(id: fade.id, beginTime: fade.beginTime)
+                fadeLayer.path = paths[fade.id]
+            }
+        }
+
+        func detach() {
+            if view?.layer.mask === layer {
+                view?.layer.mask = nil
+            }
+        }
+
+        private func makeFadeLayer(id: Int, beginTime: CFTimeInterval) -> CAShapeLayer {
+            let fadeLayer = CAShapeLayer()
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 0
+            animation.toValue = 1
+            animation.beginTime = beginTime
+            animation.duration = AppendedTextFade.duration
+            animation.timingFunction = CAMediaTimingFunction(controlPoints: 1 / 3, 2 / 3, 2 / 3, 1)
+            animation.fillMode = .backwards
+            fadeLayer.add(animation, forKey: "opacity")
+            layer.addSublayer(fadeLayer)
+            fadeLayers[id] = fadeLayer
+            return fadeLayer
+        }
+    }
+
+    /// The text from `location` on, in text container coordinates: the rest of its line, and
+    /// everything from the first line that starts at or after it.
+    ///
+    /// On a line that also holds older text only the new glyphs and the space after them are
+    /// covered. Below that line everything is, so new list markers and attachments fade too.
+    private func area(from location: Int, in textView: UITextView, within canvas: CGRect) -> [CGRect] {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
-              let first = contentManager.location(contentManager.documentRange.location, offsetBy: range.location),
-              let last = contentManager.location(first, offsetBy: max(range.length - 1, 0)),
-              let firstFragment = layoutManager.textLayoutFragment(for: first),
-              let lastFragment = layoutManager.textLayoutFragment(for: last)
-        else {
-            textView.setNeedsDisplay()
-            return
+              let start = contentManager.location(contentManager.documentRange.location, offsetBy: location),
+              let fragment = Self.laidOutFragment(at: start, in: layoutManager)
+        else { return [] }
+        let paragraphStart = contentManager.offset(
+            from: contentManager.documentRange.location,
+            to: fragment.rangeInElement.location
+        )
+        let frame = fragment.layoutFragmentFrame
+        var top: CGFloat?
+        var rects: [CGRect] = []
+        for (index, line) in fragment.textLineFragments.enumerated() {
+            let lineStart = paragraphStart + line.characterRange.location
+            if lineStart >= location {
+                top = index == 0 ? frame.minY : frame.minY + line.typographicBounds.minY
+                break
+            }
+            if location < lineStart + line.characterRange.length {
+                rects.append(Self.rest(of: line, from: location - paragraphStart, in: frame, within: canvas))
+            }
         }
-        let area = [firstFragment, lastFragment].reduce(CGRect.null) { area, fragment in
-            let frame = fragment.layoutFragmentFrame
-            return area.union(frame).union(fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY))
+        if top == nil {
+            layoutManager.enumerateTextLayoutFragments(from: fragment.rangeInElement.endLocation) { following in
+                top = following.layoutFragmentFrame.minY
+                return false
+            }
         }
-        textView.setNeedsDisplay(CGRect(
-            x: textView.bounds.minX,
-            y: area.minY + textView.textContainerInset.top,
-            width: textView.bounds.width,
-            height: area.height
-        ))
-    }
-
-    private func startDisplayLink() {
-        guard displayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
-        link.add(to: .main, forMode: .common)
-        displayLink = link
-    }
-
-    @objc private func step(_ link: CADisplayLink) {
-        paintFrame()
-    }
-
-    private func removeRenderingAttributes(
-        in range: NSRange,
-        layoutManager: NSTextLayoutManager,
-        contentManager: NSTextContentManager
-    ) {
-        guard let textRange = TextLayoutHelpers.textRange(range, in: contentManager) else { return }
-        for key in Self.colorKeys {
-            layoutManager.removeRenderingAttribute(key, for: textRange)
+        if let top {
+            rects.append(CGRect(x: canvas.minX, y: top, width: canvas.width, height: canvas.maxY - top))
         }
+        return rects.map { $0.intersection(canvas) }.filter { !$0.isEmpty }
     }
 
-    private func clearPaintedRange() {
-        defer { paintedRange = nil }
-        guard let paintedRange, let textView, let layoutManager = textView.textLayoutManager,
-              let contentManager = layoutManager.textContentManager else { return }
-        let range = NSIntersectionRange(paintedRange, NSRange(location: 0, length: textView.textStorage.length))
-        guard range.length > 0 else { return }
-        removeRenderingAttributes(in: range, layoutManager: layoutManager, contentManager: contentManager)
-        redraw(range, in: textView)
+    /// The part of `line` from the character at `index` to the canvas edge that the line's text
+    /// runs toward, which also covers an underline that ends past the last glyph. Text segments
+    /// took 10 ms for the last characters of 5,000 paragraphs (2026-12-08).
+    private static func rest(
+        of line: NSTextLineFragment,
+        from index: Int,
+        in frame: CGRect,
+        within canvas: CGRect
+    ) -> CGRect {
+        let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+        let start = bounds.minX + line.locationForCharacter(at: index).x
+        let lineStart = bounds.minX + line.locationForCharacter(at: line.characterRange.location).x
+        let (minX, maxX) = start < lineStart ? (canvas.minX, start) : (start, canvas.maxX)
+        return CGRect(x: minX, y: bounds.minY, width: maxX - minX, height: bounds.height)
     }
 
-    private static func union(_ range: NSRange?, _ other: NSRange) -> NSRange {
-        range.map { NSUnionRange($0, other) } ?? other
+    /// Lays out only the fragment at `location`. Enumerating with `.ensuresLayout` lays out
+    /// everything before it too, which took 12 ms at 5,000 paragraphs (2026-12-08).
+    private static func laidOutFragment(
+        at location: NSTextLocation,
+        in layoutManager: NSTextLayoutManager
+    ) -> NSTextLayoutFragment? {
+        var found: NSTextLayoutFragment?
+        layoutManager.enumerateTextLayoutFragments(from: location) { fragment in
+            found = fragment
+            return false
+        }
+        guard let fragment = found, fragment.state != .layoutAvailable else { return found }
+        layoutManager.ensureLayout(for: fragment.rangeInElement)
+        return layoutManager.textLayoutFragment(for: fragment.rangeInElement.location) ?? fragment
     }
 }

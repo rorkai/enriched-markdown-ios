@@ -434,6 +434,9 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         trackEnclosingScrollView()
         setDecorationNeedsDisplay()
         spoilerOverlays.update()
+        if fadesInAppendedText {
+            appendedTextFade.layoutDidChange()
+        }
     }
 
     override func didMoveToWindow() {

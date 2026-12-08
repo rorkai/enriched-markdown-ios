@@ -522,7 +522,7 @@ extension View {
 }
 ```
 
-Fades in the text that each render adds to the end of the document over 0.3 s, for markdown that streams in. It applies when the new markdown starts with the previous markdown and the text grew. Otherwise the text shows at once. So does an addition of more than 500 characters or 150 color runs, and text added to a paragraph longer than 2,000 characters. Link underlines and strikethroughs fade with their text, and so does a wrapping code block. Attachments such as `.scrollable` code blocks, tables and images, and decorations such as list markers, show at once. The view takes its new height right away.
+Fades in the text that each render adds to the end of the document over 0.3 s, for markdown that streams in. It applies when the new markdown starts with the previous markdown. Otherwise the text shows at once. New text fades with its link underlines, list markers, emoji and tables. Code block and quote backgrounds show at once, and so does text that streams into a `.scrollable` code block or a table. If a render restyles text that already showed, as when a closing `**` turns asterisks into bold, that text stays shown. A restyle of more than 2,000 characters shows at once. The view takes its new height right away. Core Animation runs the fade, so it adds no main-thread work between renders.
 
 ### Migrating from 0.1
 
