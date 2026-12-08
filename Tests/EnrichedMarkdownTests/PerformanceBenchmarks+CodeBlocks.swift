@@ -2,10 +2,8 @@ import UIKit
 import XCTest
 @testable import EnrichedMarkdown
 
-/// Benchmarks of scrollable code blocks, kept out of the shared suite so the
-/// benchmark script can leave them out of a base that predates the API.
+/// Kept apart so `scripts/benchmark.mjs` can skip them on bases without code block attachments.
 extension PerformanceBenchmarks {
-    /// One 4,000-line block without a language, which nothing colors.
     private static let longPlainCodeBlock = "~~~\n"
         + (0..<4000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
         + "\n~~~"

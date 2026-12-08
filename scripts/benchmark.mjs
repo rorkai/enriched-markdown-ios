@@ -42,8 +42,7 @@ const repoDir = execFileSync('git', ['rev-parse', '--show-toplevel'], {
 }).trim();
 const packageRelative = path.relative(repoDir, packageDir);
 const benchmarkFile = 'Tests/EnrichedMarkdownTests/PerformanceBenchmarks.swift';
-// Benchmarks of an API some bases predate, with the sources that bring it. A
-// base without them runs the shared suite and reports these as unavailable.
+// Benchmarks that need these sources are reported as unavailable on a base without them.
 const optionalBenchmarks = [
   {
     file: 'Tests/EnrichedMarkdownTests/PerformanceBenchmarks+CodeBlocks.swift',
@@ -126,8 +125,7 @@ function runBenchmarksAt(ref, options, udid) {
         });
       }
     }
-    // The base runs this checkout's benchmarks, so both sides time the same
-    // fixtures, including ones the base predates.
+    // The base runs this checkout's benchmarks so both sides time the same fixtures.
     const baseDir = path.join(worktree, packageRelative);
     const label = `base-${commit.slice(0, 12)}`;
     copyFileSync(

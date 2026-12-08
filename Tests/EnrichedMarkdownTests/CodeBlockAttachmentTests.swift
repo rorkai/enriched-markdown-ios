@@ -328,7 +328,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// Coloring only the digit of each keycap splits it from its emoji presentation.
+    /// Coloring only the digit splits a keycap from its emoji.
     func testLastGlyphOfKeycapsWithColoredDigitsIsReachable() throws {
         try assertLastGlyphIsReachable(
             Array(repeating: "1\u{FE0F}\u{20E3}", count: 20).joined(separator: " "),
@@ -344,7 +344,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// Coloring the first letter of each word breaks the joining of its letters.
+    /// Coloring the first letter of a word breaks its joining.
     func testLastGlyphOfPartlyColoredArabicIsReachable() throws {
         try assertLastGlyphIsReachable(
             "// " + Array(repeating: "\u{0627}\u{0644}\u{0644}\u{0647}", count: 20).joined(separator: " "),
@@ -352,8 +352,6 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// Without highlighting, the code keeps the shaping its font gives it, so
-    /// Arabic letters join as they do in prose.
     func testUnhighlightedArabicKeepsTheFontsShaping() throws {
         let comment = "// " + Array(repeating: "\u{0627}\u{0644}\u{0644}\u{0647}", count: 20).joined(separator: " ")
         let attachment = try XCTUnwrap(attachments(in: render("```\n\(comment)\n```")).first)
@@ -361,9 +359,6 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertEqual(attachment.layout.codeSize.width, ceil(shaped.width), accuracy: 1)
     }
 
-    /// Renders `code` in a scrollable block with `ranges` colored, scrolls
-    /// the block to its far end and checks that the visible area and the
-    /// drawn tile both reach the last glyph as the block draws it.
     private func assertLastGlyphIsReachable(
         _ code: String,
         font: UIFont? = nil,
@@ -400,8 +395,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
         return count
     }
 
-    /// The right edge of the glyphs the layout draws, from the segments
-    /// that a selection of all of them would cover.
+    /// Selection segments follow the glyphs as drawn, not the measured size.
     private func drawnEnd(of textLayout: CodeBlockTextLayout) -> CGFloat {
         let layoutManager = textLayout.layoutManager
         layoutManager.ensureLayout(for: layoutManager.documentRange)
@@ -415,18 +409,14 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
     // MARK: - Overhanging glyphs
 
-    /// An italic `f` paints past the end of its advance.
     func testTrailingItalicOverhangIsPainted() throws {
         try assertPaintsWhatTheTextPaints("// f", font: XCTUnwrap(UIFont(name: "TimesNewRomanPS-ItalicMT", size: 30)))
     }
 
-    /// The accent of a capital on the first line paints above the line.
     func testAccentAboveTheFirstLineIsPainted() throws {
         try assertPaintsWhatTheTextPaints("// \u{1EA4}", font: XCTUnwrap(UIFont(name: "HoeflerText-Regular", size: 30)))
     }
 
-    /// The italic `f` that ends a line wider than the block still paints
-    /// whole when the block is scrolled to its end.
     func testTrailingItalicOverhangIsPaintedAtTheScrollEnd() throws {
         try assertPaintsWhatTheTextPaints(
             "// " + Array(repeating: "italic", count: 8).joined(separator: " ") + " f",
@@ -435,15 +425,11 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// An italic `f` that overhangs more than the padding paints into the
-    /// empty pane beside its short line.
     func testTrailingItalicOverhangPaintsPastThePadding() throws {
         config.codeBlock.padding = 1
         try assertPaintsWhatTheTextPaints("// f", font: XCTUnwrap(UIFont(name: "TimesNewRomanPS-ItalicMT", size: 30)))
     }
 
-    /// The end of a long second line paints at the scroll end, although the
-    /// first line is a single character.
     func testLongSecondLinePaintsAtTheScrollEnd() throws {
         try assertPaintsWhatTheTextPaints(
             "x\n" + String(repeating: "w", count: 120) + "Z",
@@ -452,8 +438,6 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// A one-character column of code draws a buffer about its own width, not
-    /// the width of the block.
     func testNarrowBlockDrawsOnlyItsCode() throws {
         let rendered = render("~~~\n" + Array(repeating: "1", count: 100).joined(separator: "\n") + "\n~~~")
         let attachment = try XCTUnwrap(attachments(in: rendered).first)
@@ -464,9 +448,8 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertLessThanOrEqual(codeView.frame.width, attachment.layout.codeSize.width + attachment.layout.contentInset * 2)
     }
 
-    /// Checks that the block leaves room for every pixel the text paints, and
-    /// that the pane shows the same pixels as the text drawn with nothing
-    /// clipping it, cut to the part of the block that the pane shows.
+    /// Checks that the block has room for every pixel of the text, and that
+    /// the pane shows what the unclipped text paints there.
     private func assertPaintsWhatTheTextPaints(
         _ code: String,
         font: UIFont,
@@ -507,8 +490,6 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertEqual(shown.maxY, drawn.maxY, accuracy: 1, "bottom edge", file: file, line: line)
     }
 
-    /// The pixels inside `area` that the text paints when its layout starts
-    /// at `origin`, in the coordinates of `area`.
     private func ink(of layout: CodeBlockTextLayout, at origin: CGPoint, within area: CGRect, scale: CGFloat) -> CGRect {
         inkBounds(size: area.size, scale: scale) { context in
             context.translateBy(x: origin.x - area.minX, y: origin.y - area.minY)

@@ -180,12 +180,9 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         }
     }
 
-    /// The tile covers the visible part of the pane with a margin. The code
-    /// view takes only the part of it that the tile's lines paint, so a
-    /// glyph that paints past its typographic bounds, such as a trailing
-    /// italic `f` or an accent on the first line, draws into the padding or
-    /// the empty pane beside a short line, while a narrow block still draws
-    /// a narrow buffer.
+    /// The code view covers only what the tile's lines paint. Glyphs that
+    /// overhang their line still draw inside the block, and a narrow block
+    /// keeps a small buffer.
     private func updateTile() {
         let content = CGRect(origin: .zero, size: scrollView.contentSize)
         guard !content.isEmpty else { return }
@@ -341,9 +338,7 @@ final class CodeBlockLiftView: UIView {
     }
 }
 
-/// The TextKit 2 stack that lays out a code block's code, one line per
-/// paragraph without wrapping. The block draws its code with one, and before
-/// iOS 27 measures it with another.
+/// A code block's code laid out by TextKit 2, one unwrapped line per paragraph.
 final class CodeBlockTextLayout {
     let layoutManager = NSTextLayoutManager()
     private let contentStorage = NSTextContentStorage()
@@ -388,8 +383,7 @@ final class CodeBlockContentView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// The area that the lines between two heights paint, each line widened
-    /// to the surface TextKit 2 renders it on.
+    /// The area that the lines between `minY` and `maxY` paint, overhangs included.
     func paintedRect(from minY: CGFloat, to maxY: CGFloat) -> CGRect {
         let layoutManager = textLayout.layoutManager
         let start = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: minY))?.rangeInElement.location
