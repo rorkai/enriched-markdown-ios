@@ -66,6 +66,11 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(change("*A", "A😀")?.added, 1)
     }
 
+    func testAnAdditionThatExtendsAShownCharacterStartsAfterIt() {
+        XCTAssertEqual(change("Like 👍", "Like 👍🏽 more")?.added, 9)
+        XCTAssertEqual(change("Flag 🇺", "Flag 🇺🇸")?.added, 9)
+    }
+
     func testARewriteLongerThanADiffShowsAtOnce() {
         let long = String(repeating: "a", count: AppendedTextFade.longestRewrite + 1)
         XCTAssertNil(change("*" + long, long + " more"))
@@ -253,7 +258,7 @@ final class AppendedTextFadeTests: XCTestCase {
     func testADynamicTypeChangeKeepsTheFadeOnItsText() {
         let large = MarkdownStyleConfiguration.resolve(
             layers: [.default, Self.theme],
-            traitCollection: ThemeResolver.traitCollection(colorScheme: .light, dynamicTypeSize: .accessibility2)
+            traitCollection: ThemeResolver.traitCollection(colorScheme: .light, dynamicTypeSize: .xLarge)
         )
         let reference = installedTextView(showing: "")
         reference.styleConfig = large
@@ -266,6 +271,20 @@ final class AppendedTextFadeTests: XCTestCase {
         show("Prefix words and a tail", in: textView, config: large)
 
         XCTAssertEqual(drawnInk(of: textView, near: Self.ink), before, accuracy: before * 0.02)
+    }
+
+    func testGlyphsTallerThanTheirLinesShowAtOnce() {
+        let huge = MarkdownStyleConfiguration.resolve(
+            layers: [.default, Self.theme],
+            traitCollection: ThemeResolver.traitCollection(colorScheme: .light, dynamicTypeSize: .accessibility4)
+        )
+        let start = "Prefix words that fit on one line"
+        let expected = drawnInk(of: installedTextView(showing: start + " and some tail words", config: huge), near: Self.ink)
+        let textView = installedTextView(showing: start, fades: true, config: huge)
+
+        show(start + " and some tail words", in: textView, config: huge)
+
+        XCTAssertEqual(drawnInk(of: textView, near: Self.ink), expected, accuracy: expected * 0.005)
     }
 
     func testAnImageThatLoadsAboveKeepsTheFadeOnItsText() {
@@ -319,18 +338,23 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(drawnInk(of: textView, near: Self.ink), before, accuracy: before * 0.02)
     }
 
-    func testScrollingFarKeepsTheFadeOnANewListMarker() {
+    func testScrollingFarKeepsTheFadeOnANewListMarker() throws {
         let lines = (1...30).map { "Line \($0)" }.joined(separator: "\n\n")
         let textView = installedTextView(showing: lines, fades: true)
         let scrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let container = UIView()
         textView.superview?.addSubview(scrollView)
-        scrollView.addSubview(textView)
+        scrollView.addSubview(container)
+        container.addSubview(textView)
         show(lines + "\n\n- item", in: textView)
+        container.frame = textView.frame
         let markers = { (view: UIView) in (view as? MarkdownDecorationView)?.pass == .foreground }
         let tile = textView.subviews.first(where: markers)?.frame
 
         scrollView.contentSize = textView.bounds.size
         scrollView.contentOffset.y = textView.bounds.height - scrollView.bounds.height
+        let decoration = try XCTUnwrap(textView.subviews.first(where: markers))
+        XCTAssertEqual(decoration.layer.mask?.frame, decoration.convert(textView.bounds, from: textView), "the mask stayed behind")
         let first = drawnAlpha(of: textView, in: markers)
         advance(by: AppendedTextFade.duration, in: textView)
 
@@ -396,6 +420,47 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(drawnInk(of: textView, near: Self.ink), before, accuracy: before * 0.02)
     }
 
+    func testAnAdditionInsideARunOfTheOtherDirectionHidesOnlyTheNewLetters() {
+        for (start, next) in [("Build של", "Build שלום"), ("שלום Bui", "שלום Build")] {
+            let rendered = NSMutableAttributedString(attributedString: MarkdownRenderer.render(next, config: Self.config))
+            let added = (rendered.string as NSString).range(of: String(next.dropFirst(start.count)))
+            rendered.addAttribute(.foregroundColor, value: UIColor.clear, range: added)
+            let reference = installedTextView(showing: next)
+            reference.setMarkdownAttributedText(rendered, markdown: next)
+            let hidden = drawnPixels(of: reference)
+            let full = drawnPixels(of: installedTextView(showing: next))
+            let textView = installedTextView(showing: start, fades: true)
+
+            show(next, in: textView)
+
+            XCTAssertLessThan(distance(drawnPixels(of: textView), hidden), distance(full, hidden) * 0.1, next)
+        }
+    }
+
+    func testAFadeRunsOnTheLiveClock() {
+        let textView = installedTextView(showing: "Prefix", fades: true)
+        textView.appendedTextFade.frozenTime = nil
+
+        show("Prefix Tail", in: textView)
+        CATransaction.flush()
+        Thread.sleep(forTimeInterval: AppendedTextFade.duration / 2)
+        let opacities = textView.subviews.compactMap { $0.layer.mask?.presentation() }
+            .flatMap { $0.sublayers ?? [] }.map(\.opacity)
+
+        XCTAssertFalse(opacities.isEmpty, "no fade ran")
+        XCTAssertGreaterThan(opacities.min() ?? 0, 0.5, "the fade did not advance with the clock")
+    }
+
+    func testReduceMotionShowsAddedTextAtOnce() throws {
+        let (host, textView) = try hostedTextView(showing: "Prefix", fades: true, reducesMotion: true)
+
+        host.rootView = hostedText("Prefix Tail", fades: true, reducesMotion: true)
+        runMainLoop { textView.attributedText.string == "Prefix Tail" }
+
+        XCTAssertEqual(textView.attributedText.string, "Prefix Tail")
+        XCTAssertFalse(isMasked(textView))
+    }
+
     func testAFadeThroughTheModifierEndsOnItsOwn() throws {
         let (_, reference) = try hostedTextView(showing: "Prefix Tail", fades: false)
         let expected = drawnInk(of: reference, near: Self.ink)
@@ -440,11 +505,12 @@ final class AppendedTextFadeTests: XCTestCase {
     private func installedTextView(
         showing markdown: String,
         fades: Bool = false,
-        width: CGFloat = 320
+        width: CGFloat = 320,
+        config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) -> MarkdownTextView {
         let textView = MarkdownTextView()
         textView.backgroundColor = .clear
-        textView.styleConfig = Self.config
+        textView.styleConfig = config
         textView.fadesInAppendedText = fades
         textView.appendedTextFade.frozenTime = 100
         textView.frame = CGRect(x: 0, y: 0, width: width, height: 10)
@@ -453,20 +519,26 @@ final class AppendedTextFadeTests: XCTestCase {
         window.addSubview(textView)
         window.makeKeyAndVisible()
         windows.append(window)
-        show(markdown, in: textView)
+        show(markdown, in: textView, config: config)
         return textView
     }
 
-    private func hostedText(_ markdown: String, fades: Bool) -> AnyView {
-        AnyView(EnrichedMarkdownText(markdown).markdownTheme(Self.theme).markdownFadesInAppendedText(fades))
+    private func hostedText(_ markdown: String, fades: Bool, reducesMotion: Bool = false) -> AnyView {
+        AnyView(
+            EnrichedMarkdownText(markdown)
+                .markdownTheme(Self.theme)
+                .markdownFadesInAppendedText(fades)
+                .environment(\._accessibilityReduceMotion, reducesMotion)
+        )
     }
 
     /// Returns once the view shows `markdown`.
     private func hostedTextView(
         showing markdown: String,
-        fades: Bool
+        fades: Bool,
+        reducesMotion: Bool = false
     ) throws -> (UIHostingController<AnyView>, MarkdownTextView) {
-        let host = UIHostingController(rootView: hostedText(markdown, fades: fades))
+        let host = UIHostingController(rootView: hostedText(markdown, fades: fades, reducesMotion: reducesMotion))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
         window.overrideUserInterfaceStyle = .light
         window.rootViewController = host
@@ -580,6 +652,13 @@ final class AppendedTextFadeTests: XCTestCase {
         return stride(from: 0, to: bytes.count, by: 4).reduce(0.0) { total, index in
             let isHue = others.allSatisfy { Int(bytes[index + dominant]) > Int(bytes[index + $0]) + 8 }
             return isHue ? total + Double(bytes[index + 3]) : total
+        }
+    }
+
+    /// Sums how far the alpha of each pixel differs between `first` and `second`.
+    private func distance(_ first: [UInt8], _ second: [UInt8]) -> Double {
+        stride(from: 3, to: min(first.count, second.count), by: 4).reduce(0.0) { total, index in
+            total + Double(abs(Int(first[index]) - Int(second[index])))
         }
     }
 

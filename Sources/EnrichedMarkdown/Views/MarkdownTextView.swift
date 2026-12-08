@@ -562,6 +562,9 @@ private extension MarkdownTextView {
             // other paragraphs.
             view.setNeedsDisplay()
         }
+        if fadesInAppendedText {
+            appendedTextFade.subviewsDidMove()
+        }
     }
 
     func updateDecorationStyleConfig() {

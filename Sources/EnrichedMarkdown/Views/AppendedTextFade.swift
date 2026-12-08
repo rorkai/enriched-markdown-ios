@@ -107,7 +107,11 @@ final class AppendedTextFade {
         var paths: [Int: CGPath] = [:]
         var later: CGPath = CGMutablePath()
         for fade in fades.reversed() {
-            let rects = area(from: fade.start, in: textView, within: everywhere.offsetBy(dx: -origin.x, dy: -origin.y))
+            guard let rects = area(from: fade.start, in: textView, within: everywhere.offsetBy(dx: -origin.x, dy: -origin.y))
+            else {
+                stop()
+                return
+            }
             let path = CGMutablePath()
             path.addRects(rects.map { $0.offsetBy(dx: origin.x, dy: origin.y) })
             paths[fade.id] = path.subtracting(later)
@@ -139,6 +143,19 @@ final class AppendedTextFade {
         CATransaction.commit()
     }
 
+    /// Keeps each mask over the text view after a subview moves without a layout pass, as a
+    /// decoration tile does when an enclosing scroll view scrolls far.
+    func subviewsDidMove() {
+        guard let textView, !masks.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for mask in masks {
+            guard let view = mask.view else { continue }
+            mask.layer.frame = view.convert(textView.bounds, from: textView)
+        }
+        CATransaction.commit()
+    }
+
     /// Where the text that `next` adds to `previous` starts, and where `positions` in
     /// `previous` moved to. Nil if `next` rewrote too much of `previous` to diff.
     static func change(
@@ -148,7 +165,7 @@ final class AppendedTextFade {
     ) -> (added: Int, positions: [Int])? {
         let common = commonPrefixLength(previous, next)
         guard common < previous.length else {
-            return (composedStart(of: previous.length, in: next), positions)
+            return (characterBoundary(atOrAfter: previous.length, in: next), positions)
         }
         let rewritten = previous.length - common
         guard rewritten <= longestRewrite else { return nil }
@@ -161,7 +178,7 @@ final class AppendedTextFade {
         let moved = positions.map { position in
             position < common ? position : common + (path.first { $0.old >= position - common }?.new ?? end.new)
         }
-        return (composedStart(of: common + end.new, in: next), moved)
+        return (characterBoundary(atOrAfter: common + end.new, in: next), moved)
     }
 
     /// Whether `next` is `previous`, or `previous` with more at the end.
@@ -179,8 +196,12 @@ final class AppendedTextFade {
         }
     }
 
-    private static func composedStart(of location: Int, in text: NSString) -> Int {
-        location < text.length ? text.rangeOfComposedCharacterSequence(at: location).location : text.length
+    /// The first character boundary at or after `location`. An addition that extends a character
+    /// already shown, such as a skin tone after a thumbs-up, shows with it instead of hiding it.
+    private static func characterBoundary(atOrAfter location: Int, in text: NSString) -> Int {
+        guard location < text.length else { return text.length }
+        let character = text.rangeOfComposedCharacterSequence(at: location)
+        return character.location == location ? location : NSMaxRange(character)
     }
 
     private static func commonPrefixLength(_ first: NSString, _ second: NSString) -> Int {
@@ -338,11 +359,12 @@ final class AppendedTextFade {
     }
 
     /// The text from `location` on, in text container coordinates: the rest of its line, and
-    /// everything from the first line that starts at or after it.
+    /// everything from the first line that starts at or after it. Nil if glyphs there reach out
+    /// of their line box, because old and new glyphs then overlap and no mask can hide only one.
     ///
     /// On a line that also holds older text only the new glyphs and the space after them are
     /// covered. Below that line everything is, so new list markers and attachments fade too.
-    private func area(from location: Int, in textView: UITextView, within canvas: CGRect) -> [CGRect] {
+    private func area(from location: Int, in textView: UITextView, within canvas: CGRect) -> [CGRect]? {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
               let start = contentManager.location(contentManager.documentRange.location, offsetBy: location),
@@ -353,44 +375,97 @@ final class AppendedTextFade {
             to: fragment.rangeInElement.location
         )
         let frame = fragment.layoutFragmentFrame
+        let lines = fragment.textLineFragments
+        var neighbors: [NSTextLineFragment] = []
         var top: CGFloat?
         var rects: [CGRect] = []
-        for (index, line) in fragment.textLineFragments.enumerated() {
+        for (index, line) in lines.enumerated() {
             let lineStart = paragraphStart + line.characterRange.location
             if lineStart >= location {
+                neighbors += lines[max(index - 1, 0)...index]
                 top = index == 0 ? frame.minY : frame.minY + line.typographicBounds.minY
                 break
             }
             if location < lineStart + line.characterRange.length {
-                rects.append(Self.rest(of: line, from: location - paragraphStart, in: frame, within: canvas))
+                neighbors += lines[max(index - 1, 0)...index]
+                rects += Self.rest(
+                    of: line,
+                    in: line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY),
+                    from: (start, location - paragraphStart),
+                    to: lineStart + line.characterRange.length - location,
+                    layoutManager: layoutManager,
+                    canvas: canvas
+                )
             }
         }
         if top == nil {
             layoutManager.enumerateTextLayoutFragments(from: fragment.rangeInElement.endLocation) { following in
+                neighbors += [lines.last, following.textLineFragments.first].compactMap { $0 }
                 top = following.layoutFragmentFrame.minY
                 return false
             }
         }
+        guard neighbors.allSatisfy(Self.inkFits) else { return nil }
         if let top {
             rects.append(CGRect(x: canvas.minX, y: top, width: canvas.width, height: canvas.maxY - top))
         }
         return rects.map { $0.intersection(canvas) }.filter { !$0.isEmpty }
     }
 
-    /// The part of `line` from the character at `index` to the canvas edge that the line's text
-    /// runs toward, which also covers an underline that ends past the last glyph. Text segments
-    /// took 10 ms for the last characters of 5,000 paragraphs (2026-12-08).
+    /// The new glyphs on `line`, which starts with older text, widened to the canvas edge where
+    /// they reach the end of the line, so that an underline past the last glyph is covered too.
+    ///
+    /// If the carets along the line all move one way, the new glyphs lie past the caret where
+    /// they start. A line that mixes directions needs text segments, which took 10 ms for the
+    /// last characters of 5,000 paragraphs (2026-12-08).
     private static func rest(
         of line: NSTextLineFragment,
-        from index: Int,
-        in frame: CGRect,
-        within canvas: CGRect
-    ) -> CGRect {
-        let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
-        let start = bounds.minX + line.locationForCharacter(at: index).x
-        let lineStart = bounds.minX + line.locationForCharacter(at: line.characterRange.location).x
-        let (minX, maxX) = start < lineStart ? (canvas.minX, start) : (start, canvas.maxX)
-        return CGRect(x: minX, y: bounds.minY, width: maxX - minX, height: bounds.height)
+        in bounds: CGRect,
+        from start: (location: NSTextLocation, index: Int),
+        to length: Int,
+        layoutManager: NSTextLayoutManager,
+        canvas: CGRect
+    ) -> [CGRect] {
+        let range = line.characterRange
+        let carets = (range.location..<NSMaxRange(range)).map { bounds.minX + line.locationForCharacter(at: $0).x }
+        let steps = zip(carets, carets.dropFirst()).map { $1 - $0 }
+        let caret = carets[start.index - range.location]
+        if steps.allSatisfy({ $0 >= -0.5 }) {
+            return [CGRect(x: caret, y: bounds.minY, width: canvas.maxX - caret, height: bounds.height)]
+        }
+        if steps.allSatisfy({ $0 <= 0.5 }) {
+            return [CGRect(x: canvas.minX, y: bounds.minY, width: caret - canvas.minX, height: bounds.height)]
+        }
+        guard let contentManager = layoutManager.textContentManager,
+              let end = contentManager.location(start.location, offsetBy: length),
+              let segments = NSTextRange(location: start.location, end: end)
+        else { return [] }
+        var rects: [CGRect] = []
+        layoutManager.enumerateTextSegments(in: segments, type: .standard, options: .rangeNotRequired) { _, segment, _, _ in
+            let minX = segment.minX <= bounds.minX + 0.5 ? canvas.minX : segment.minX
+            let maxX = segment.maxX >= bounds.maxX - 0.5 ? canvas.maxX : segment.maxX
+            rects.append(CGRect(x: minX, y: segment.minY, width: maxX - minX, height: segment.height))
+            return true
+        }
+        return rects
+    }
+
+    /// Whether every glyph of `line` stays inside its line box. A fixed line height below the
+    /// font's own, as the default theme's 26 pt gives from 23 pt text up, pushes glyphs into the
+    /// lines around them.
+    private static func inkFits(_ line: NSTextLineFragment) -> Bool {
+        let baseline = line.glyphOrigin.y
+        let below = line.typographicBounds.height - baseline
+        var fits = true
+        line.attributedString.enumerateAttributes(in: line.characterRange) { attributes, _, stop in
+            guard let font = attributes[.font] as? UIFont else { return }
+            let raise = (attributes[.baselineOffset] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+            if font.ascender + raise > baseline + 0.5 || -font.descender - raise > below + 0.5 {
+                fits = false
+                stop.pointee = true
+            }
+        }
+        return fits
     }
 
     /// Lays out only the fragment at `location`. Enumerating with `.ensuresLayout` lays out
