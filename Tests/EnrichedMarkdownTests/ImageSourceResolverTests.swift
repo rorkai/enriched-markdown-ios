@@ -122,6 +122,32 @@ final class ImageSourceResolverTests: XCTestCase {
         guard case .notice("Blocked") = again else { return XCTFail("Expected the kept notice, got \(String(describing: again))") }
     }
 
+    func testPendingAnswerWinsOverAnImageAnotherResolverLoaded() throws {
+        let source = "https://cdn.example/\(#function).png"
+        let pending = GatedImageSourceResolver()
+        let downloader = makeDownloader()
+        let finished = expectation(description: "both loads under the pending resolver finished")
+        finished.expectedFulfillmentCount = 2
+        var results: [ImageLoadResult] = []
+        downloader.load(source: source, headers: [:], resolver: pending) {
+            results.append($0)
+            finished.fulfill()
+        }
+        _ = load(source, with: downloader, resolver: StubImageSourceResolver(.url(try XCTUnwrap(URL(string: source)))))
+
+        downloader.load(source: source, headers: [:], resolver: pending) {
+            results.append($0)
+            finished.fulfill()
+        }
+        pending.answer(.notice("Blocked"))
+        wait(for: [finished], timeout: 5)
+
+        XCTAssertEqual(results.count, 2)
+        for result in results {
+            guard case .notice("Blocked") = result else { return XCTFail("Expected the notice, got \(result)") }
+        }
+    }
+
     func testResolvedImageIsKeptUnderTheSourceForTheNextURL() throws {
         let source = "https://api.example/media/\(#function).png"
         let firstURL = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png?signature=1"))

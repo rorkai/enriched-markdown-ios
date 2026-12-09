@@ -48,6 +48,32 @@ final class StubImageSourceResolver: MarkdownImageSourceResolver, @unchecked Sen
     }
 }
 
+/// Holds every answer until the test gives one.
+final class GatedImageSourceResolver: MarkdownImageSourceResolver, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<MarkdownImageSource, Never>] = []
+    private var given: MarkdownImageSource?
+
+    func imageSource(for source: String) async -> MarkdownImageSource {
+        await withCheckedContinuation { continuation in
+            let answer: MarkdownImageSource? = lock.withLock {
+                if given == nil { waiting.append(continuation) }
+                return given
+            }
+            if let answer { continuation.resume(returning: answer) }
+        }
+    }
+
+    func answer(_ source: MarkdownImageSource) {
+        let resumed: [CheckedContinuation<MarkdownImageSource, Never>] = lock.withLock {
+            given = source
+            defer { waiting = [] }
+            return waiting
+        }
+        resumed.forEach { $0.resume(returning: source) }
+    }
+}
+
 final class LayoutObserverSpy: MarkdownAttachmentLayoutObserver {
     var callCount: Int = 0
 

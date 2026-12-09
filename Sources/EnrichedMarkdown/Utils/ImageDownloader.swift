@@ -44,7 +44,10 @@ final class ImageDownloader: ImageDownloading {
     private var inFlightResolutions: [ResolutionKey: [(ImageLoadResult) -> Void]] = [:]
     /// The notices each resolver answered, by request key, so a render shows
     /// them as at once as a cached image. They go with their resolver.
-    private let notices = NSMapTable<AnyObject, ResolverNotices>.weakToStrongObjects()
+    private let notices = NSMapTable<AnyObject, ResolverNotices>(
+        keyOptions: [.weakMemory, .objectPointerPersonality],
+        valueOptions: .strongMemory
+    )
     private let lock = NSLock()
 
     private static let sharedResolvedCache = URLCache(
@@ -169,24 +172,22 @@ final class ImageDownloader: ImageDownloading {
 
         let headers = ImageCacheKey.normalizedHeaders(headers)
         let requestKey = ImageCacheKey.resolvedRequestKey(url: source, headers: headers)
+        let key = ResolutionKey(resolver: ObjectIdentifier(resolver), requestKey: requestKey)
         lock.lock()
-        let notice = notices.object(forKey: resolver)?.bySource[requestKey]
-        lock.unlock()
-        if let notice {
+        if let notice = notices.object(forKey: resolver)?.bySource[requestKey] {
+            lock.unlock()
             completion(.notice(notice))
             return
         }
-        if let cached = MarkdownImageAttachment.resolvedImageCache.object(forKey: requestKey as NSString) {
-            completion(.image(cached))
-            return
-        }
-
-        let key = ResolutionKey(resolver: ObjectIdentifier(resolver), requestKey: requestKey)
-        lock.lock()
         if var existing = inFlightResolutions[key] {
             existing.append(completion)
             inFlightResolutions[key] = existing
             lock.unlock()
+            return
+        }
+        if let cached = MarkdownImageAttachment.resolvedImageCache.object(forKey: requestKey as NSString) {
+            lock.unlock()
+            completion(.image(cached))
             return
         }
         inFlightResolutions[key] = [completion]
