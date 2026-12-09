@@ -3,6 +3,7 @@ import UIKit
 final class ListItemRenderer: NodeRenderer {
     private let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var lineHeight = config.themeLineHeight(of: \.list)?.layout(for: config.listFonts)
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -32,7 +33,6 @@ final class ListItemRenderer: NodeRenderer {
         let marginLeading = config.list.marginLeading ?? 24
         let blockquoteIndent = CGFloat(context.blockquoteDepth) * blockquoteLevelSpacing()
         let totalIndent = blockquoteIndent + baseMarkerWidth + gapWidth + (CGFloat(nestingLevel) * marginLeading)
-        let lineHeight = ThemeLineHeight(config.list, in: config)
 
         let metadata: [NSAttributedString.Key: Any] = [
             MarkdownAttribute.listDepth: nestingLevel,
@@ -136,7 +136,7 @@ final class ListItemRenderer: NodeRenderer {
         nestingLevel: Int,
         metadata: [NSAttributedString.Key: Any],
         totalIndent: CGFloat,
-        lineHeight: ThemeLineHeight?
+        lineHeight: LineHeightLayout?
     ) {
         let string = output.string as NSString
         var location = itemRange.location
@@ -161,9 +161,8 @@ final class ListItemRenderer: NodeRenderer {
             style.headIndent = totalIndent
 
             if let lineHeight {
-                let limits = ParagraphStyleHelpers.lineHeightLimits(lineHeight, of: output, in: applyRange)
-                style.minimumLineHeight = limits.minimum
-                style.maximumLineHeight = limits.maximum
+                style.lineHeightMultiple = lineHeight.multiple
+                style.minimumLineHeight = lineHeight.minimum
             }
 
             var attributes = metadata

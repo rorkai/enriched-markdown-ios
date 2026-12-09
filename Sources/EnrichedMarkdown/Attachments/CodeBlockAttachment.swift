@@ -2,18 +2,15 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct CodeBlockAttachmentStyle: Equatable {
-    var font: UIFont = .monospacedSystemFont(ofSize: 14, weight: .regular)
+    var font = Self.defaultFont
     var textColor: UIColor = .label
     var backgroundColor: UIColor
     var borderColor: UIColor
     var borderWidth: CGFloat
     var cornerRadius: CGFloat
     var padding: CGFloat
+    /// The height of every line, or 0 to leave it to the font.
     var lineHeight: CGFloat = 0
-    /// The text style the theme made `font` from, which the font does not keep once monospaced.
-    var textStyle: UIFont.TextStyle?
-    /// The text size the theme made `font` for.
-    var contentSizeCategory: UIContentSizeCategory = .unspecified
     var marginTop: CGFloat = 0
     var marginBottom: CGFloat = 0
     var headerForegroundColor: UIColor?
@@ -32,16 +29,16 @@ struct CodeBlockAttachmentStyle: Equatable {
         padding = decoration.codeBlockPadding
 
         let style = config.codeBlock
-        contentSizeCategory = config.preferredContentSizeCategory
-        if let value = style.font {
-            font = value
-            textStyle = style.textStyle
-        }
+        if let value = style.font { font = value }
         if let value = style.foregroundColor { textColor = value }
-        if let value = style.lineHeight { lineHeight = value }
+        lineHeight = config.codeBlockLineHeight ?? 0
         if let value = style.marginTop { marginTop = value }
         if let value = style.marginBottom { marginBottom = value }
         headerForegroundColor = style.headerForegroundColor
+    }
+
+    static var defaultFont: UIFont {
+        .monospacedSystemFont(ofSize: 14, weight: .regular)
     }
 
     var headerFont: UIFont {
@@ -177,15 +174,11 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
             .foregroundColor: style.textColor,
             .paragraphStyle: paragraphStyle
         ])
-        if style.lineHeight > 0 {
-            let lineHeight = ThemeLineHeight(
-                style.lineHeight,
-                styleFont: style.font,
-                textStyle: style.textStyle,
-                contentSizeCategory: style.contentSizeCategory
-            )
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: NSRange(location: 0, length: output.length), lineHeight: lineHeight)
-        }
+        ParagraphStyleHelpers.applyFixedLineHeight(
+            to: output,
+            range: NSRange(location: 0, length: output.length),
+            height: style.lineHeight
+        )
         return output
     }
 }

@@ -48,7 +48,6 @@ struct TableAttachmentStyle: Equatable {
     var font: UIFont?
     var headerFont: UIFont?
     var fontSize: CGFloat = 14
-    var lineHeight: CGFloat = 20
     var textColor = UIColor.label
     var headerTextColor = UIColor.label
     var headerBackground = UIColor.tertiarySystemFill
@@ -88,7 +87,6 @@ struct TableAttachmentStyle: Equatable {
             fontSize = value.pointSize
         }
         if let value = table.headerFont { headerFont = value }
-        if let value = table.lineHeight { lineHeight = value }
         if let value = table.borderWidth { borderWidth = value }
         if let value = table.cornerRadius { cornerRadius = value }
         if let value = table.cellPaddingHorizontal { cellPaddingHorizontal = value }
