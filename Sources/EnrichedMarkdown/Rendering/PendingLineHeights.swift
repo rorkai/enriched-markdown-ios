@@ -277,26 +277,100 @@ enum FallbackFonts {
     /// Emoji reaches up to 0.03 pt past the system font at some sizes.
     private static let tolerance: CGFloat = 0.05
 
-    /// Writes into `text` the substitute fonts that reach past their run's font. Only the
-    /// characters that take such a substitute change, so other text keeps the fonts it asked for
-    /// even if it also lacks glyphs. Neighbouring characters are fixed in one call unless a
-    /// character with a fitting substitute lies between them, because each call to
-    /// `fixAttributes(in:)` costs about as much as fixing a few hundred characters.
+    /// Writes into `text` the substitute fonts that reach past their run's font.
+    ///
+    /// A quick scan finds the paragraphs where a font may reach past. Text keeps its fonts
+    /// everywhere else, even where it lacks glyphs, because a fitting substitute changes nothing
+    /// on screen. Paragraphs found close together are fixed in one call to `fixAttributes(in:)`,
+    /// because each call costs about as much as fixing a few hundred characters. The call runs
+    /// on a copy of whole paragraphs, because Core Text picks a substitute from the text around
+    /// a character. Only the fonts that reach past are copied back.
     static func write(into text: NSMutableAttributedString) {
         let whole = NSRange(location: 0, length: text.length)
         guard whole.length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return }
         var substitutes = Substitutes(string: string)
+        var spans: [NSRange] = []
         withUnsafeTemporaryAllocation(of: UniChar.self, capacity: chunkLength) { characters in
             withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: chunkLength) { glyphs in
                 text.enumerateAttribute(.font, in: whole, options: .longestEffectiveRangeNotRequired) { value, range, _ in
                     guard let font = value as? UIFont else { return }
-                    substitutes.scan(font, in: range, characters: characters.baseAddress!, glyphs: glyphs.baseAddress!)
+                    var location = max(range.location, NSMaxRange(spans.last ?? NSRange()))
+                    while location < NSMaxRange(range) {
+                        let rest = NSRange(location: location, length: NSMaxRange(range) - location)
+                        guard let found = substitutes.firstReach(
+                            past: font, in: rest, characters: characters.baseAddress!, glyphs: glyphs.baseAddress!
+                        ) else { break }
+                        let paragraph = (string as NSString).paragraphRange(for: NSRange(location: found, length: 0))
+                        if let last = spans.last, paragraph.location - NSMaxRange(last) < joinedGap {
+                            spans[spans.count - 1].length = NSMaxRange(paragraph) - last.location
+                        } else {
+                            spans.append(paragraph)
+                        }
+                        location = NSMaxRange(paragraph)
+                    }
                 }
             }
         }
-        for range in substitutes.rangesThatReachPast {
-            text.fixAttributes(in: range)
+        for span in spans {
+            resolve(span, in: text)
         }
+    }
+
+    /// The most characters between two paragraphs that are resolved in one call.
+    private static let joinedGap = 1_024
+
+    /// Writes into `span` of `text` the fonts that `fixAttributes(in:)` picks there and that
+    /// reach past the font the text asked for. Every other attribute that the call changed, such
+    /// as a paragraph style, is set back.
+    private static func resolve(_ span: NSRange, in text: NSMutableAttributedString) {
+        let fixed = NSMutableAttributedString(attributedString: text.attributedSubstring(from: span))
+        fixed.fixAttributes(in: NSRange(location: 0, length: fixed.length))
+        let original = text as CFAttributedString
+        let fixedText = fixed as CFMutableAttributedString
+        var reachesPast = false
+        var offset = 0
+        while offset < span.length {
+            var originalRun = CFRange()
+            var fixedRun = CFRange()
+            guard let originalAttributes = CFAttributedStringGetAttributes(original, span.location + offset, &originalRun),
+                  let fixedAttributes = CFAttributedStringGetAttributes(fixedText, offset, &fixedRun)
+            else { return }
+            let end = min(originalRun.location + originalRun.length - span.location, fixedRun.location + fixedRun.length)
+            let range = CFRange(location: offset, length: end - offset)
+            offset = end
+            guard fixedAttributes !== originalAttributes, !CFEqual(fixedAttributes, originalAttributes) else { continue }
+            let asked = originalAttributes as NSDictionary
+            let picked = fixedAttributes as NSDictionary
+            guard let askedFont = asked.object(forKey: fontKey) as? UIFont,
+                  let pickedFont = picked.object(forKey: fontKey) as? UIFont,
+                  pickedFont != askedFont, reaches(pickedFont, past: askedFont)
+            else {
+                CFAttributedStringSetAttributes(fixedText, range, originalAttributes, true)
+                continue
+            }
+            reachesPast = true
+            let keepsTheRest = asked.count == picked.count
+                && asked.object(forKey: paragraphStyleKey) as AnyObject? === picked.object(forKey: paragraphStyleKey) as AnyObject?
+                && asked.object(forKey: attachmentKey) as AnyObject? === picked.object(forKey: attachmentKey) as AnyObject?
+            if !keepsTheRest {
+                CFAttributedStringSetAttributes(fixedText, range, originalAttributes, true)
+                CFAttributedStringSetAttribute(fixedText, range, fontKey, pickedFont)
+            }
+        }
+        if reachesPast {
+            text.replaceCharacters(in: span, with: fixed)
+        }
+    }
+
+    private static let fontKey = NSAttributedString.Key.font.rawValue as CFString
+    private static let paragraphStyleKey = NSAttributedString.Key.paragraphStyle.rawValue as CFString
+    private static let attachmentKey = NSAttributedString.Key.attachment.rawValue as CFString
+
+    /// Whether `substitute` reaches higher or lower than `font`, or adds more leading.
+    private static func reaches(_ substitute: CTFont, past font: CTFont) -> Bool {
+        CTFontGetAscent(substitute) > CTFontGetAscent(font) + tolerance
+            || CTFontGetDescent(substitute) > CTFontGetDescent(font) + tolerance
+            || max(CTFontGetLeading(substitute), 0) > max(CTFontGetLeading(font), 0) + tolerance
     }
 
     /// A character and the font that a substitute stands in for.
@@ -365,11 +439,8 @@ enum FallbackFonts {
     /// reaches past the font it stands in for.
     private struct Substitutes {
         let string: CFString
-        /// The characters that take a substitute reaching past their font, in order. A range
-        /// grows over the characters after it unless one of them takes a fitting substitute.
-        private(set) var rangesThatReachPast: [NSRange] = []
-        /// The end of the last characters that took a fitting substitute.
-        private var fittingEnd = 0
+        /// For each font, whether the emoji font that Core Text falls back to reaches past it.
+        private var emojiReachesPast: [ObjectIdentifier: Bool] = [:]
         /// For each character and run font, the substitute's index in `coverages` and whether it
         /// reaches past the run font. Japanese switches between two substitutes every few
         /// characters, and hashing the substitute font at each switch took most of the scan.
@@ -381,13 +452,14 @@ enum FallbackFonts {
             self.string = string
         }
 
-        /// Finds the characters in `range` that take a substitute for `font`.
-        mutating func scan(
-            _ font: UIFont,
+        /// The location of the first character in `range` that may be set in a font reaching
+        /// past `font`, or nil if there is none.
+        mutating func firstReach(
+            past font: UIFont,
             in range: NSRange,
             characters: UnsafeMutablePointer<UniChar>,
             glyphs: UnsafeMutablePointer<CGGlyph>
-        ) {
+        ) -> Int? {
             var location = range.location
             let end = NSMaxRange(range)
             while location < end {
@@ -396,23 +468,28 @@ enum FallbackFonts {
                 if count < end - location, count > 1, isHighSurrogate(characters[count - 1]) {
                     count -= 1
                 }
-                scan(font, at: location, characters: characters, count: count, glyphs: glyphs)
+                if let index = firstReach(past: font, at: location, characters: characters, count: count, glyphs: glyphs) {
+                    return location + index
+                }
                 location += count
             }
+            return nil
         }
 
-        /// Finds the characters of the chunk at `location` that take a substitute for `font`.
-        /// Every font covers ASCII, so only the other characters are looked up, a word at a time
-        /// unless the word holds a character that the font lacks. Core Text keeps a substitute
-        /// for the characters after it that it covers, as TextKit does, so a substitute is looked
-        /// for again only at a character that the last one lacks.
-        private mutating func scan(
-            _ font: UIFont,
+        /// The index of the first character of the chunk at `location` that may be set in a font
+        /// reaching past `font`. Every font covers ASCII, so only the other characters are looked
+        /// up, a word at a time unless the word holds a character that the font lacks. Core Text
+        /// keeps a substitute for the characters after it that it covers, so a substitute is
+        /// looked for again only at a character that the last one lacks. Core Text draws a
+        /// character with an emoji presentation selector in its emoji font, even if `font` covers
+        /// the character.
+        private mutating func firstReach(
+            past font: UIFont,
             at location: Int,
             characters: UnsafeMutablePointer<UniChar>,
             count: Int,
             glyphs: UnsafeMutablePointer<CGGlyph>
-        ) {
+        ) -> Int? {
             let coverage = coverageIndex(of: font as CTFont)
             var start = 0
             while start < count {
@@ -422,6 +499,9 @@ enum FallbackFonts {
                 }
                 var end = start
                 while end < count, characters[end] >= 0x80 {
+                    if characters[end] == 0xFE0F, emojiReaches(past: font) {
+                        return max(end - 1, 0)
+                    }
                     end += 1
                 }
                 defer { start = end }
@@ -436,7 +516,9 @@ enum FallbackFonts {
                         continue
                     }
                     let substitute = substitute(for: font, at: location + index, characters: characters + index, length: length)
-                    let first = index
+                    if substitute.reachesPast {
+                        return index
+                    }
                     index += length
                     while index < end {
                         length = Self.length(at: index, of: characters, before: end)
@@ -445,21 +527,23 @@ enum FallbackFonts {
                         else { break }
                         index += length
                     }
-                    record(NSRange(location: location + first, length: index - first), reachesPast: substitute.reachesPast)
                 }
             }
+            return nil
         }
 
-        private mutating func record(_ range: NSRange, reachesPast: Bool) {
-            guard reachesPast else {
-                fittingEnd = NSMaxRange(range)
-                return
+        /// A character that only an emoji font draws. For the system font, Core Text falls back to
+        /// a variant of Apple Color Emoji that fits it, and for other fonts to a taller one.
+        private static let emoji = "\u{1F338}" as CFString
+
+        private mutating func emojiReaches(past font: UIFont) -> Bool {
+            if let known = emojiReachesPast[ObjectIdentifier(font)] {
+                return known
             }
-            if let last = rangesThatReachPast.last, fittingEnd <= NSMaxRange(last) {
-                rangesThatReachPast[rangesThatReachPast.count - 1].length = NSMaxRange(range) - last.location
-            } else {
-                rangesThatReachPast.append(range)
-            }
+            let emoji = CTFontCreateForString(font as CTFont, Self.emoji, CFRange(location: 0, length: CFStringGetLength(Self.emoji)))
+            let reaches = FallbackFonts.reaches(emoji, past: font as CTFont)
+            emojiReachesPast[ObjectIdentifier(font)] = reaches
+            return reaches
         }
 
         /// The length of the character at `index`, which is 2 for a surrogate pair.
@@ -490,11 +574,8 @@ enum FallbackFonts {
             if let substitute = known[key] {
                 return substitute
             }
-            let runFont = font as CTFont
-            let substitute = CTFontCreateForString(runFont, string, CFRange(location: location, length: length))
-            let reachesPast = CTFontGetAscent(substitute) > CTFontGetAscent(runFont) + tolerance
-                || CTFontGetDescent(substitute) > CTFontGetDescent(runFont) + tolerance
-                || max(CTFontGetLeading(substitute), 0) > max(CTFontGetLeading(runFont), 0) + tolerance
+            let substitute = CTFontCreateForString(font as CTFont, string, CFRange(location: location, length: length))
+            let reachesPast = FallbackFonts.reaches(substitute, past: font as CTFont)
             let found = (coverage: coverageIndex(of: substitute), reachesPast: reachesPast)
             known[key] = found
             return found
