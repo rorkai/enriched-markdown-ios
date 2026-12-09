@@ -39,7 +39,9 @@ final class ImageDownloader: ImageDownloading {
     /// resolved load, so an app without a resolver never creates it.
     private let resolvedCache: () -> URLCache
     private var inFlightRequests: [String: [(UIImage?) -> Void]] = [:]
-    private var inFlightResolutions: [String: [(ImageLoadResult) -> Void]] = [:]
+    /// Loads waiting on a resolver's answer, apart per resolver, so a view
+    /// never takes the answer of a resolver it does not have.
+    private var inFlightResolutions: [ResolutionKey: [(ImageLoadResult) -> Void]] = [:]
     private let lock = NSLock()
 
     private static let sharedResolvedCache = URLCache(
@@ -163,20 +165,21 @@ final class ImageDownloader: ImageDownloading {
         }
 
         let headers = ImageCacheKey.normalizedHeaders(headers)
-        let requestKey = ImageCacheKey.requestKey(url: source, headers: headers)
+        let requestKey = ImageCacheKey.resolvedRequestKey(url: source, headers: headers)
         if let cached = MarkdownImageAttachment.originalImageCache.object(forKey: requestKey as NSString) {
             completion(.image(cached))
             return
         }
 
+        let key = ResolutionKey(resolver: ObjectIdentifier(resolver), requestKey: requestKey)
         lock.lock()
-        if var existing = inFlightResolutions[requestKey] {
+        if var existing = inFlightResolutions[key] {
             existing.append(completion)
-            inFlightResolutions[requestKey] = existing
+            inFlightResolutions[key] = existing
             lock.unlock()
             return
         }
-        inFlightResolutions[requestKey] = [completion]
+        inFlightResolutions[key] = [completion]
         lock.unlock()
 
         // The resolved cache keys by URL alone, so it serves only requests without headers.
@@ -185,15 +188,15 @@ final class ImageDownloader: ImageDownloading {
             if let cacheRequest,
                let cached = resolvedCache().cachedResponse(for: cacheRequest),
                let image = ImageDecoder.decodeDownsampled(cached.data) {
-                finishResolution(.image(image), for: requestKey)
+                finishResolution(.image(image), for: key)
                 return
             }
             switch await resolver.imageSource(for: source) {
             case .notice(let text):
-                finishResolution(.notice(text), for: requestKey)
+                finishResolution(.notice(text), for: key)
             case .url(let url):
                 let image = await fetch(url, headers: headers, storingUnder: cacheRequest)
-                finishResolution(.image(image), for: requestKey)
+                finishResolution(.image(image), for: key)
             }
         }
     }
@@ -211,22 +214,28 @@ final class ImageDownloader: ImageDownloading {
               let image = ImageDecoder.decodeDownsampled(data) else {
             return nil
         }
-        if let cacheRequest {
+        let cacheControl = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
+        if let cacheRequest, !cacheControl.contains("no-store") {
             resolvedCache().storeCachedResponse(CachedURLResponse(response: response, data: data), for: cacheRequest)
         }
         return image
     }
 
-    private func finishResolution(_ result: ImageLoadResult, for requestKey: String) {
+    private func finishResolution(_ result: ImageLoadResult, for key: ResolutionKey) {
         if case .image(let image?) = result {
-            MarkdownImageAttachment.originalImageCache.setObject(image, forKey: requestKey as NSString, cost: image.byteCost)
+            MarkdownImageAttachment.originalImageCache.setObject(image, forKey: key.requestKey as NSString, cost: image.byteCost)
         }
         lock.lock()
-        let callbacks = inFlightResolutions.removeValue(forKey: requestKey) ?? []
+        let callbacks = inFlightResolutions.removeValue(forKey: key) ?? []
         lock.unlock()
         DispatchQueue.main.async {
             callbacks.forEach { $0(result) }
         }
+    }
+
+    private struct ResolutionKey: Hashable {
+        let resolver: ObjectIdentifier
+        let requestKey: String
     }
 
     /// A request for `source` when it is an http or https URL.

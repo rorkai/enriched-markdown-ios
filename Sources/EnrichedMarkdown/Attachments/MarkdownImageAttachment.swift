@@ -85,7 +85,9 @@ final class MarkdownImageAttachment: NSTextAttachment {
             altText: altText,
             requestHeaders: requestHeaders,
             sourceResolver: sourceResolver,
-            requestKey: ImageCacheKey.requestKey(url: url, headers: requestHeaders),
+            requestKey: sourceResolver == nil
+                ? ImageCacheKey.requestKey(url: url, headers: requestHeaders)
+                : ImageCacheKey.resolvedRequestKey(url: url, headers: requestHeaders),
             downloader: downloader
         )
     }
@@ -136,7 +138,8 @@ final class MarkdownImageAttachment: NSTextAttachment {
         let width = lineFragmentRect.width > 0 ? lineFragmentRect.width : cachedHeight
 
         if isInline {
-            let size = cachedHeight
+            let noticeSize = notice?.size(maxWidth: width)
+            let size = max(cachedHeight, noticeSize?.height ?? 0)
             var appliedFont: UIFont?
             if let textStorage = textStorage(from: textContainer),
                charIndex >= 0,
@@ -150,12 +153,11 @@ final class MarkdownImageAttachment: NSTextAttachment {
             } else {
                 verticalOffset = (lineFragmentRect.height - size) / 2
             }
-            let noticeWidth = notice?.size(maxWidth: width, height: size).width
-            return CGRect(x: 0, y: verticalOffset, width: noticeWidth ?? size, height: size)
+            return CGRect(x: 0, y: verticalOffset, width: noticeSize?.width ?? size, height: size)
         }
 
         if let notice {
-            return CGRect(origin: .zero, size: notice.size(maxWidth: width, height: nil))
+            return CGRect(origin: .zero, size: notice.size(maxWidth: width))
         }
 
         let box = CGSize(width: width, height: sizing.boxHeight(width: width, intrinsicSize: originalImage?.size))

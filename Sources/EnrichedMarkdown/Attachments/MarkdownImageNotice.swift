@@ -6,8 +6,7 @@ import UIKit
 struct MarkdownImageNotice {
     let text: String
     let traits: UITraitCollection
-    /// Whether the notice sits in a line of text, where it keeps the inline
-    /// image's height and takes less padding.
+    /// Whether the notice sits in a line of text, where it takes less padding.
     let isInline: Bool
 
     /// The first symbol the system has: `photo.slash` arrived in iOS 27 and
@@ -36,15 +35,14 @@ struct MarkdownImageNotice {
             .withTintColor(color, renderingMode: .alwaysOriginal)
     }
 
-    /// The notice's size, no wider than `maxWidth`, and `height` tall when
-    /// given.
-    func size(maxWidth: CGFloat, height: CGFloat?) -> CGSize {
+    /// The notice's size, no wider than `maxWidth`.
+    func size(maxWidth: CGFloat) -> CGSize {
         let font = font
         let symbolSize = symbol?.size ?? .zero
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         let width = padding.left + symbolSize.width + Self.spacing + textWidth + padding.right
         let fittedHeight = padding.top + max(ceil(font.lineHeight), ceil(symbolSize.height)) + padding.bottom
-        return CGSize(width: min(ceil(width), maxWidth), height: height ?? fittedHeight)
+        return CGSize(width: min(ceil(width), maxWidth), height: fittedHeight)
     }
 
     func image(size: CGSize) -> UIImage {

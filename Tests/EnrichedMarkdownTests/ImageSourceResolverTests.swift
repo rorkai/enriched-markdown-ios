@@ -25,7 +25,12 @@ private final class StubImageProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "image/png"]) else {
+              let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "image/png", "Cache-Control": url.query == "no-store" ? "no-store" : "max-age=60"]
+              ) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
@@ -77,7 +82,7 @@ final class ImageSourceResolverTests: XCTestCase {
     }
 
     private func forgetDecodedImage(of source: String) {
-        MarkdownImageAttachment.originalImageCache.removeObject(forKey: ImageCacheKey.requestKey(url: source, headers: [:]) as NSString)
+        MarkdownImageAttachment.originalImageCache.removeObject(forKey: ImageCacheKey.resolvedRequestKey(url: source, headers: [:]) as NSString)
     }
 
     func testNoticeAnswerShowsTheNoticeWithoutARequest() {
@@ -127,6 +132,48 @@ final class ImageSourceResolverTests: XCTestCase {
         XCTAssertEqual(StubImageProtocol.requestedURLs, [url])
     }
 
+    func testLoadsOfOneSourceUnderTwoResolversGetTheirOwnAnswers() throws {
+        let source = "https://cdn.example/\(#function).png"
+        let url = try XCTUnwrap(URL(string: source))
+        let allowing = StubImageSourceResolver(.url(url))
+        let blocking = StubImageSourceResolver(.notice("Blocked"))
+        let downloader = makeDownloader()
+        let finished = expectation(description: "both loads finished")
+        finished.expectedFulfillmentCount = 2
+        var allowed: ImageLoadResult?
+        var blocked: ImageLoadResult?
+
+        downloader.load(source: source, headers: [:], resolver: allowing) {
+            allowed = $0
+            finished.fulfill()
+        }
+        downloader.load(source: source, headers: [:], resolver: blocking) {
+            blocked = $0
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 5)
+
+        guard case .image(.some) = allowed else { return XCTFail("Expected the image, got \(String(describing: allowed))") }
+        guard case .notice("Blocked") = blocked else { return XCTFail("Expected the notice, got \(String(describing: blocked))") }
+        XCTAssertEqual(blocking.askedSources, [source])
+    }
+
+    func testResponseMarkedNoStoreIsNotKeptForTheNextLoad() throws {
+        let source = "https://api.example/media/\(#function).png"
+        let url = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png?no-store"))
+        let downloader = makeDownloader()
+
+        guard case .image(.some) = load(source, with: downloader, resolver: StubImageSourceResolver(.url(url))) else {
+            return XCTFail("Expected the image")
+        }
+        forgetDecodedImage(of: source)
+        let laterResolver = StubImageSourceResolver(.notice("Expired"))
+        let result = load(source, with: downloader, resolver: laterResolver)
+
+        guard case .notice("Expired") = result else { return XCTFail("Expected the notice, got \(String(describing: result))") }
+        XCTAssertEqual(laterResolver.askedSources, [source])
+    }
+
     func testImageCachedWithoutAResolverStillWaitsForTheResolver() throws {
         let source = "https://untrusted.example/\(#function).png"
         let downloader = makeDownloader(sessionCache: URLCache(memoryCapacity: 10 * 1024 * 1024, diskCapacity: 0))
@@ -136,7 +183,6 @@ final class ImageSourceResolverTests: XCTestCase {
             downloaded.fulfill()
         }
         wait(for: [downloaded], timeout: 5)
-        forgetDecodedImage(of: source)
 
         let result = load(source, with: downloader, resolver: StubImageSourceResolver(.notice("Blocked")))
 
