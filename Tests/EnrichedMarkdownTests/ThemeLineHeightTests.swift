@@ -674,6 +674,26 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
+    func testAPreferredFontSetAfterTheThemeResolvesScalesTheLineHeight() throws {
+        let body = UIFont.preferredFont(forTextStyle: .body, at: largest)
+        let expected = expectedLines(value: 24, font: body, standardFont: UIFont.preferredFont(forTextStyle: .body, at: .large))
+        XCTAssertGreaterThan(expected.pitch, 60)
+        var built = resolve([.default], at: largest)
+        built.paragraph = ElementStyle(font: body, marginBottom: 0, lineHeight: 24)
+        var assigned = resolve([.default, MarkdownTheme { Paragraph().lineHeight(24).marginBottom(0) }], at: largest)
+        assigned.paragraph.font = body
+
+        for (name, config) in [("built", built), ("assigned", assigned)] {
+            let text = MarkdownRenderer.render(words, config: config)
+            for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+                XCTAssertGreaterThan(lines.count, 2, name)
+                for (upper, lower) in zip(lines, lines.dropFirst()) {
+                    XCTAssertEqual(lower.baseline - upper.baseline, expected.pitch, accuracy: 0.01, name)
+                }
+            }
+        }
+    }
+
     func testALineHeightAThemeWorksOutForEachTextSizeAppliesAsGiven() throws {
         let theme = MarkdownTheme(content: FlooredLineHeightParagraph())
         for size in [UIContentSizeCategory.large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge] {
@@ -723,14 +743,13 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
-    /// A paragraph whose line height the theme derives from the body font at each text size and
-    /// passes on as it is.
+    /// A paragraph whose line height the theme derives from the body font at each text size, as
+    /// themes did before the renderer scaled line heights.
     private struct TraitLineHeightParagraph: MarkdownThemeContent {
         func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
             config.paragraph.font = font
             config.paragraph.lineHeight = ceil(font.lineHeight) + 2
-            config.paragraph.scalesLineHeightWithFont = false
             config.paragraph.marginBottom = 0
         }
     }

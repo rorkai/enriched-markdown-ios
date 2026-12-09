@@ -12,6 +12,9 @@ package protocol TextStyleRecord {
     /// The font that the theme gave at the default text size. It is nil if the configuration
     /// resolved at that size or the font changed after it resolved.
     var fontAtDefaultSize: DefaultSizeValue<UIFont>? { get set }
+    /// The line height that the theme gave at the default text size. It is nil if the
+    /// configuration resolved at that size or the line height changed after it resolved.
+    var lineHeightAtDefaultSize: DefaultSizeValue<CGFloat>? { get set }
 }
 
 extension TextStyleRecord {
@@ -24,13 +27,16 @@ extension TextStyleRecord {
         }
         if let lineHeight = other.lineHeight {
             self.lineHeight = lineHeight
+            lineHeightAtDefaultSize = other.lineHeightAtDefaultSize
             scalesLineHeightWithFont = other.scalesLineHeightWithFont
         }
     }
 
-    /// Keeps the font of `standard`, the same style resolved at the default text size.
+    /// Keeps the font and line height of `standard`, the same style resolved at the default
+    /// text size.
     mutating func recordDefaultSize(from standard: Self) {
         fontAtDefaultSize = DefaultSizeValue(standard.font)
+        lineHeightAtDefaultSize = DefaultSizeValue(standard.lineHeight)
     }
 
     /// Sets the font back to the one the theme gave at the default text size, if the style keeps it.

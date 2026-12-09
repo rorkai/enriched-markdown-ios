@@ -186,6 +186,18 @@ enum FontHelpers {
 }
 
 extension UIFont {
+    /// This font at the default text size if it is the font of a text style at `category`, as
+    /// `preferredFont(forTextStyle:compatibleWith:)` returns it. Otherwise the font itself.
+    func atDefaultTextSize(from category: UIContentSizeCategory) -> UIFont {
+        guard category != .large, category != .unspecified,
+              let name = fontDescriptor.object(forKey: .textStyle) as? String, name.hasPrefix("UICTFontTextStyle")
+        else { return self }
+        let style = TextStyle(rawValue: name)
+        guard pointSize == UIFont.preferredFont(forTextStyle: style, at: category).pointSize else { return self }
+        let standard = UIFont.preferredFont(forTextStyle: style, at: .large)
+        return standard.fontName == fontName ? standard : withSize(standard.pointSize)
+    }
+
     /// The font of `style` at `category`, or at the system's text size if `category` is
     /// unspecified.
     static func preferredFont(forTextStyle style: TextStyle, at category: UIContentSizeCategory) -> UIFont {

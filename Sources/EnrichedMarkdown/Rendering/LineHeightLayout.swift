@@ -72,20 +72,23 @@ extension MarkdownStyleConfiguration {
     ) -> ThemeLineHeight? {
         let style = self[keyPath: path]
         guard let value = style.lineHeight ?? unset, value > 0 else { return nil }
-        let isForStandardSize = style.lineHeight == nil || style.scalesLineHeightWithFont
+        let variesWithTextSize = style.lineHeightAtDefaultSize.map { $0.value != style.lineHeight } ?? false
+        let isForStandardSize = style.lineHeight == nil || (style.scalesLineHeightWithFont && !variesWithTextSize)
         return ThemeLineHeight(value: value, isForStandardSize: isForStandardSize, includesLeading: includesLeading)
     }
 
     /// The fonts of a block whose text `font` returns in a configuration.
     ///
     /// If the block's style changed its font after the theme resolved, the style keeps no
-    /// default-size font, and the current font stands in.
+    /// default-size font. A text style's font then stands in at the default size.
     func blockFonts(_ font: (MarkdownStyleConfiguration) -> UIFont) -> BlockFonts {
         let current = font(self)
         guard hasDefaultSizeRecords else {
             return BlockFonts(font: current, standardFont: current)
         }
-        return BlockFonts(font: current, standardFont: font(defaultSizeStyles))
+        let recorded = font(defaultSizeStyles)
+        let standard = recorded == current ? current.atDefaultTextSize(from: preferredContentSizeCategory) : recorded
+        return BlockFonts(font: current, standardFont: standard)
     }
 
     /// Keeps the fonts of `standard`, the same theme resolved at the default text size.
