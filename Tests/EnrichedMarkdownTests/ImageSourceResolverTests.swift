@@ -82,7 +82,7 @@ final class ImageSourceResolverTests: XCTestCase {
     }
 
     private func forgetDecodedImage(of source: String) {
-        MarkdownImageAttachment.originalImageCache.removeObject(forKey: ImageCacheKey.resolvedRequestKey(url: source, headers: [:]) as NSString)
+        MarkdownImageAttachment.resolvedImageCache.removeObject(forKey: ImageCacheKey.resolvedRequestKey(url: source, headers: [:]) as NSString)
     }
 
     func testNoticeAnswerShowsTheNoticeWithoutARequest() {
@@ -111,6 +111,25 @@ final class ImageSourceResolverTests: XCTestCase {
 
         XCTAssertEqual(StubImageProtocol.requestedURLs, [firstURL])
         XCTAssertEqual(laterResolver.askedSources, [])
+    }
+
+    func testSourceSpelledLikeAResolvedKeyLoadsNothingResolved() throws {
+        let source = "https://api.example/media/\(#function).png"
+        let url = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png"))
+        let downloader = makeDownloader()
+        guard case .image(.some) = load(source, with: downloader, resolver: StubImageSourceResolver(.url(url))) else {
+            return XCTFail("Expected the image")
+        }
+        let downloaded = expectation(description: "downloaded without a resolver")
+        var image: UIImage?
+
+        downloader.download(url: ImageCacheKey.resolvedRequestKey(url: source, headers: [:]), headers: [:]) {
+            image = $0
+            downloaded.fulfill()
+        }
+        wait(for: [downloaded], timeout: 5)
+
+        XCTAssertNil(image)
     }
 
     func testLoadsOfOneSourceShareOneAnswerAndOneRequest() throws {

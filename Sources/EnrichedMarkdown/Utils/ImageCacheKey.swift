@@ -29,8 +29,8 @@ enum ImageCacheKey {
     }
 
     /// The key for an image that a `MarkdownImageSourceResolver` loads. It is
-    /// apart from `requestKey`, so an image loaded without a resolver never
-    /// shows in place of a resolver's answer.
+    /// apart from `requestKey`, so the bitmaps scaled from an image loaded
+    /// without a resolver never show in place of a resolver's answer.
     static func resolvedRequestKey(url: String, headers: [String: String]) -> String {
         "resolved:" + requestKey(url: url, headers: headers)
     }

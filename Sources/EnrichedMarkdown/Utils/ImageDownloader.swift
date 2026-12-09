@@ -166,7 +166,7 @@ final class ImageDownloader: ImageDownloading {
 
         let headers = ImageCacheKey.normalizedHeaders(headers)
         let requestKey = ImageCacheKey.resolvedRequestKey(url: source, headers: headers)
-        if let cached = MarkdownImageAttachment.originalImageCache.object(forKey: requestKey as NSString) {
+        if let cached = MarkdownImageAttachment.resolvedImageCache.object(forKey: requestKey as NSString) {
             completion(.image(cached))
             return
         }
@@ -223,7 +223,7 @@ final class ImageDownloader: ImageDownloading {
 
     private func finishResolution(_ result: ImageLoadResult, for key: ResolutionKey) {
         if case .image(let image?) = result {
-            MarkdownImageAttachment.originalImageCache.setObject(image, forKey: key.requestKey as NSString, cost: image.byteCost)
+            MarkdownImageAttachment.resolvedImageCache.setObject(image, forKey: key.requestKey as NSString, cost: image.byteCost)
         }
         lock.lock()
         let callbacks = inFlightResolutions.removeValue(forKey: key) ?? []

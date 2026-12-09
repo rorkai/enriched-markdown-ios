@@ -15,6 +15,16 @@ final class MarkdownImageAttachment: NSTextAttachment {
         return cache
     }()
 
+    /// Images that a `MarkdownImageSourceResolver` loaded. They are apart from
+    /// `originalImageCache`, so no source loaded without a resolver can reach
+    /// them, whatever it is.
+    static let resolvedImageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 50
+        cache.totalCostLimit = 20 * 1024 * 1024
+        return cache
+    }()
+
     /// Bitmaps already scaled into a box. Entries are whole decoded images, so
     /// the cache is bounded by bytes rather than by count alone: an inline
     /// square and a full-width block box differ by two orders of magnitude.
