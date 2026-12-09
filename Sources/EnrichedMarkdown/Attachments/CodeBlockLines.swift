@@ -335,11 +335,6 @@ private extension CodeBlockLines {
         /// How many ranges that the default typesetter over all of `code` could shape have asked
         /// for a typesetter.
         private var rangesForCodeTypesetter = 0
-        /// A typesetter without Core Text's limit on a long string over the rows from the range
-        /// that created it up to the first long row that repeats an earlier one.
-        private var rowsShaping: Shaping?
-        /// How many ranges that need a typesetter without Core Text's limit have asked for one.
-        private var rangesForUnboundedTypesetter = 0
         private let cache = CodeBlockShapingCache()
 
         init(code: NSAttributedString, units: [unichar], breaks: [LineBreak], shapesMostOfTheCode: Bool) {
@@ -416,7 +411,7 @@ private extension CodeBlockLines {
             let range = NSRange(location: start, length: breaks[last].location + breaks[last].length - start)
             let shapesAlike = spanShapesAlike
             autoreleasepool {
-                let shaping = shaping(range, before: last + 1, shapesAlike: shapesAlike)
+                let shaping = shaping(range, shapesAlike: shapesAlike)
                 for index in span {
                     let line = CTTypesetterCreateLine(
                         shaping.typesetter,
@@ -457,54 +452,20 @@ private extension CodeBlockLines {
         /// Creating that typesetter shapes all of the code, which one short range does not repay,
         /// as in a log whose header is the only plain line. So the first such range copies its
         /// text unless it holds half of the code, and the second creates the typesetter.
-        ///
-        /// Lines that need shaping without the limit, such as rows in Courier or rows with emoji,
-        /// copy their text until they outnumber the other ranges, so a few emoji lines in a plain
-        /// log do not shape the whole log. The next such range creates one typesetter over itself
-        /// and the rows from line `next` on, up to the first long row that repeats an earlier one
-        /// and is not shaped. Lines are shaped in order, so no line is shaped twice.
-        private mutating func shaping(_ range: NSRange, before next: Int, shapesAlike: Bool) -> Shaping {
-            if let rowsShaping, range.location >= rowsShaping.start, NSMaxRange(range) <= rowsShaping.start + rowsShaping.text.length {
-                return rowsShaping
-            }
-            if shapesMostOfTheCode || range.length == code.length {
-                if shapesAlike {
-                    rangesForCodeTypesetter += 1
-                    if let codeTypesetter {
-                        return Shaping(text: code, typesetter: codeTypesetter, start: 0)
-                    }
-                    if rangesForCodeTypesetter > 1 || range.length * 2 >= code.length {
-                        let typesetter = CodeBlockShapedText.typesetter(for: code, shapesAlike: true)
-                        codeTypesetter = typesetter
-                        return Shaping(text: code, typesetter: typesetter, start: 0)
-                    }
-                } else {
-                    rangesForUnboundedTypesetter += 1
-                    if rangesForUnboundedTypesetter > max(rangesForCodeTypesetter, 1) {
-                        let rows = NSRange(location: range.location, length: endOfRowsToShape(from: range, before: next) - range.location)
-                        let text = rows.length == code.length ? code : code.attributedSubstring(from: rows)
-                        let typesetter = CodeBlockShapedText.typesetter(for: text, shapesAlike: false)
-                        let shaping = Shaping(text: text, typesetter: typesetter, start: range.location)
-                        rowsShaping = shaping
-                        return shaping
-                    }
+        private mutating func shaping(_ range: NSRange, shapesAlike: Bool) -> Shaping {
+            if shapesAlike, shapesMostOfTheCode || range.length == code.length {
+                rangesForCodeTypesetter += 1
+                if let codeTypesetter {
+                    return Shaping(text: code, typesetter: codeTypesetter, start: 0)
+                }
+                if rangesForCodeTypesetter > 1 || range.length * 2 >= code.length {
+                    let typesetter = CodeBlockShapedText.typesetter(for: code, shapesAlike: true)
+                    codeTypesetter = typesetter
+                    return Shaping(text: code, typesetter: typesetter, start: 0)
                 }
             }
             let text = range.length == code.length ? code : code.attributedSubstring(from: range)
             return Shaping(text: text, typesetter: CodeBlockShapedText.typesetter(for: text, shapesAlike: shapesAlike), start: range.location)
-        }
-
-        /// Where the rows from `range` on stop being shaped. That is the start of the first long row
-        /// from line `next` on with the characters of a row shaped before it, or the end of the code.
-        private func endOfRowsToShape(from range: NSRange, before next: Int) -> Int {
-            var hashes: Set<Int> = [CodeBlockShapedText.hash(of: units[range.location..<NSMaxRange(range)])]
-            for line in breaks[next...] where line.length > CodeBlockLines.longLineLength {
-                let hash = CodeBlockShapedText.hash(of: units[line.location..<line.location + line.length])
-                if shapedByHash[hash] != nil || !hashes.insert(hash).inserted {
-                    return line.location
-                }
-            }
-            return code.length
         }
 
         /// Shapes `range` and keeps the glyphs of its lines. Lines with the same characters and
@@ -518,7 +479,7 @@ private extension CodeBlockLines {
                 text = known
             } else {
                 let shaped = autoreleasepool {
-                    let shaping = shaping(range, before: numbers.upperBound, shapesAlike: shapesAlike)
+                    let shaping = shaping(range, shapesAlike: shapesAlike)
                     let ranges = numbers.map { NSRange(location: breaks[$0].location - shaping.start, length: breaks[$0].length) }
                     return CodeBlockShapedText(shaping: shaping.text, lines: ranges, typesetter: shaping.typesetter, sourceHash: hash, cache: cache)
                 }

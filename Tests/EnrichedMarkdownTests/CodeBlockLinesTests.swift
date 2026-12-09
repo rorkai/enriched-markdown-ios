@@ -293,33 +293,6 @@ final class CodeBlockLinesTests: XCTestCase {
         XCTAssertLessThanOrEqual(CodeBlockShapedText.typesetLength.withLock { $0 } - start, text.length)
     }
 
-    /// Core Text's limit can move glyphs in Courier, so long rows need a typesetter without it.
-    /// Each row got one of its own, and a log of 1,000 rows took 54 to 62 ms instead of 47 to 51.
-    func testDistinctLongRowsInCourierShareOneTypesetter() throws {
-        let courier = try XCTUnwrap(UIFont(name: "Courier", size: 14))
-        let rows = (0..<50).map { "\($0) " + String(repeating: "request ok ", count: 110) }
-        let text = NSAttributedString(string: rows.joined(separator: "\n"), attributes: [.font: courier])
-        let start = CodeBlockShapedText.typesetterCount.withLock { $0 }
-        _ = CodeBlockLines(attributedCode: text)
-
-        XCTAssertLessThanOrEqual(CodeBlockShapedText.typesetterCount.withLock { $0 } - start, 2)
-    }
-
-    /// The second distinct long row created one typesetter over the rest of the code, which
-    /// typeset 200 copies of a row that take the glyphs of its first copy.
-    func testRepeatedLongRowsAreTypesetOnce() throws {
-        let courier = try XCTUnwrap(UIFont(name: "Courier", size: 14))
-        let warning = "warning " + String(repeating: "slow request ", count: 90)
-        let row = "error " + String(repeating: "接続がタイムアウトしました。", count: 80)
-        let code = ([warning] + Array(repeating: row, count: 200)).joined(separator: "\n")
-        let text = NSAttributedString(string: code, attributes: [.font: courier])
-        let start = CodeBlockShapedText.typesetLength.withLock { $0 }
-        _ = CodeBlockLines(attributedCode: text)
-
-        let typeset = CodeBlockShapedText.typesetLength.withLock { $0 } - start
-        XCTAssertLessThanOrEqual(typeset, warning.utf16.count + row.utf16.count + 2)
-    }
-
     /// The colors of a line were found by identity only. A highlighter that tags each token
     /// and makes a color object for it added one color to the line for each of 4,096 tokens.
     func testEqualColorsInObjectsOfTheirOwnShareOneEntry() throws {
