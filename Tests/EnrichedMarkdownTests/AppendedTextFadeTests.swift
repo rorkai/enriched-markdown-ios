@@ -190,6 +190,13 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}").location)
     }
 
+    func testATableWhoseHeaderRowATaskCheckboxLeftEmptyFadesIn() {
+        let previous = "intro\n\n- [x]\n"
+        let next = previous + "  |---|"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}", options: .backwards).location)
+    }
+
     func testARuleAfterASetextHeadingFadesIn() {
         let previous = "Title\r\n---"
         let next = previous + "\r\n\r\n***"
@@ -217,6 +224,17 @@ final class AppendedTextFadeTests: XCTestCase {
             XCTAssertEqual(starts, fades.map(\.start) + [words.utf16.count], unit)
             XCTAssertLessThan(elapsed, 0.005, "finding where 5 fades start in a run of \(unit) took \(elapsed) s")
         }
+    }
+
+    func testFindingWhereAFadeStartsReadsEachRunOnce() {
+        let markdown = "before\n\n" + String(repeating: "*a* b **c** d ", count: 1_000)
+        let rendered = MarkdownRenderer.render(markdown, config: Self.config, options: Self.options)
+        var runs = 0
+        rendered.enumerateAttributes(in: NSRange(location: 0, length: rendered.length)) { _, _, _ in runs += 1 }
+        let counted = AttributeReadCounter(rendered)
+
+        XCTAssertEqual(counted.end(ofTextBefore: "before\n\n".utf8.count), "before".utf16.count)
+        XCTAssertLessThan(counted.reads, 2 * runs, "\(counted.reads) reads of \(runs) runs")
     }
 
     private func threadTime() -> TimeInterval {
@@ -756,7 +774,7 @@ final class AppendedTextFadeTests: XCTestCase {
         func hasSpans(_ textView: MarkdownTextView) -> Bool {
             var found = false
             let text = textView.attributedText ?? NSAttributedString()
-            text.enumerateAttribute(MarkdownAttribute.sourceSpans, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            text.enumerateAttribute(MarkdownAttribute.sourcePosition, in: NSRange(location: 0, length: text.length)) { value, _, stop in
                 if value != nil {
                     found = true
                     stop.pointee = true
@@ -981,5 +999,29 @@ final class AppendedTextFadeTests: XCTestCase {
     private func drawnAlpha(of textView: MarkdownTextView, in views: (UIView) -> Bool = { _ in true }) -> Double {
         let bytes = drawnPixels(of: textView, in: views)
         return stride(from: 3, to: bytes.count, by: 4).reduce(0.0) { $0 + Double(bytes[$1]) }
+    }
+}
+
+/// Counts how often a reader asks for the attributes of `text`.
+private final class AttributeReadCounter: NSAttributedString {
+    private let text: NSAttributedString
+    private(set) var reads = 0
+
+    init(_ text: NSAttributedString) {
+        self.text = text
+        super.init()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override var string: String {
+        text.string
+    }
+
+    override func attributes(at location: Int, effectiveRange range: NSRangePointer?) -> [NSAttributedString.Key: Any] {
+        reads += 1
+        return text.attributes(at: location, effectiveRange: range)
     }
 }

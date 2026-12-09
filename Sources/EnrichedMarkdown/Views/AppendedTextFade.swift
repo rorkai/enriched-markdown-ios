@@ -170,8 +170,8 @@ final class AppendedTextFade {
     /// is at or after the fade's `sourceStart`, so the letters of a URL that a closing `)` hides
     /// never count as new prose. A table, an image, a thematic break or a code block belongs to the
     /// byte where it opens, so a table whose header row showed as text stays shown when its
-    /// delimiter row arrives. Characters without a source range stay shown while both renderings
-    /// share them.
+    /// delimiter row arrives. Characters without a source position stay shown while both
+    /// renderings share them.
     static func starts(
         of fades: [(start: Int, sourceStart: Int)],
         from previous: NSAttributedString,

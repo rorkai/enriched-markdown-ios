@@ -1,7 +1,9 @@
+@testable import EnrichedMarkdown
 import Md4cEventLog
 import XCTest
 
 private struct Fixture: Decodable {
+    let md4cRevision: String
     let flags: [UInt32]
     let cases: [NamedCase]
     let generated: [[String]]
@@ -24,7 +26,7 @@ private struct WidthCases: Decodable {
 /// md4c this package last synced, so the package's md4c patch cannot change md4c's output whether
 /// a caller passes the opener callback or not.
 final class Md4cEventLogTests: XCTestCase {
-    private static let rendererFlags: UInt32 = 0x90B40
+    private static let rendererFlags: UInt32 = 0x10F4C
     private static let modes = [MD4C_EVENT_LOG_PARSE, MD4C_EVENT_LOG_NULL_OPENER, MD4C_EVENT_LOG_OPENERS]
 
     private func fixture() throws -> Fixture {
@@ -83,8 +85,8 @@ final class Md4cEventLogTests: XCTestCase {
         let widthDocuments = fixture.widths.lines.flatMap { line in
             (0..<fixture.widths.count).map { widthDocument(line, width: $0) }
         }
+        XCTAssertEqual(fixture.widths.hashes.count, widthDocuments.count)
         let documents = fixture.generated.map { ($0[0], $0[1]) } + zip(widthDocuments, fixture.widths.hashes).map { $0 }
-        XCTAssertEqual(documents.count, fixture.generated.count + fixture.widths.hashes.count)
         var changed: [String] = []
         for (markdown, recorded) in documents {
             for mode in Self.modes where hash(fixture.flags.map { log(markdown, flags: $0, mode: mode) }) != recorded {
@@ -92,6 +94,20 @@ final class Md4cEventLogTests: XCTestCase {
             }
         }
         XCTAssertEqual(changed, [], "\(changed.count) documents report other events than recorded")
+    }
+
+    func testTheFixtureNamesTheCommitItWasRecordedFrom() throws {
+        let revision = try fixture().md4cRevision
+        XCTAssertEqual(revision.count, 40)
+        XCTAssertTrue(revision.allSatisfy(\.isHexDigit), revision)
+    }
+
+    func testTheFixtureRecordsTheFlagsTheRendererPassesByDefault() throws {
+        let fixture = try fixture()
+        let flagSet = try XCTUnwrap(fixture.flags.firstIndex(of: Self.rendererFlags))
+        let autolink = try XCTUnwrap(fixture.cases.first { $0.markdown == "www.example.com" })
+        XCTAssertNotNil(Parser.shared.parseMarkdown(autolink.markdown, options: MarkdownParsingOptions()).first(ofType: .link))
+        XCTAssertTrue(autolink.logs[flagSet].contains("enter A "), autolink.logs[flagSet])
     }
 
     func testTheNamedDocumentsCoverEveryBlockSpanAndTextType() throws {
@@ -168,6 +184,11 @@ final class Md4cEventLogTests: XCTestCase {
 
     func testATableOpensAfterATaskCheckbox() {
         XCTAssertEqual(openers(in: "intro\n\n- [x] | new |\n  |---|"), [13])
+    }
+
+    func testATableWhoseHeaderRowATaskCheckboxLeftEmptyOpensAtItsDelimiterRow() {
+        XCTAssertEqual(openers(in: "intro\n\n- [x]\n  |---|"), [15])
+        XCTAssertEqual(openers(in: "intro\n\n- [x] \n  |---|"), [16])
     }
 
     func testAdjacentFencedCodeBlocksOpenAtTheirOwnFences() {

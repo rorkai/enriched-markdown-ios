@@ -1,29 +1,55 @@
 import UIKit
 
-/// The source spans of the text node that produced a run. The run starts with that node's content.
-/// Two instances with the same spans are equal, so two renders of the same markdown are equal too.
-final class MarkdownSourceSpans: NSObject {
-    let spans: [MarkdownSourceSpan]
+/// Where the markdown produced a run, as the fade of appended text reads it. Two instances with the
+/// same position are equal, so two renders of the same markdown are equal too.
+final class MarkdownSourcePosition: NSObject {
+    enum Kind: Equatable {
+        /// The source spans of the text node that produced the run. The run starts with that
+        /// node's content.
+        case text([MarkdownSourceSpan])
+        /// The offset where the image, table, thematic break or code block of an attachment opens.
+        /// Math opens where its first text was copied from, because the parser reports no opener
+        /// for it.
+        case opener(Int)
+    }
 
-    init(_ spans: [MarkdownSourceSpan]) {
-        self.spans = spans
+    let kind: Kind
+
+    /// The offset of the first source byte that produced the run.
+    let start: Int
+
+    init?(of node: MarkdownASTNode) {
+        if node.type == .text {
+            guard let first = node.sourceSpans.first else { return nil }
+            kind = .text(node.sourceSpans)
+            start = first.sourceStart
+        } else {
+            guard let opener = (node.sourceSpans.first ?? node.children.first?.sourceSpans.first)?.sourceStart
+            else { return nil }
+            kind = .opener(opener)
+            start = opener
+        }
     }
 
     override func isEqual(_ object: Any?) -> Bool {
-        (object as? MarkdownSourceSpans)?.spans == spans
+        guard let other = object as? MarkdownSourcePosition else { return false }
+        return other === self || other.kind == kind
     }
 
     override var hash: Int {
         var hasher = Hasher()
-        hasher.combine(spans.count)
-        hasher.combine(spans.first?.sourceStart)
+        hasher.combine(start)
+        if case let .text(spans) = kind {
+            hasher.combine(spans.count)
+        }
         return hasher.finalize()
     }
 
     /// The offset in `run` of its first character that a source byte at or after `sourceStart`
     /// produced, or the run's length if there is none. Text the parser made up belongs to the
-    /// span before it.
+    /// span before it, and an attachment belongs to the byte where it opens.
     func firstCharacter(producedAtOrAfter sourceStart: Int, in run: NSRange, of text: NSString) -> Int {
+        guard case let .text(spans) = kind else { return sourceStart > start ? run.length : 0 }
         var low = 0
         var high = spans.count
         while low < high {
@@ -58,68 +84,32 @@ final class MarkdownSourceSpans: NSObject {
 }
 
 extension NSAttributedString {
-    /// The index of the first character in `range` that has a source range or a source opener, if
-    /// any does.
+    /// The index of the first character in `range` that has a source position, if any does.
     func firstCharacterWithSourcePosition(in range: NSRange) -> Int? {
         var result: Int?
-        enumerateAttributes(in: range) { attributes, run, stop in
-            guard attributes[MarkdownAttribute.sourceRange] != nil || attributes[MarkdownAttribute.sourceOpener] != nil
-            else { return }
+        enumerateAttribute(MarkdownAttribute.sourcePosition, in: range) { value, run, stop in
+            guard value != nil else { return }
             result = run.location
             stop.pointee = true
         }
         return result
     }
 
-    /// The index after the last character that markdown bytes before `sourceStart` produced,
-    /// read from the source ranges, spans and openers the renderer tags runs with. Characters
-    /// without a source range, such as paragraph breaks, count as later ones. An attachment with a
-    /// source opener belongs to the byte where it opens, and one without belongs to the byte where
-    /// its source range starts. If a run without source spans has bytes on both sides of
-    /// `sourceStart`, all of it counts as later text.
+    /// The index after the last character that markdown bytes before `sourceStart` produced, read
+    /// from the source positions the renderer tags runs with. Characters without a source
+    /// position, such as list markers and paragraph breaks, count as later ones. An attachment
+    /// belongs to the byte where it opens.
     func end(ofTextBefore sourceStart: Int) -> Int {
         var result = 0
         let whole = NSRange(location: 0, length: length)
-        enumerateAttribute(MarkdownAttribute.sourceRange, in: whole, options: .reverse) { value, run, stop in
-            let openers = attachmentOpeners(in: run, before: sourceStart)
-            if let end = openers.end {
-                result = end
-                stop.pointee = true
-                return
-            }
-            guard !openers.found, let bytes = (value as? NSValue)?.rangeValue, bytes.location < sourceStart else {
-                return
-            }
+        let options: NSAttributedString.EnumerationOptions = [.reverse, .longestEffectiveRangeNotRequired]
+        enumerateAttribute(MarkdownAttribute.sourcePosition, in: whole, options: options) { value, part, stop in
+            guard let position = value as? MarkdownSourcePosition, position.start < sourceStart else { return }
             stop.pointee = true
-            guard NSMaxRange(bytes) > sourceStart, attribute(.attachment, at: run.location, effectiveRange: nil) == nil
-            else {
-                result = NSMaxRange(run)
-                return
-            }
-            guard let spans = attribute(MarkdownAttribute.sourceSpans, at: run.location, effectiveRange: nil)
-                as? MarkdownSourceSpans
-            else {
-                result = run.location
-                return
-            }
-            result = run.location + spans.firstCharacter(producedAtOrAfter: sourceStart, in: run, of: string as NSString)
+            var run = part
+            _ = attribute(MarkdownAttribute.sourcePosition, at: part.location, longestEffectiveRange: &run, in: whole)
+            result = run.location + position.firstCharacter(producedAtOrAfter: sourceStart, in: run, of: string as NSString)
         }
         return result
-    }
-
-    /// Whether `run` has a character with a source opener, and the index after the last one that
-    /// opens before `sourceStart`.
-    private func attachmentOpeners(in run: NSRange, before sourceStart: Int) -> (found: Bool, end: Int?) {
-        var found = false
-        var end: Int?
-        enumerateAttribute(MarkdownAttribute.sourceOpener, in: run, options: .reverse) { value, part, stop in
-            guard let opener = value as? Int else { return }
-            found = true
-            if opener < sourceStart {
-                end = NSMaxRange(part)
-                stop.pointee = true
-            }
-        }
-        return (found, end)
     }
 }

@@ -5566,10 +5566,13 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
     }
 
     if(ctx->opener != NULL  &&  block->n_lines > 0) {
+        const MD_LINE* lines = (const MD_LINE*)(block + 1);
         if(block->type == MD_BLOCK_CODE)
             ctx->opener(((const MD_VERBATIMLINE*)(block + 1))->beg, ctx->userdata);
-        else if(block->type == MD_BLOCK_HR  ||  block->type == MD_BLOCK_TABLE)
-            ctx->opener(((const MD_LINE*)(block + 1))->beg, ctx->userdata);
+        else if(block->type == MD_BLOCK_HR)
+            ctx->opener(lines[0].beg, ctx->userdata);
+        else if(block->type == MD_BLOCK_TABLE)
+            ctx->opener((lines[0].beg < lines[0].end  ||  block->n_lines < 2) ? lines[0].beg : lines[1].beg, ctx->userdata);
     }
 
     if(!is_in_tight_list  ||  block->type != MD_BLOCK_P)

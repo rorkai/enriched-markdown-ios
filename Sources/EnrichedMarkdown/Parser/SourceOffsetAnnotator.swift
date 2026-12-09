@@ -1,10 +1,9 @@
 import Foundation
 
-/// Annotates a parsed AST with `srcStart`/`srcEnd` attributes, which hold UTF-8 byte ranges
-/// into the original source. A text node takes its range from the source spans the parser
-/// records. Text without spans, such as text promoted from an HTML block, is found by one forward
-/// scan, because text nodes carry source bytes in document order. Containers aggregate their
-/// descendants' ranges.
+/// Annotates a parsed AST with `srcStart`/`srcEnd` attributes — UTF-8 byte
+/// ranges into the original source — without any parser involvement: text
+/// nodes carry source bytes in document order, so one forward scan locates
+/// each run, and containers aggregate their descendants' ranges.
 ///
 /// Ranges cover the source bytes that produce a node's literal text; syntax
 /// markers sit outside them, except that a backslash escape or entity
@@ -40,19 +39,15 @@ package enum SourceOffsetAnnotator {
         }
     }
 
-    /// Adds the node's range to a run's attributes under
-    /// `MarkdownAttribute.sourceRange`, when annotated. A text node's spans go under
-    /// `MarkdownAttribute.sourceSpans`, and the offset where the parser reports that an image, a
-    /// table, a thematic break or a code block opens goes under `MarkdownAttribute.sourceOpener`.
+    /// Adds the node's range to a run's attributes under `MarkdownAttribute.sourceRange`, when
+    /// annotated, and the node's source spans or opener under `MarkdownAttribute.sourcePosition`,
+    /// when the parse recorded them.
     package static func tagSourceRange(in attributes: inout [NSAttributedString.Key: Any], of node: MarkdownASTNode) {
         if let value = sourceRangeValue(of: node) {
             attributes[MarkdownAttribute.sourceRange] = value
         }
-        guard let first = node.sourceSpans.first else { return }
-        if node.type == .text {
-            attributes[MarkdownAttribute.sourceSpans] = MarkdownSourceSpans(node.sourceSpans)
-        } else {
-            attributes[MarkdownAttribute.sourceOpener] = first.sourceStart
+        if let position = MarkdownSourcePosition(of: node) {
+            attributes[MarkdownAttribute.sourcePosition] = position
         }
     }
 
@@ -79,35 +74,24 @@ package enum SourceOffsetAnnotator {
             return nil
         }
 
-        /// Where the bytes that produced a node's content start, if `span` is its first copied part.
-        /// If a backslash escapes the first character, the range starts at the backslash, so a
-        /// copied `\#` stays literal.
-        func start(of span: MarkdownSourceSpan) -> Int {
-            let start = span.sourceStart
-            guard span.contentStart == 0, start > 0, start < source.count,
-                  source[start - 1] == UInt8(ascii: "\\"), isEscapablePunctuation(source[start])
-            else { return start }
-            return start - 1
-        }
-
-        /// Where the bytes that produced `content` end, if `span` is its last copied part. When the
-        /// source repeats the text the parser added after that part, the range covers it too. For
-        /// example, the line end after the last line of a closed code block counts.
-        func end(of span: MarkdownSourceSpan, in content: String) -> Int {
-            let end = span.sourceStart + span.sourceLength
-            let addedLength = content.utf16.count - span.contentStart - span.contentLength
-            guard addedLength > 0 else { return end }
-            let added = content.utf8[content.utf16.index(content.utf16.endIndex, offsetBy: -addedLength)...]
-            guard end + added.count <= source.count, source[end..<end + added.count].elementsEqual(added) else {
-                return end
-            }
-            return end + added.count
-        }
+        /// The cursor where the last search for a thematic break found none. The search depends
+        /// only on the cursor, so it finds none again until the cursor moves.
+        private var cursorWithoutThematicBreak: Int?
 
         /// The line of the next thematic break at or after the cursor,
         /// skipping only blank lines so the scan cannot jump over later
         /// nodes' content.
         mutating func matchThematicBreak() -> (start: Int, end: Int)? {
+            guard cursor != cursorWithoutThematicBreak else { return nil }
+            guard let range = thematicBreak() else {
+                cursorWithoutThematicBreak = cursor
+                return nil
+            }
+            cursor = range.end
+            return range
+        }
+
+        private func thematicBreak() -> (start: Int, end: Int)? {
             var lineStart = cursor
             if lineStart > 0, source[lineStart - 1] != UInt8(ascii: "\n") {
                 while lineStart < source.count, source[lineStart] != UInt8(ascii: "\n") {
@@ -122,7 +106,6 @@ package enum SourceOffsetAnnotator {
                     lineEnd += 1
                 }
                 if isThematicBreakLine(source[lineStart..<lineEnd]) {
-                    cursor = lineEnd
                     return (lineStart, lineEnd)
                 }
                 guard isBlankLine(source[lineStart..<lineEnd]) else { return nil }
@@ -270,7 +253,8 @@ package enum SourceOffsetAnnotator {
         scanner: inout Scanner
     ) -> (node: MarkdownASTNode, range: (start: Int, end: Int)?) {
         if node.type == .text {
-            return annotateText(node, scanner: &scanner)
+            guard let range = scanner.match(node.content) else { return (node, nil) }
+            return (annotated(node, children: node.children, range: range), range)
         }
         if node.type == .thematicBreak {
             guard let range = scanner.matchThematicBreak() else { return (node, nil) }
@@ -296,19 +280,6 @@ package enum SourceOffsetAnnotator {
             return (annotated(node, children: children, range: nil), nil)
         }
         return (annotated(node, children: children, range: (start, end)), (start, end))
-    }
-
-    private static func annotateText(
-        _ node: MarkdownASTNode,
-        scanner: inout Scanner
-    ) -> (node: MarkdownASTNode, range: (start: Int, end: Int)?) {
-        if let first = node.sourceSpans.first, let last = node.sourceSpans.last {
-            let range = (start: scanner.start(of: first), end: scanner.end(of: last, in: node.content))
-            scanner.cursor = max(scanner.cursor, range.end)
-            return (annotated(node, children: node.children, range: range), range)
-        }
-        guard let range = scanner.match(node.content) else { return (node, nil) }
-        return (annotated(node, children: node.children, range: range), range)
     }
 
     private static func annotated(

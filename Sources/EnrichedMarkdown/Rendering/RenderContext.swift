@@ -62,13 +62,10 @@ enum MarkdownAttribute {
     /// run (`NSValue`-wrapped `NSRange`; not a range into the rendered
     /// string). Absent when the run's text is not contiguous in the source.
     static let sourceRange = NSAttributedString.Key("EnrichedMarkdownSourceRange")
-    /// Where in the source each character of a run came from, as ``MarkdownSourceSpans``. Only
-    /// runs that a text node produced have it.
-    static let sourceSpans = NSAttributedString.Key("EnrichedMarkdownSourceSpans")
-    /// The UTF-8 offset in the source where the image, table, thematic break or code block of an
-    /// attachment opens, as an `Int`. Only parses with source spans record it, and only the fade
-    /// of appended text reads it, so copying never depends on it.
-    static let sourceOpener = NSAttributedString.Key("EnrichedMarkdownSourceOpener")
+    /// Where in the source a run came from, as a ``MarkdownSourcePosition``. Only parses with
+    /// source spans record it, and only the fade of appended text reads it, so copying never
+    /// depends on it.
+    static let sourcePosition = NSAttributedString.Key("EnrichedMarkdownSourcePosition")
     static let trailingSpacing = NSAttributedString.Key("EnrichedMarkdownTrailingSpacing")
 }
 

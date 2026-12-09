@@ -293,6 +293,44 @@ final class MarkdownSourceSlicerTests: XCTestCase {
         }
     }
 
+    func testAScrollableCodeBlockWithIndentedCodeCopiesItsFences() {
+        let source = "intro\n\n~~~\n  x\n~~~\n\nend"
+        for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
+            let rendered = MarkdownRenderer.render(source, config: config, options: options, codeBlockLayout: .scrollable)
+            let code = (rendered.string as NSString).range(of: "\u{FFFC}")
+            XCTAssertEqual(
+                MarkdownExtractor.markdown(for: code, in: rendered, sourceMarkdown: source, options: options),
+                "~~~\n  x\n~~~"
+            )
+        }
+    }
+
+    /// Copying reads source ranges, so the spans that the fade parses with must not move them.
+    func testRunsHaveTheSameSourceRangesWithAndWithoutTheFade() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "md4c-event-logs", withExtension: "json"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try XCTUnwrap(fixture["cases"] as? [[String: Any]])
+        let documents = cases.compactMap { $0["markdown"] as? String }
+            + ["intro\n\n~~~\n  x\n~~~\n\nend", "\\# not a heading", "```\ncode\n```\n", "a &amp; **&copy;**"]
+        for document in documents {
+            for layout in [MarkdownCodeBlockLayout.wrapping, .scrollable] {
+                let ranges = [MarkdownParsingOptions.commonMark, Self.fadeOptions].map { options in
+                    sourceRanges(in: MarkdownRenderer.render(document, config: config, options: options, codeBlockLayout: layout))
+                }
+                XCTAssertEqual(ranges[0], ranges[1], "\(document.debugDescription), \(layout)")
+            }
+        }
+    }
+
+    private func sourceRanges(in text: NSAttributedString) -> [[Int]] {
+        var ranges: [[Int]] = []
+        text.enumerateAttribute(MarkdownAttribute.sourceRange, in: NSRange(location: 0, length: text.length)) { value, run, _ in
+            guard let bytes = (value as? NSValue)?.rangeValue else { return }
+            ranges.append([run.location, run.length, bytes.location, bytes.length])
+        }
+        return ranges
+    }
+
     /// The rule has no source range with lone carriage returns, so its copy is rebuilt.
     func testARuleBetweenLoneCarriageReturnsCopiesOnlyTheRule() {
         let source = "intro\r\r***\r\r[r]: /example"

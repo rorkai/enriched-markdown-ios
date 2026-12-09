@@ -3,18 +3,19 @@
 // Tests/EnrichedMarkdownTests/Fixtures/md4c-event-logs.json. Md4cEventLogTests then checks that
 // core/md4c still reports exactly that, through md_parse() and through md_parse_with_openers()
 // with and without a callback, so a change to this package's md4c patch cannot change what md4c
-// reports to other callers. Record again only after an intended change to md4c, such as a sync
-// from upstream, and review the changed logs.
+// reports to other callers. The logs come from core/md4c at a commit, md4cRevision by default,
+// and the fixture names that commit. Record from a newer commit only after an intended change to
+// md4c, such as the next sync from upstream, and review the changed logs.
 //
-//   node scripts/md4c-event-logs.mjs               # record from core/md4c
-//   node scripts/md4c-event-logs.mjs --md4c <dir>  # record from md4c.c and md4c.h in <dir>
+//   node scripts/md4c-event-logs.mjs                       # record from md4cRevision
+//   node scripts/md4c-event-logs.mjs --revision <commit>   # record from core/md4c at <commit>
 //
 // Named cases keep their whole log for each flag set, so a failure shows what changed. Generated
 // cases keep one 64-bit FNV-1a hash of their logs for all flag sets, to keep the fixture small.
 // Width cases are a list item after a paragraph of 0 to 259 `z` bytes, see widthDocument().
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +23,12 @@ import { fileURLToPath } from 'node:url';
 const packageDir = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const fixture = path.join(packageDir, 'Tests/EnrichedMarkdownTests/Fixtures/md4c-event-logs.json');
 
-// CommonMark, the flags the renderer passes by default, and every extension.
-export const flagSets = [0x0, 0x90b40, 0xffff0e];
+// The commit that last synced core/md4c from the shared sources.
+export const md4cRevision = 'b5e6da71d9197842b242e4a0096d63d249bf364a';
+
+// CommonMark, the flags the renderer passes by default, the renderer's tables and task lists with
+// admonitions and without permissive autolinks, and every extension.
+export const flagSets = [0x0, 0x10f4c, 0x90b40, 0xffff0e];
 
 // md4c decides whether a list item is empty by reading the last block header in its block buffer.
 // These documents changed nesting when a patch made that header longer.
@@ -48,6 +53,7 @@ const named = [
   ],
   ['a table whose header row follows removed reference definitions', 'intro\n\n[r]: /url\n---\n|---|'],
   ['a table after a task checkbox', 'intro\n\n- [x] | new |\n  |---|'],
+  ['a table whose header row a task checkbox left empty', 'intro\n\n- [x]\n  |---|'],
   ['sibling list items', '- a\n- b'],
   ['a quote in a list item', '- a\n- > b'],
   ['adjacent fenced code blocks', '~~~\nA\n~~~\n~~~\nB\n~~~'],
@@ -99,6 +105,7 @@ const named = [
   ['a loose list', '- a\n\n- b'],
   ['entities', '&copy; &#35; &#x22; &bogus;'],
   ['autolinks', '<https://example.com> www.example.com https://x.y/z?q a@b.co'],
+  ['a www autolink', 'www.example.com'],
   ['inline HTML between words', 'a <b>bold</b> c'],
   ['HTML blocks', '<!-- c -->\n\n<?php x ?>\n\n<![CDATA[x]]>\n\n<!DOCTYPE html>\n\n<script>\nx\n</script>'],
   ['a fence with an info string', '```swift title\nlet x = 1\n```'],
@@ -201,6 +208,19 @@ export function fnv1a64(logs) {
   return hash.toString(16).padStart(16, '0');
 }
 
+export function commit(revision) {
+  return execFileSync('git', ['rev-parse', '--verify', `${revision}^{commit}`], { cwd: packageDir, encoding: 'utf8' }).trim();
+}
+
+export function md4cSources(revision, outputDir) {
+  const md4cDir = path.join(outputDir, 'md4c');
+  mkdirSync(md4cDir);
+  for (const file of ['md4c.c', 'md4c.h']) {
+    writeFileSync(path.join(md4cDir, file), execFileSync('git', ['show', `${revision}:./core/md4c/${file}`], { cwd: packageDir }));
+  }
+  return md4cDir;
+}
+
 export function buildLogger(md4cDir, outputDir) {
   const logger = path.join(outputDir, 'md4c-event-log');
   execFileSync('clang', [
@@ -235,11 +255,11 @@ export function eventLogs(logger, documents, flags) {
 }
 
 function main() {
-  const argument = process.argv.indexOf('--md4c');
-  const md4cDir = path.resolve(argument > 0 ? process.argv[argument + 1] : path.join(packageDir, 'core/md4c'));
+  const argument = process.argv.indexOf('--revision');
+  const revision = commit(argument > 0 ? process.argv[argument + 1] : md4cRevision);
   const temporary = mkdtempSync(path.join(tmpdir(), 'md4c-event-logs-'));
   try {
-    const logger = buildLogger(md4cDir, temporary);
+    const logger = buildLogger(md4cSources(revision, temporary), temporary);
     const generated = generatedDocuments();
     const widths = widthDocuments();
     const namedLogs = flagSets.map((flags) => eventLogs(logger, named.map(([, markdown]) => markdown), flags));
@@ -247,6 +267,7 @@ function main() {
     const widthLogs = flagSets.map((flags) => eventLogs(logger, widths, flags));
     const hash = (logs, index) => fnv1a64(logs.map((set) => set[index]));
     const result = {
+      md4cRevision: revision,
       flags: flagSets,
       cases: named.map(([name, markdown], index) => ({
         name,
@@ -264,7 +285,7 @@ function main() {
       .replace(/\[\n\s*("(?:[^"\\]|\\.)*"),\n\s*("[0-9a-f]{16}")\n\s*\]/g, '[$1, $2]');
     writeFileSync(fixture, json + '\n');
     console.log(
-      `Recorded ${named.length} named, ${generated.length} generated and ${widths.length} width documents from ${md4cDir}.`
+      `Recorded ${named.length} named, ${generated.length} generated and ${widths.length} width documents from ${revision}.`
     );
   } finally {
     rmSync(temporary, { recursive: true, force: true });

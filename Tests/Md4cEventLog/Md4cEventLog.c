@@ -7,10 +7,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-// md_parse() copies sizeof(MD_PARSER) bytes from the caller, so a field added after `syntax`
-// would be read from memory that callers built against upstream md4c never filled.
-_Static_assert(sizeof(MD_PARSER) == offsetof(MD_PARSER, syntax) + sizeof(void (*)(void)),
-               "MD_PARSER must keep the upstream md4c layout");
+// Callers built against upstream md4c pass an MD_PARSER with this layout, version 0 of its ABI.
+typedef struct {
+    unsigned abi_version;
+    unsigned flags;
+    int (*enter_block)(MD_BLOCKTYPE, void *, void *);
+    int (*leave_block)(MD_BLOCKTYPE, void *, void *);
+    int (*enter_span)(MD_SPANTYPE, void *, void *);
+    int (*leave_span)(MD_SPANTYPE, void *, void *);
+    int (*text)(MD_TEXTTYPE, const MD_CHAR *, MD_SIZE, void *);
+    void (*debug_log)(const char *, void *);
+    void (*syntax)(void);
+} UpstreamParser;
+
+#define SAME_LAYOUT(field)                                                                         \
+    _Static_assert(offsetof(MD_PARSER, field) == offsetof(UpstreamParser, field) &&               \
+                       sizeof(((MD_PARSER *)0)->field) == sizeof(((UpstreamParser *)0)->field),    \
+                   "MD_PARSER." #field " must stay where upstream md4c has it")
+SAME_LAYOUT(abi_version);
+SAME_LAYOUT(flags);
+SAME_LAYOUT(enter_block);
+SAME_LAYOUT(leave_block);
+SAME_LAYOUT(enter_span);
+SAME_LAYOUT(leave_span);
+SAME_LAYOUT(text);
+SAME_LAYOUT(debug_log);
+SAME_LAYOUT(syntax);
+_Static_assert(sizeof(MD_PARSER) == sizeof(UpstreamParser), "MD_PARSER must keep the size upstream md4c gives it");
 
 typedef struct {
     char *text;
