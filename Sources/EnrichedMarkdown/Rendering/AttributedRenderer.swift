@@ -41,9 +41,8 @@ final class AttributedRenderer {
         }
         let output = NSMutableAttributedString()
 
-        let paragraphFont = config.paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)
         let paragraphColor = config.paragraph.foregroundColor ?? UIColor.label
-        context.setBlockStyle(font: paragraphFont, color: paragraphColor)
+        context.setBlockStyle(fonts: config.paragraphFonts, color: paragraphColor)
 
         for child in root.children {
             // A synthetic paragraph gives bare plugin block nodes their

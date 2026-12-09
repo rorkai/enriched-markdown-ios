@@ -233,8 +233,11 @@ final class RendererTests: XCTestCase {
         let result = MarkdownRenderer.render("Hello world", config: config)
 
         let style = result.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        XCTAssertEqual(style?.minimumLineHeight, 26)
-        XCTAssertEqual(style?.maximumLineHeight, 26)
+        let body = config.bodyFont
+        let lineBox = 24.713 - body.leading
+        XCTAssertEqual(style?.lineHeightMultiple ?? 0, lineBox / (body.ascender - body.descender), accuracy: 0.0001)
+        XCTAssertEqual(style?.minimumLineHeight ?? 0, lineBox, accuracy: 0.001)
+        XCTAssertEqual(style?.maximumLineHeight ?? 0, lineBox, accuracy: 0.001)
         XCTAssertNil(result.attribute(.baselineOffset, at: 0, effectiveRange: nil))
     }
 

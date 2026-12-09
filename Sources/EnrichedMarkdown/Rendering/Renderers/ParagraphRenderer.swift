@@ -1,8 +1,13 @@
 import UIKit
 
 final class ParagraphRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var lineHeight = config.themeLineHeight(of: \.paragraph)
+    private lazy var fonts = config.paragraphFonts
+    /// The layout for the block fonts of the last paragraph, because most paragraphs of a
+    /// render share their block's fonts.
+    private var lastLayout: (fonts: BlockFonts, layout: LineHeightLayout?)?
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -14,10 +19,10 @@ final class ParagraphRenderer: NodeRenderer {
         let paragraphStyle = config.paragraph
 
         if isTopLevel {
-            let font = paragraphStyle.font ?? UIFont.preferredFont(forTextStyle: .body)
             let color = paragraphStyle.foregroundColor ?? UIColor.label
-            context.setBlockStyle(font: font, color: color)
+            context.setBlockStyle(fonts: fonts, color: color)
         }
+        let blockFonts = context.getBlockStyle()?.fonts ?? fonts
 
         let start = output.length
         let shouldApplyMargin = context.currentBlockType == .none || context.currentBlockType == .paragraph
@@ -58,8 +63,8 @@ final class ParagraphRenderer: NodeRenderer {
 
         let range = NSRange(location: start, length: output.length - start)
 
-        if !isBlockImage, let lineHeight = paragraphStyle.lineHeight {
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, lineHeight: lineHeight)
+        if !isBlockImage, let layout = layout(for: blockFonts) {
+            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, layout: layout)
         }
 
         if let alignment = paragraphStyle.textAlignment {
@@ -82,5 +87,15 @@ final class ParagraphRenderer: NodeRenderer {
                 marginBottom: marginBottom
             )
         }
+    }
+
+    private func layout(for blockFonts: BlockFonts) -> LineHeightLayout? {
+        guard let lineHeight else { return nil }
+        if let lastLayout, lastLayout.fonts.font === blockFonts.font, lastLayout.fonts.standardFont === blockFonts.standardFont {
+            return lastLayout.layout
+        }
+        let layout = lineHeight.layout(for: blockFonts)
+        lastLayout = (blockFonts, layout)
+        return layout
     }
 }

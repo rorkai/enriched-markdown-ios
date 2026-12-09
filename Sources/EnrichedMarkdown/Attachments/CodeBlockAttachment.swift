@@ -2,14 +2,15 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct CodeBlockAttachmentStyle: Equatable {
-    var font: UIFont = .monospacedSystemFont(ofSize: 14, weight: .regular)
+    var font = Self.defaultFont
     var textColor: UIColor = .label
     var backgroundColor: UIColor
     var borderColor: UIColor
     var borderWidth: CGFloat
     var cornerRadius: CGFloat
     var padding: CGFloat
-    var lineHeight: CGFloat = 0
+    /// How the theme sets the lines, or nil to leave them to the font.
+    var lineLayout: LineHeightLayout?
     var marginTop: CGFloat = 0
     var marginBottom: CGFloat = 0
     var headerForegroundColor: UIColor?
@@ -30,10 +31,19 @@ struct CodeBlockAttachmentStyle: Equatable {
         let style = config.codeBlock
         if let value = style.font { font = value }
         if let value = style.foregroundColor { textColor = value }
-        if let value = style.lineHeight { lineHeight = value }
+        lineLayout = config.codeBlockLayout
         if let value = style.marginTop { marginTop = value }
         if let value = style.marginBottom { marginBottom = value }
         headerForegroundColor = style.headerForegroundColor
+    }
+
+    /// The theme's height for a line of the block's font, or 0 if the theme gives none.
+    var lineHeight: CGFloat {
+        lineLayout?.minimum ?? 0
+    }
+
+    static var defaultFont: UIFont {
+        .monospacedSystemFont(ofSize: 14, weight: .regular)
     }
 
     var headerFont: UIFont {
@@ -166,12 +176,8 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
             .foregroundColor: style.textColor,
             .paragraphStyle: paragraphStyle
         ])
-        if style.lineHeight > 0 {
-            ParagraphStyleHelpers.applyLineHeight(
-                to: output,
-                range: NSRange(location: 0, length: output.length),
-                lineHeight: style.lineHeight
-            )
+        if let layout = style.lineLayout {
+            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: NSRange(location: 0, length: output.length), layout: layout)
         }
         return output
     }

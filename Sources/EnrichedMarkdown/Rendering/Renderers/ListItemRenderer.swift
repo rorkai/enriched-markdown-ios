@@ -1,8 +1,9 @@
 import UIKit
 
 final class ListItemRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var lineHeight = config.themeLineHeight(of: \.list)?.layout(for: config.listFonts)
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -36,7 +37,6 @@ final class ListItemRenderer: NodeRenderer {
         let marginLeading = config.list.marginLeading ?? 24
         let blockquoteIndent = CGFloat(context.blockquoteDepth) * blockquoteLevelSpacing()
         let totalIndent = blockquoteIndent + baseMarkerWidth + gapWidth + (CGFloat(nestingLevel) * marginLeading)
-        let lineHeight = config.list.lineHeight ?? 0
 
         let metadata: [NSAttributedString.Key: Any] = [
             MarkdownAttribute.listDepth: nestingLevel,
@@ -140,7 +140,7 @@ final class ListItemRenderer: NodeRenderer {
         nestingLevel: Int,
         metadata: [NSAttributedString.Key: Any],
         totalIndent: CGFloat,
-        lineHeight: CGFloat
+        lineHeight: LineHeightLayout?
     ) {
         let string = output.string as NSString
         var location = itemRange.location
@@ -164,9 +164,16 @@ final class ListItemRenderer: NodeRenderer {
             style.firstLineHeadIndent = totalIndent
             style.headIndent = totalIndent
 
-            if lineHeight > 0 {
-                style.minimumLineHeight = lineHeight
-                style.maximumLineHeight = lineHeight
+            let existing = output.attributes(at: applyRange.location, effectiveRange: nil)
+            if ParagraphStyleHelpers.keepsItsOwnLineHeight(existing) {
+                if let own = existing[.paragraphStyle] as? NSParagraphStyle {
+                    style.lineSpacing = own.lineSpacing
+                    style.lineHeightMultiple = own.lineHeightMultiple
+                    style.minimumLineHeight = own.minimumLineHeight
+                    style.maximumLineHeight = own.maximumLineHeight
+                }
+            } else if let lineHeight {
+                ParagraphStyleHelpers.setLineHeight(of: style, as: lineHeight, for: output, in: applyRange)
             }
 
             var attributes = metadata

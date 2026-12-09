@@ -1,7 +1,7 @@
 import UIKit
 
 final class UnderlineRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {

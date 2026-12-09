@@ -1,7 +1,7 @@
 import UIKit
 
 final class CodeBlockRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private let plugins: [any MarkdownRenderPlugin]
     private let layout: MarkdownCodeBlockLayout
@@ -74,12 +74,11 @@ final class CodeBlockRenderer: NodeRenderer {
 
     private func renderWrapping(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
         let blockStyle = config.codeBlock
-        let font = blockStyle.font ?? UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let fonts = config.blockFonts { $0.codeBlock.font ?? CodeBlockAttachmentStyle.defaultFont }
         let color = blockStyle.foregroundColor ?? UIColor.label
-        context.setBlockStyle(font: font, color: color, blockType: .codeBlock)
+        context.setBlockStyle(fonts: fonts, color: color, blockType: .codeBlock)
 
         let padding = blockStyle.padding ?? 0
-        let lineHeight = blockStyle.lineHeight ?? 0
         let marginTop = blockStyle.marginTop ?? 0
         let marginBottom = blockStyle.marginBottom ?? 0
 
@@ -111,7 +110,7 @@ final class CodeBlockRenderer: NodeRenderer {
         guard output.length > contentStart else { return }
 
         let contentRange = NSRange(location: contentStart, length: output.length - contentStart)
-        let codeFont = blockStyle.font ?? UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let codeFont = fonts.font
 
         if let codeColor = blockStyle.foregroundColor {
             output.addAttributes(
@@ -130,8 +129,8 @@ final class CodeBlockRenderer: NodeRenderer {
         baseStyle.tailIndent = -padding
         output.addAttribute(.paragraphStyle, value: baseStyle, range: contentRange)
 
-        if lineHeight > 0 {
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: contentRange, lineHeight: lineHeight)
+        if let layout = config.themeLineHeight(of: \.codeBlock)?.layout(for: fonts) {
+            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: contentRange, layout: layout)
         }
 
         if padding > 0 {

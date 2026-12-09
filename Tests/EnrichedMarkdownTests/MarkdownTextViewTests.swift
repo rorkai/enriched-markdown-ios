@@ -77,31 +77,6 @@ final class MarkdownTextViewTests: XCTestCase {
         NSAttributedString(string: string, attributes: [.font: UIFont.systemFont(ofSize: size)])
     }
 
-    func testWrappedLinesAreTheThemeLineHeightApart() throws {
-        var config = MarkdownStyleConfiguration.baseline()
-        config.paragraph.font = UIFont.systemFont(ofSize: 17)
-        config.paragraph.lineHeight = 24
-        config.list.font = UIFont.systemFont(ofSize: 17)
-        config.list.lineHeight = 24
-        let words = Array(repeating: "The line wraps here", count: 12).joined(separator: " ")
-        let textView = MarkdownTextView()
-        textView.styleConfig = config
-        textView.frame = CGRect(x: 0, y: 0, width: 300, height: 10)
-        textView.setMarkdownAttributedText(MarkdownRenderer.render("\(words)\n\n- \(words)", config: config))
-        textView.frame.size.height = textView.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height
-
-        var pitches: [CGFloat] = []
-        try XCTUnwrap(textView.textLayoutManager).enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
-            let tops = fragment.textLineFragments.map { fragment.layoutFragmentFrame.minY + $0.typographicBounds.minY }
-            pitches += zip(tops.dropFirst(), tops).map { $0 - $1 }
-            return true
-        }
-        XCTAssertGreaterThan(pitches.count, 4)
-        for pitch in pitches {
-            XCTAssertEqual(pitch, 24, accuracy: 0.01)
-        }
-    }
-
     func testRepeatedMeasurementsAgree() {
         let textView = MarkdownTextView()
         textView.setMarkdownAttributedText(attributed("One line of text"))

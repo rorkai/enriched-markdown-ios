@@ -12,6 +12,13 @@ extension MarkdownStyleConfiguration {
         for layer in layers {
             layer.apply(to: &config, traitCollection: traitCollection)
         }
+        if traitCollection.preferredContentSizeCategory != .large {
+            let standardTraits = UITraitCollection(traitsFrom: [
+                traitCollection,
+                UITraitCollection(preferredContentSizeCategory: .large)
+            ])
+            config.recordDefaultSize(from: resolve(layers: layers, traitCollection: standardTraits))
+        }
         return config
     }
 
