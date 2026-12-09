@@ -658,10 +658,8 @@ final class CodeBlockAttachmentTests: XCTestCase {
             .applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
     }
 
-    /// How differently the pane and the unclipped text cover `area`, as a
-    /// share of the text's pixels. Each pixel row counts its ink in sixteen
-    /// columns, so a line in the wrong place counts even when the row it
-    /// lands on has as much ink.
+    /// The share of the unclipped text's inked pixels in `area` that the pane
+    /// shows differently, as `Bitmap.difference(from:)` counts them.
     private func paneDifference(
         of attachment: CodeBlockAttachment,
         in scrollView: UIScrollView,
@@ -681,21 +679,7 @@ final class CodeBlockAttachmentTests: XCTestCase {
                 reference.draw(in: context, from: area.minY - origin.y - 100, to: area.maxY - origin.y + 100)
             })
         else { return 1 }
-        var difference = 0
-        var ink = 0
-        for row in 0..<drawn.height {
-            var columns = [Int](repeating: 0, count: 16)
-            for column in 0..<drawn.width {
-                let bin = column * 16 / drawn.width
-                if shown.alpha(column, row) > 0 { columns[bin] += 1 }
-                if drawn.alpha(column, row) > 0 {
-                    columns[bin] -= 1
-                    ink += 1
-                }
-            }
-            difference += columns.reduce(0) { $0 + abs($1) }
-        }
-        return Double(difference) / Double(max(ink, 1))
+        return shown.difference(from: drawn)
     }
 
     private func displayAll(_ layer: CALayer) {
@@ -716,6 +700,10 @@ final class CodeBlockAttachmentTests: XCTestCase {
             contentStorage.addTextLayoutManager(layoutManager)
             contentStorage.attributedString = code
             layoutManager.ensureLayout(for: layoutManager.documentRange)
+        }
+
+        var height: CGFloat {
+            layoutManager.usageBoundsForTextContainer.height
         }
 
         /// Draws the lines between `minY` and `maxY` of the code in a context whose origin is the code's top left.
@@ -758,6 +746,46 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
         func alpha(_ column: Int, _ row: Int) -> UInt8 {
             pixels[(row * width + column) * 4 + 3]
+        }
+
+        /// The share of the reference's inked pixels at which the two bitmaps
+        /// differ, or 1 when the reference has no ink. A pixel matches when the
+        /// other bitmap has a pixel within one pixel of it whose red, green,
+        /// blue and alpha are each within `tolerance`, which allows for
+        /// antialiasing. A glyph that moves by more than a pixel, or changes
+        /// color, does not match.
+        func difference(from reference: Bitmap, tolerance: Int = 48) -> Double {
+            precondition(width == reference.width && height == reference.height)
+            var differing = 0
+            var ink = 0
+            for row in 0..<height {
+                for column in 0..<width {
+                    let offset = (row * width + column) * 4
+                    let shownAlpha = pixels[offset + 3]
+                    let drawnAlpha = reference.pixels[offset + 3]
+                    if drawnAlpha > 0 { ink += 1 }
+                    guard shownAlpha > 0 || drawnAlpha > 0 else { continue }
+                    let isEqual = (0..<4).allSatisfy { pixels[offset + $0] == reference.pixels[offset + $0] }
+                    guard !isEqual else { continue }
+                    if !reference.hasPixel(near: column, row, like: self, at: offset, tolerance: tolerance)
+                        || !hasPixel(near: column, row, like: reference, at: offset, tolerance: tolerance) {
+                        differing += 1
+                    }
+                }
+            }
+            return ink > 0 ? Double(differing) / Double(ink) : 1
+        }
+
+        private func hasPixel(near column: Int, _ row: Int, like other: Bitmap, at offset: Int, tolerance: Int) -> Bool {
+            for neighborRow in max(row - 1, 0)...min(row + 1, height - 1) {
+                for neighborColumn in max(column - 1, 0)...min(column + 1, width - 1) {
+                    let neighbor = (neighborRow * width + neighborColumn) * 4
+                    if (0..<4).allSatisfy({ abs(Int(pixels[neighbor + $0]) - Int(other.pixels[offset + $0])) <= tolerance }) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         /// The red, green and blue of the first fully opaque pixel.
@@ -857,6 +885,111 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertLessThan(worst, 0.02)
     }
 
+    /// Thousands of lines below a long Hebrew line used to make the block
+    /// shape the Hebrew line as left-to-right text and draw its pieces in
+    /// the wrong order.
+    func testRightToLeftLineKeepsItsOrderAboveThousandsOfLines() throws {
+        let letters = Array("\u{05D0}\u{05D1}\u{05D2}\u{05D3}\u{05D4}\u{05D5}\u{05D6}\u{05D7}\u{05D8}\u{05D9}\u{05DB}")
+        let hebrew = String((0..<685).map { $0 % 6 == 5 ? " " : letters[($0 * 7 + $0 / 11) % letters.count] })
+        let code = hebrew + "\n" + Array(repeating: "let value = 1", count: 1600).joined(separator: "\n")
+        let rendered = render("```\n\(code)\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let (textView, _) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        let visible = try visiblePart(of: pane)
+        let firstLines = CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: 60)
+        XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: firstLines, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
+    /// Times New Roman has leading, which TextKit adds below each line after
+    /// the line height limits apply.
+    func testLinesOfAFontWithLeadingSitWhereTextKitPutsThem() throws {
+        let font = try XCTUnwrap(UIFont(name: "TimesNewRomanPSMT", size: 18))
+        XCTAssertGreaterThan(font.leading, 0)
+        config.codeBlock.font = font
+        config.codeBlock.lineHeight = 20
+        let rendered = render("```\n\(Array(repeating: "Agx|", count: 12).joined(separator: "\n"))\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let reference = ReferenceText(attachment.attributedCode)
+        XCTAssertEqual(attachment.lines.size.height, reference.height, accuracy: 0.01)
+        let (textView, _) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        XCTAssertLessThan(try paneDifference(of: attachment, in: pane, within: visiblePart(of: pane), reference: reference), 0.02)
+    }
+
+    func testTextAfterATabPastAPieceCutStaysInPlace() throws {
+        config.codeBlock.font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 14))
+        let rendered = render("```\n\(String(repeating: "x", count: 270)) \tXYZ\tABC\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let (textView, _) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        pane.contentOffset.x = pane.contentSize.width - pane.bounds.width
+        let visible = try visiblePart(of: pane)
+        XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: visible, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
+    /// A cut between a capital and its accent used to draw the accent on its
+    /// own, at the height of a lowercase letter's accent.
+    func testCombiningMarksNearAPieceCutDrawAsTextKitDrawsThem() throws {
+        config.codeBlock.font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 14))
+        let line = String(repeating: "a", count: 319) + "Q\u{0301}" + String(repeating: "a", count: 40)
+        let rendered = render("```\n\(line)\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let markX = CTLineGetOffsetForStringIndex(CTLineCreateWithAttributedString(attachment.attributedCode), 319, nil)
+        let (textView, _) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        pane.contentOffset.x = markX - 100
+        let visible = try visiblePart(of: pane)
+        let around = CGRect(x: expectedCodeOrigin(of: attachment).x + markX - 12, y: visible.minY, width: 40, height: 50)
+        XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: around, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
+    /// Twenty-two stacked accents paint more than a line above their own
+    /// line, so a tile that ends above the line still shows them.
+    func testStackedMarksPaintIntoATileThatEndsAboveTheirLine() throws {
+        let code = Array(repeating: " ", count: 30).joined(separator: "\n") + "\na" + String(repeating: "\u{0301}", count: 22)
+        let attachment = try XCTUnwrap(attachments(in: render("```\n\(code)\n```")).first)
+        let lineHeight = attachment.lines.size.height / 31
+        let top = lineHeight * 30
+        let reference = ReferenceText(attachment.attributedCode)
+        let marks = inkBounds(size: CGSize(width: 200, height: top + lineHeight), scale: 2) { context in
+            reference.draw(in: context, from: 0, to: top + lineHeight)
+        }
+        XCTAssertLessThan(marks.minY, top - lineHeight * 2)
+        let band = attachment.lines.paintedArea(from: marks.minY, to: marks.minY + 4)
+        XCTAssertEqual(band.lines, [30])
+        XCTAssertLessThanOrEqual(band.bounds.minY, marks.minY)
+    }
+
+    func testParagraphSeparatorAtTheEndKeepsAnEmptyLastLine() throws {
+        config.codeBlock.lineHeight = 20
+        let style = try XCTUnwrap(attachments(in: render(python)).first).style
+        for code in ["a\u{2029}", "a\n", "a\r\n", "a\u{2028}"] {
+            let attributedCode = CodeBlockAttachment.attributedCode(code, style: style)
+            let height = CodeBlockLines(attributedCode: attributedCode).size.height
+            XCTAssertEqual(height, ReferenceText(attributedCode).height, accuracy: 0.01, code.debugDescription)
+            XCTAssertEqual(height, 40, accuracy: 0.01, code.debugDescription)
+        }
+    }
+
+    /// The comparison that the pixel tests use must count text that moved by
+    /// a few points or changed color.
+    func testPixelDifferenceCountsMovedAndRecoloredText() throws {
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 14))
+        func text(movedBy offset: CGFloat, color: UIColor) throws -> Bitmap {
+            let line = NSAttributedString(string: "let value = 42 // note", attributes: [.font: font, .foregroundColor: color])
+            return try XCTUnwrap(Bitmap(size: CGSize(width: 390, height: 30), scale: 2) { _ in
+                line.draw(at: CGPoint(x: 10 + offset, y: 5))
+            })
+        }
+        let original = try text(movedBy: 0, color: .black)
+        XCTAssertEqual(try text(movedBy: 0, color: .black).difference(from: original), 0)
+        XCTAssertGreaterThan(try text(movedBy: 3, color: .black).difference(from: original), 0.3)
+        XCTAssertGreaterThan(try text(movedBy: 0, color: .red).difference(from: original), 0.5)
+        let empty = try XCTUnwrap(Bitmap(size: CGSize(width: 10, height: 10), scale: 1) { _ in })
+        XCTAssertEqual(empty.difference(from: empty), 1)
+    }
+
     func testCodeRepaintsWhenTheAppearanceChanges() throws {
         config.codeBlock.foregroundColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
         let textView = laidOutTextView(showing: render(python))
@@ -879,18 +1012,54 @@ final class CodeBlockAttachmentTests: XCTestCase {
     func testRenderingAtALargerTextSizeShowsTheLargerCode() throws {
         let textView = laidOutTextView(showing: render(python))
         let smaller = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        let smallerInk = try paneInk(of: smaller)
         config.codeBlock.font = .monospacedSystemFont(ofSize: 26, weight: .regular)
-        let rendered = render(python)
+        let larger = try rerender(python, in: textView)
+
+        XCTAssertFalse(larger.view === smaller)
+        XCTAssertEqual(larger.attachment.style.font.pointSize, 26)
+        XCTAssertEqual((larger.attachment.attributedCode.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.pointSize, 26)
+        XCTAssertGreaterThan(try paneInk(of: larger.view).height, smallerInk.height * 1.5)
+        assertPaneShowsTheText(of: larger.attachment, in: try XCTUnwrap(larger.view.firstSubview(of: UIScrollView.self)))
+    }
+
+    func testALargerContentSizeCategoryShowsTheLargerCode() throws {
+        config = .baseline(traitCollection: UITraitCollection(preferredContentSizeCategory: .large))
+        let textView = laidOutTextView(showing: render(python))
+        let smaller = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        let smallerSize = try XCTUnwrap(attachments(in: render(python)).first).style.font.pointSize
+        let smallerInk = try paneInk(of: smaller)
+        config = .baseline(traitCollection: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge))
+        let larger = try rerender(python, in: textView)
+
+        XCTAssertGreaterThan(larger.attachment.style.font.pointSize, smallerSize * 1.5)
+        XCTAssertGreaterThan(try paneInk(of: larger.view).height, smallerInk.height * 1.5)
+        assertPaneShowsTheText(of: larger.attachment, in: try XCTUnwrap(larger.view.firstSubview(of: UIScrollView.self)))
+    }
+
+    /// Renders `markdown` with the current configuration into a text view that shows a block already.
+    private func rerender(
+        _ markdown: String,
+        in textView: MarkdownTextView
+    ) throws -> (view: CodeBlockAttachmentView, attachment: CodeBlockAttachment) {
+        let rendered = render(markdown)
         textView.styleConfig = config
         textView.setMarkdownAttributedText(rendered)
         textView.frame.size.height = textView.sizeThatFits(CGSize(width: 380, height: CGFloat.greatestFiniteMagnitude)).height
         textView.layoutIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        return (try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)), try XCTUnwrap(attachments(in: rendered).first))
+    }
 
-        let attachment = try XCTUnwrap(attachments(in: rendered).first)
-        let larger = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
-        XCTAssertFalse(larger === smaller)
-        assertPaneShowsTheText(of: attachment, in: try XCTUnwrap(larger.firstSubview(of: UIScrollView.self)))
+    /// The ink of the code that a block's pane shows, in the pane's coordinates.
+    private func paneInk(of view: CodeBlockAttachmentView) throws -> CGRect {
+        let pane = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+        displayAll(pane.layer)
+        let visible = try visiblePart(of: pane)
+        return inkBounds(size: visible.size, scale: pane.traitCollection.displayScale) { context in
+            context.translateBy(x: -visible.minX, y: -visible.minY)
+            pane.layer.render(in: context)
+        }
     }
 
     func testScrollOffsetSurvivesARerender() throws {
