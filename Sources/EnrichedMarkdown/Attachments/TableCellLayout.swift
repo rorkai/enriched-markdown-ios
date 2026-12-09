@@ -24,29 +24,22 @@ final class TableCellLayout {
         layoutManager.ensureLayout(for: layoutManager.documentRange)
     }
 
-    /// The link of the character whose glyph is drawn within 4 points of `point`, if there is one.
-    /// The point is relative to the top left corner of the text.
+    /// The link whose text is drawn nearest to `point`, if it is drawn within 4 points of it. The
+    /// point is relative to the top left corner of the text.
     func link(near point: CGPoint) -> URL? {
-        guard let fragment = layoutManager.textLayoutFragment(for: point) else { return nil }
-        let paragraph = contentStorage.offset(from: contentStorage.documentRange.location, to: fragment.rangeInElement.location)
-        let frame = fragment.layoutFragmentFrame
-        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-        let lines = fragment.textLineFragments
-        guard let line = lines.first(where: { local.y < $0.typographicBounds.maxY }) ?? lines.last else { return nil }
-        let caret = line.characterIndex(for: CGPoint(
-            x: local.x - line.typographicBounds.minX,
-            y: local.y - line.typographicBounds.minY
-        ))
-        let glyphs = [caret - 1, caret]
-            .filter { NSLocationInRange($0, line.characterRange) }
-            .compactMap { index in rect(of: paragraph + index).map { (index: paragraph + index, rect: $0) } }
-        guard let nearest = glyphs.min(by: { distance(from: point, to: $0.rect) < distance(from: point, to: $1.rect) }),
-              nearest.rect.insetBy(dx: -4, dy: -4).contains(point),
-              nearest.index < text.length
-        else { return nil }
-        let value = text.attribute(.link, at: nearest.index, effectiveRange: nil)
-        if let url = value as? URL { return url }
-        if let string = value as? String { return URL(string: string) }
+        var nearest: (distance: CGFloat, value: Any)?
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let value, let segments = textRange(for: range) else { return }
+            layoutManager.enumerateTextSegments(in: segments, type: .standard, options: .rangeNotRequired) { _, segment, _, _ in
+                let distance = distance(from: point, to: segment)
+                if segment.insetBy(dx: -4, dy: -4).contains(point), distance < nearest?.distance ?? .infinity {
+                    nearest = (distance, value)
+                }
+                return true
+            }
+        }
+        if let url = nearest?.value as? URL { return url }
+        if let string = nearest?.value as? String { return URL(string: string) }
         return nil
     }
 
@@ -84,17 +77,11 @@ final class TableCellLayout {
         return AppendedTextFade.area(from: offset, in: layoutManager, within: canvas)
     }
 
-    private func rect(of index: Int) -> CGRect? {
-        guard let start = contentStorage.location(contentStorage.documentRange.location, offsetBy: index),
-              let end = contentStorage.location(start, offsetBy: 1),
-              let range = NSTextRange(location: start, end: end)
+    private func textRange(for range: NSRange) -> NSTextRange? {
+        guard let start = contentStorage.location(contentStorage.documentRange.location, offsetBy: range.location),
+              let end = contentStorage.location(start, offsetBy: range.length)
         else { return nil }
-        var union = CGRect.null
-        layoutManager.enumerateTextSegments(in: range, type: .standard, options: .rangeNotRequired) { _, segment, _, _ in
-            union = union.union(segment)
-            return true
-        }
-        return union.isNull ? nil : union
+        return NSTextRange(location: start, end: end)
     }
 
     private func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {

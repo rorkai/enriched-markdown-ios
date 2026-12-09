@@ -420,7 +420,8 @@ final class AppendedTextFade {
     /// edge between old and new text, because no mask can then hide only the new ones.
     ///
     /// On a line that also holds older text only the new glyphs and the space after them are
-    /// covered. Below that line everything is, so new list markers and attachments fade too.
+    /// covered, down to the next line or the canvas's bottom, so that marks below the new letters
+    /// fade with them. Below that line everything is, so new list markers and attachments fade too.
     static func area(from location: Int, in layoutManager: NSTextLayoutManager, within canvas: CGRect) -> [CGRect]? {
         guard let contentManager = layoutManager.textContentManager,
               let start = contentManager.location(contentManager.documentRange.location, offsetBy: location),
@@ -466,6 +467,8 @@ final class AppendedTextFade {
             }
         }
         guard Self.inkStaysApart(across: edges) else { return nil }
+        let below = top ?? canvas.maxY
+        rects = rects.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: max($0.height, below - $0.minY)) }
         if let top {
             rects.append(CGRect(x: canvas.minX, y: top, width: canvas.width, height: canvas.maxY - top))
         }

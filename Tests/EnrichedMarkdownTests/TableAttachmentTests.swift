@@ -103,18 +103,19 @@ final class TableAttachmentTests: XCTestCase {
         config.link.underline = false
         let chinese = String(repeating: "中文", count: 24)
         let markdown = """
-        | Head | Other |
-        |---|--:|
-        | ![Chart](https://example.invalid/chart.png) | x |
-        | | |
-        | 😀 | y |
-        | \(chinese) | z |
-        | [link](https://example.org) | w |
-        | مرحبا بالعالم | v |
-        | [مرحبا](https://example.org/ar) | t |
-        | ตอนนี้ฉันกำลังเรียนรู้ | u |
+        | Head | Other | Mid |
+        |---|--:|:-:|
+        | ![Chart](https://example.invalid/chart.png) | x | [A](https://example.org/a)[B](https://example.org/b) |
+        | | | |
+        | 😀 | y | [😀](https://example.org/smile) |
+        | \(chinese) | z | [👩🏽‍💻](https://example.org/coder) |
+        | [link](https://example.org) | [w](https://example.org/w) | x |
+        | مرحبا بالعالم | v | |
+        | [مرحبا](https://example.org/ar) | t | |
+        | ตอนนี้ฉันกำลังเรียนรู้ | ภาษา[ไทย](https://example.org/th) | |
+        | မြန်မာ[စာ](https://example.org/my) | नमस्ते [दुनिया](https://example.org/hi) | |
+        | བོད[ཡིག](https://example.org/bo) | | |
         """
-        let drawing: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         for recordsSourceSpans in [false, true] {
             var options = MarkdownParsingOptions.commonMark
             options.sourceSpans = recordsSourceSpans
@@ -124,73 +125,108 @@ final class TableAttachmentTests: XCTestCase {
                 found = found ?? value as? TableAttachment
             }
             let table = try XCTUnwrap(found)
-            let layout = table.layout
-            let style = table.style
-            let textRects = table.model.rows.indices.map { row in
-                var left: CGFloat = 0
-                return layout.columnWidths.map { width in
-                    defer { left += width }
-                    return CGRect(
-                        x: left + style.cellPaddingHorizontal,
-                        y: layout.rowOrigins[row] + style.cellPaddingVertical,
-                        width: width - style.cellPaddingHorizontal * 2,
-                        height: layout.rowHeights[row] - style.cellPaddingVertical * 2
-                    )
-                }
-            }
+            let label = "with source spans \(recordsSourceSpans)"
 
             for (row, cells) in table.model.rows.enumerated() {
                 let heights = cells.enumerated().map { column, cell in
-                    let size = CGSize(width: textRects[row][column].width, height: .greatestFiniteMagnitude)
-                    return ceil(cell.attributedText.boundingRect(with: size, options: drawing, context: nil).height)
+                    let size = CGSize(width: Self.textRect(row: row, column: column, in: table).width, height: .greatestFiniteMagnitude)
+                    return ceil(cell.attributedText.boundingRect(with: size, options: Self.drawing, context: nil).height)
                 }
-                XCTAssertEqual(
-                    layout.rowHeights[row],
-                    (heights.max() ?? 0) + style.cellPaddingVertical * 2,
-                    "row \(row) with source spans \(recordsSourceSpans)"
-                )
+                XCTAssertEqual(table.layout.rowHeights[row], (heights.max() ?? 0) + table.style.cellPaddingVertical * 2, "row \(row) \(label)")
             }
 
             let grid = TableGridView(attachment: table)
-            grid.frame = CGRect(x: 0, y: 0, width: layout.totalWidth, height: layout.totalHeight)
+            grid.frame = CGRect(x: 0, y: 0, width: table.layout.totalWidth, height: table.layout.totalHeight)
             grid.layoutIfNeeded()
-            let drawn = Self.pixels(of: grid.bounds.size) { grid.cellTextView.draw(grid.bounds) }
-            let expected = Self.pixels(of: grid.bounds.size) {
-                for (row, cells) in table.model.rows.enumerated() {
-                    for (column, cell) in cells.enumerated() {
-                        cell.attributedText.draw(with: textRects[row][column], options: drawing, context: nil)
-                    }
-                }
-            }
-            let bytesPerRow = Int(ceil(grid.bounds.width)) * 2 * 4
+            assertCellsDrawAsStringDrawingDoes(in: grid, of: table, label)
+            assertLinksOpenWhereTheirTextIsDrawn(in: grid, of: table, label)
+        }
+    }
+
+    private static let drawing: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+    private static func textRect(row: Int, column: Int, in table: TableAttachment) -> CGRect {
+        let style = table.style
+        return CGRect(
+            x: table.layout.columnWidths[..<column].reduce(0, +) + style.cellPaddingHorizontal,
+            y: table.layout.rowOrigins[row] + style.cellPaddingVertical,
+            width: table.layout.columnWidths[column] - style.cellPaddingHorizontal * 2,
+            height: table.layout.rowHeights[row] - style.cellPaddingVertical * 2
+        )
+    }
+
+    private func assertCellsDrawAsStringDrawingDoes(in grid: TableGridView, of table: TableAttachment, _ label: String) {
+        let drawn = Self.pixels(of: grid.bounds.size) { grid.cellTextView.draw(grid.bounds) }
+        let expected = Self.pixels(of: grid.bounds.size) {
             for (row, cells) in table.model.rows.enumerated() {
-                for column in cells.indices {
-                    let cell = textRects[row][column].insetBy(dx: -style.cellPaddingHorizontal, dy: -style.cellPaddingVertical)
-                    var difference = 0
-                    var ink = 0
-                    var center = CGPoint.zero
-                    var alphaSum: CGFloat = 0
-                    for pixelRow in Int(cell.minY * 2)..<Int(cell.maxY * 2) {
-                        for pixelColumn in Int(cell.minX * 2)..<Int(cell.maxX * 2) {
-                            let index = pixelRow * bytesPerRow + pixelColumn * 4
-                            for channel in index..<(index + 4) {
-                                difference += abs(Int(drawn[channel]) - Int(expected[channel]))
-                                ink += Int(expected[channel])
-                            }
-                            let alpha = CGFloat(expected[index + 3])
-                            center.x += CGFloat(pixelColumn) * alpha
-                            center.y += CGFloat(pixelRow) * alpha
-                            alphaSum += alpha
-                        }
-                    }
-                    let place = "row \(row), column \(column), with source spans \(recordsSourceSpans)"
-                    XCTAssertLessThanOrEqual(difference * 100, ink, place)
-                    let text = cells[column].attributedText
-                    guard text.length > 0, let link = text.attribute(.link, at: 0, effectiveRange: nil) else { continue }
-                    let tap = CGPoint(x: center.x / alphaSum / 2, y: center.y / alphaSum / 2)
-                    XCTAssertEqual(grid.linkURL(at: tap)?.absoluteString, "\(link)", place)
+                for (column, cell) in cells.enumerated() {
+                    cell.attributedText.draw(with: Self.textRect(row: row, column: column, in: table), options: Self.drawing, context: nil)
                 }
             }
+        }
+        let bytesPerRow = Int(ceil(grid.bounds.width)) * 2 * 4
+        for (row, cells) in table.model.rows.enumerated() {
+            for column in cells.indices {
+                let style = table.style
+                let cell = Self.textRect(row: row, column: column, in: table)
+                    .insetBy(dx: -style.cellPaddingHorizontal, dy: -style.cellPaddingVertical)
+                var difference = 0
+                var ink = 0
+                for pixelRow in Int(cell.minY * 2)..<Int(cell.maxY * 2) {
+                    for index in (pixelRow * bytesPerRow + Int(cell.minX * 2) * 4)..<(pixelRow * bytesPerRow + Int(cell.maxX * 2) * 4) {
+                        difference += abs(Int(drawn[index]) - Int(expected[index]))
+                        ink += Int(expected[index])
+                    }
+                }
+                XCTAssertLessThanOrEqual(difference * 100, ink, "row \(row), column \(column) \(label)")
+            }
+        }
+    }
+
+    /// Taps nine pixels of each link's drawn text, from its top to its bottom.
+    private func assertLinksOpenWhereTheirTextIsDrawn(in grid: TableGridView, of table: TableAttachment, _ label: String) {
+        for (row, cells) in table.model.rows.enumerated() {
+            for (column, cell) in cells.enumerated() {
+                let text = cell.attributedText
+                let textRect = Self.textRect(row: row, column: column, in: table)
+                let style = table.style
+                text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, range, _ in
+                    guard let link else { return }
+                    let onlyLink = NSMutableAttributedString(attributedString: text)
+                    onlyLink.removeAttribute(.link, range: NSRange(location: 0, length: text.length))
+                    onlyLink.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 0, length: range.location))
+                    onlyLink.addAttribute(
+                        .foregroundColor,
+                        value: UIColor.clear,
+                        range: NSRange(location: range.upperBound, length: text.length - range.upperBound)
+                    )
+                    let cellRect = textRect.insetBy(dx: -style.cellPaddingHorizontal, dy: -style.cellPaddingVertical)
+                    let ink = Self.inkPoints(in: cellRect) { onlyLink.draw(with: textRect, options: Self.drawing, context: nil) }
+                    XCTAssertFalse(ink.isEmpty, "\(link)")
+                    for sample in 0..<(ink.isEmpty ? 0 : 9) {
+                        let tap = ink[sample * (ink.count - 1) / 8]
+                        XCTAssertEqual(
+                            grid.linkURL(at: tap)?.absoluteString,
+                            "\(link)",
+                            "tap at \(tap) in row \(row), column \(column) \(label)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /// The centers of the pixels inside `rect` that `draw` paints at least half opaque, row by row.
+    private static func inkPoints(in rect: CGRect, drawing draw: () -> Void) -> [CGPoint] {
+        let pixels = pixels(of: rect.size) {
+            UIGraphicsGetCurrentContext()?.translateBy(x: -rect.minX, y: -rect.minY)
+            draw()
+        }
+        let width = Int(ceil(rect.width)) * 2
+        return stride(from: 3, to: pixels.count, by: 4).compactMap { index in
+            guard pixels[index] > 128 else { return nil }
+            let pixel = index / 4
+            return CGPoint(x: rect.minX + (CGFloat(pixel % width) + 0.5) / 2, y: rect.minY + (CGFloat(pixel / width) + 0.5) / 2)
         }
     }
 

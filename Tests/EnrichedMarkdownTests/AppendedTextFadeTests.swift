@@ -695,6 +695,19 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertLessThan(distance(drawnPixels(of: textView), hidden), distance(full, hidden) * 0.01)
     }
 
+    func testMarksBelowTheNewLettersOfACellFadeWithThem() throws {
+        for word in ["ฎู", "ཧཱུྃ", "စက္ကန့်"] {
+            let start = "| A |\n|---|\n| x", next = start + " \(word) |"
+            let hidden = try drawnPixels(ofTable: next, hidingCellTextAt: 1, 0, from: 1)
+            let full = drawnPixels(of: installedTextView(showing: next))
+            let textView = installedTextView(showing: start, fades: true)
+
+            show(next, in: textView)
+
+            XCTAssertLessThanOrEqual(changedPixels(drawnPixels(of: textView), hidden) * 100, changedPixels(full, hidden), word)
+        }
+    }
+
     func testThaiThatReachesAcrossTheLinesOfACellShowsAtOnce() throws {
         var config = Self.config
         config.table.font = .systemFont(ofSize: 33)
@@ -1326,6 +1339,14 @@ final class AppendedTextFadeTests: XCTestCase {
     private func distance(_ first: [UInt8], _ second: [UInt8]) -> Double {
         stride(from: 3, to: min(first.count, second.count), by: 4).reduce(0.0) { total, index in
             total + Double(abs(Int(first[index]) - Int(second[index])))
+        }
+    }
+
+    /// Counts the pixels whose alpha differs by more than an eighth between `first` and `second`.
+    /// Text drawn through a mask rounds its alpha a little differently, which this leaves out.
+    private func changedPixels(_ first: [UInt8], _ second: [UInt8]) -> Int {
+        stride(from: 3, to: min(first.count, second.count), by: 4).reduce(0) { count, index in
+            abs(Int(first[index]) - Int(second[index])) > 32 ? count + 1 : count
         }
     }
 
