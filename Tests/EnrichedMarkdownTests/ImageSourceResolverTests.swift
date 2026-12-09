@@ -94,6 +94,22 @@ final class ImageSourceResolverTests: XCTestCase {
         XCTAssertEqual(StubImageProtocol.requestedURLs, [])
     }
 
+    func testNoticeHoldsForTheResolverThatAnsweredIt() {
+        let source = "https://untrusted.example/\(#function).png"
+        let resolver = StubImageSourceResolver(.notice("Blocked"))
+        let downloader = makeDownloader()
+        _ = load(source, with: downloader, resolver: resolver)
+        var again: ImageLoadResult?
+
+        downloader.load(source: source, headers: [:], resolver: resolver) { again = $0 }
+        let laterResolver = StubImageSourceResolver(.notice("Still blocked"))
+        let later = load(source, with: downloader, resolver: laterResolver)
+
+        guard case .notice("Blocked") = again else { return XCTFail("Expected the kept notice, got \(String(describing: again))") }
+        guard case .notice("Still blocked") = later else { return XCTFail("Expected a new answer, got \(String(describing: later))") }
+        XCTAssertEqual(resolver.askedSources, [source])
+    }
+
     func testResolvedImageIsKeptUnderTheSourceForTheNextURL() throws {
         let source = "https://api.example/media/\(#function).png"
         let firstURL = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png?signature=1"))

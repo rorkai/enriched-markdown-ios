@@ -15,7 +15,8 @@ public enum MarkdownImageSource: Equatable, Sendable {
 /// a returned URL loads is cached under the source as written, so the URL may
 /// differ between answers, such as a signed URL that expires, as long as it
 /// loads the same image. A source whose image is already cached shows without
-/// a call. A notice is not cached, so the next render asks again.
+/// a call. A notice holds for as long as the resolver that answered it, so a
+/// source is asked again only under another resolver.
 ///
 /// A view re-renders when the resolver changes, and resolvers compare by
 /// identity, so keep one instance for as long as its answers hold.

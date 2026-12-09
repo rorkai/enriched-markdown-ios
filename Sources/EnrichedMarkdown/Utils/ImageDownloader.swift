@@ -42,6 +42,13 @@ final class ImageDownloader: ImageDownloading {
     /// Loads waiting on a resolver's answer, apart per resolver, so a view
     /// never takes the answer of a resolver it does not have.
     private var inFlightResolutions: [ResolutionKey: [(ImageLoadResult) -> Void]] = [:]
+    /// Notices that resolvers answered, so a render shows them as at once as
+    /// a cached image. Each holds only for the resolver that answered it.
+    private let notices: NSCache<NSString, ResolvedNotice> = {
+        let cache = NSCache<NSString, ResolvedNotice>()
+        cache.countLimit = 200
+        return cache
+    }()
     private let lock = NSLock()
 
     private static let sharedResolvedCache = URLCache(
@@ -151,8 +158,8 @@ final class ImageDownloader: ImageDownloading {
     }
 
     /// The completion runs on the main queue, except a hit in the memory
-    /// cache, which completes synchronously on the calling queue before the
-    /// resolver is asked.
+    /// cache or a notice the resolver already answered, which completes
+    /// synchronously on the calling queue.
     func load(
         source: String,
         headers: [String: String],
@@ -172,6 +179,11 @@ final class ImageDownloader: ImageDownloading {
         }
 
         let key = ResolutionKey(resolver: ObjectIdentifier(resolver), requestKey: requestKey)
+        if let notice = notices.object(forKey: key.description as NSString), notice.resolver === resolver {
+            completion(.notice(notice.text))
+            return
+        }
+
         lock.lock()
         if var existing = inFlightResolutions[key] {
             existing.append(completion)
@@ -193,6 +205,7 @@ final class ImageDownloader: ImageDownloading {
             }
             switch await resolver.imageSource(for: source) {
             case .notice(let text):
+                notices.setObject(ResolvedNotice(resolver: resolver, text: text), forKey: key.description as NSString)
                 finishResolution(.notice(text), for: key)
             case .url(let url):
                 let image = await fetch(url, headers: headers, storingUnder: cacheRequest)
@@ -233,9 +246,25 @@ final class ImageDownloader: ImageDownloading {
         }
     }
 
-    private struct ResolutionKey: Hashable {
+    private struct ResolutionKey: Hashable, CustomStringConvertible {
         let resolver: ObjectIdentifier
         let requestKey: String
+
+        var description: String {
+            "\(resolver)|\(requestKey)"
+        }
+    }
+
+    /// A notice and the resolver that answered it, which a later resolver at
+    /// the same address is not.
+    private final class ResolvedNotice {
+        weak var resolver: AnyObject?
+        let text: String
+
+        init(resolver: AnyObject, text: String) {
+            self.resolver = resolver
+            self.text = text
+        }
     }
 
     /// A request for `source` when it is an http or https URL.
