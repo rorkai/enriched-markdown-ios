@@ -541,13 +541,7 @@ private extension MarkdownTextView {
 
     func updateDecorationFrames() {
         let visible = enclosingScrollView.map { convert($0.bounds, from: $0).intersection(bounds) }
-        let moved = decorationTile.move(
-            showing: visible,
-            in: bounds,
-            animationDuration: UIView.inheritedAnimationDuration,
-            now: CACurrentMediaTime()
-        )
-        guard moved else { return }
+        guard decorationTile.move(showing: visible, in: bounds) else { return }
         // The views draw for their new frame at once, so an animated frame
         // would stretch that drawing over the old one and put markers
         // between lines until the animation ends.
