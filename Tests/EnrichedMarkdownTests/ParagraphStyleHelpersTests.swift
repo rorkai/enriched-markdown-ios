@@ -52,7 +52,7 @@ final class ParagraphStyleHelpersTests: XCTestCase {
         ParagraphStyleHelpers.applyLineHeight(
             to: output,
             range: NSRange(location: 0, length: output.length),
-            lineHeight: 26
+            lineHeight: ThemeLineHeight(26, styleFont: font, textStyle: nil, contentSizeCategory: .large)
         )
 
         let style = output.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle

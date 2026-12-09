@@ -33,7 +33,7 @@ final class ListRenderer: NodeRenderer {
         context.listType = isOrdered ? .ordered : .unordered
         context.listItemNumber = 0
 
-        let font = config.list.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let font = config.list.font ?? config.bodyFont
         let color = config.list.foregroundColor ?? UIColor.label
         context.setBlockStyle(
             font: font,

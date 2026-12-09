@@ -6,7 +6,7 @@ enum DefaultMarkdownTheme {
             Paragraph()
                 .font(.body)
                 .foregroundStyle(.primary)
-                .lineHeight(26)
+                .lineHeight(24.713)
                 .marginBottom(16)
 
             headings()

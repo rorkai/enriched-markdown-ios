@@ -113,6 +113,10 @@ public extension MarkdownThemeElement {
         return copy
     }
 
+    /// Sets the distance from one baseline to the next at the default text size.
+    ///
+    /// If the element's font grows with Dynamic Type, its lines grow by the same factor. Give
+    /// the value for the default text size even in an element that reads the trait collection.
     func lineHeight(_ value: CGFloat) -> Self {
         var copy = self
         copy.lineHeight = value
@@ -163,6 +167,9 @@ public extension MarkdownThemeElement {
                 to: style.font,
                 traitCollection: traitCollection
             )
+            if let fontSpec {
+                style.textStyle = fontSpec.textStyle
+            }
         }
         if let foregroundColorSpec {
             style.foregroundColor = foregroundColorSpec.color

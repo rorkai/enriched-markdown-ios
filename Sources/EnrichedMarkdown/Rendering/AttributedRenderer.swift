@@ -34,7 +34,7 @@ final class AttributedRenderer {
         let context = RenderContext()
         let output = NSMutableAttributedString()
 
-        let paragraphFont = config.paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let paragraphFont = config.paragraph.font ?? config.bodyFont
         let paragraphColor = config.paragraph.foregroundColor ?? UIColor.label
         context.setBlockStyle(font: paragraphFont, color: paragraphColor)
 
