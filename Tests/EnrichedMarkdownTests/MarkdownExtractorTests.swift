@@ -303,6 +303,22 @@ final class MarkdownExtractorTests: XCTestCase {
         )
     }
 
+    func testCopyingSpansThatTheRendererSplitsKeepsEachSpanWhole() throws {
+        let options = MarkdownParsingOptions(superscript: true)
+        let source = "^two words^ and **bold \u{1F389} \u{4E2D}\u{6587} text**"
+
+        XCTAssertEqual(extractFullRange(source, options: options), source)
+
+        let table = render("| A |\n|---|\n| \(source) |", options: options).text
+        var attachment: TableAttachment?
+        table.enumerateAttribute(.attachment, in: NSRange(location: 0, length: table.length)) { value, _, _ in
+            attachment = attachment ?? value as? TableAttachment
+        }
+        let cell = try XCTUnwrap(attachment?.model.rows.last?.first)
+        XCTAssertEqual(cell.markdownText, source)
+        XCTAssertEqual(render(cell.markdownText, options: options).text.string, cell.attributedText.string)
+    }
+
     func testExtractsSubscript() {
         XCTAssertEqual(
             extractSelecting("2", in: "Water is H~2~O", options: MarkdownParsingOptions(subscript: true)),

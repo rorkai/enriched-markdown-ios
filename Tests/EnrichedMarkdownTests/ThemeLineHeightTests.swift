@@ -431,9 +431,7 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
-    /// TextKit 2 sizes a line from the fonts the text asks for, so only TextKit 1 lines grow for a
-    /// substitute. Table cells measure and draw their text that way.
-    func testATextKit1LineInAScriptItsFontLacksKeepsRoomForTheSubstitute() throws {
+    func testALineInAScriptItsFontLacksKeepsRoomForTheSubstituteInBothTextKits() throws {
         let hindi = Array(repeating: "\u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940} \u{0915}\u{094D}\u{0937}\u{093F}", count: 12)
             .joined(separator: " ")
         for size in [UIContentSizeCategory.large, largest] {
@@ -442,11 +440,76 @@ final class ThemeLineHeightTests: XCTestCase {
             let substituteHeight = CTFontGetAscent(substitute) + CTFontGetDescent(substitute)
             XCTAssertGreaterThan(substituteHeight, naturalHeight(of: config.bodyFont) + 0.5, size.rawValue)
             let text = MarkdownRenderer.render(hindi, config: config)
-            let lines = textKit1Lines(of: text)
 
-            XCTAssertGreaterThan(lines.count, 2, size.rawValue)
-            for line in lines {
-                XCTAssertGreaterThanOrEqual(line.height, substituteHeight - 0.01, size.rawValue)
+            for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+                XCTAssertGreaterThan(lines.count, 2, size.rawValue)
+                for line in lines {
+                    XCTAssertGreaterThanOrEqual(line.height, substituteHeight - 0.01, size.rawValue)
+                }
+            }
+        }
+    }
+
+    func testBurmeseAfterSmallInlineCodeKeepsItsLinesApart() throws {
+        let smallCode = MarkdownTheme { Code().font(.system(size: 10, design: .monospaced)) }
+        let burmese = Array(repeating: "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}", count: 30).joined(separator: " ")
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush, smallCode], at: size)
+            let text = MarkdownRenderer.render("`\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}` \(burmese)", config: config)
+
+            assertLinesPaintApart(text, size.rawValue)
+            let textKit1 = textKit1Lines(of: text)
+            let textKit2 = textKit2Lines(of: text)
+            XCTAssertEqual(textKit1.count, textKit2.count, size.rawValue)
+            for (first, second) in zip(textKit1, textKit2) {
+                XCTAssertEqual(first.baseline, second.baseline, accuracy: 0.01, size.rawValue)
+            }
+        }
+    }
+
+    func testRaisedAndLoweredTextPaintsInsideItsLines() throws {
+        let options = MarkdownParsingOptions(superscript: true, subscript: true)
+        let shifted = Array(repeating: "~g\u{0323}~ ^\u{1EAE}^ bC", count: 16).joined(separator: " ")
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush], at: size)
+            for markdown in [shifted, "^\(words)^"] {
+                assertLinesPaintApart(MarkdownRenderer.render(markdown, config: config, options: options), "\(markdown.prefix(8)) \(size.rawValue)")
+            }
+        }
+    }
+
+    func testPlainLinesBeforeInlineCodeKeepTheThemeLineHeight() throws {
+        let theme = MarkdownTheme {
+            Paragraph().font(.body).lineHeight(24).marginBottom(0)
+            Code().font(.system(.callout, design: .monospaced))
+        }
+        let config = resolve([.default, theme], at: .large)
+        let code = Array(repeating: "code", count: 100).joined(separator: " ")
+        let text = MarkdownRenderer.render("\(words) `\(code)`", config: config)
+
+        for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+            let plain = lines.prefix { text.attribute(MarkdownAttribute.inlineCode, at: NSMaxRange($0.range) - 1, effectiveRange: nil) == nil }
+            XCTAssertGreaterThan(plain.count, 2)
+            for (upper, lower) in zip(plain, plain.dropFirst()) {
+                XCTAssertEqual(lower.baseline - upper.baseline, 24, accuracy: 0.01)
+            }
+        }
+    }
+
+    func testALineHeightThemeCodeSetsDirectlyGrowsWithTheFont() throws {
+        let config = resolve([.default, MarkdownTheme(content: DirectLineHeightParagraph())], at: largest)
+        let expected = expectedLines(
+            value: 24,
+            font: config.bodyFont,
+            standardFont: UIFont.preferredFont(forTextStyle: .body, at: .large)
+        )
+        XCTAssertGreaterThan(expected.pitch, 60)
+        let text = MarkdownRenderer.render(words, config: config)
+
+        for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+            XCTAssertGreaterThan(lines.count, 2)
+            for (upper, lower) in zip(lines, lines.dropFirst()) {
+                XCTAssertEqual(lower.baseline - upper.baseline, expected.pitch, accuracy: 0.01)
             }
         }
     }
@@ -565,12 +628,22 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
-    /// A paragraph whose line height the theme derives from the body font at each text size.
+    /// A paragraph whose line height the theme derives from the body font at each text size and
+    /// passes on as it is.
     private struct TraitLineHeightParagraph: MarkdownThemeContent {
         func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
             config.paragraph.font = font
             config.paragraph.lineHeight = ceil(font.lineHeight) + 2
+            config.paragraph.scalesLineHeightWithFont = false
+            config.paragraph.marginBottom = 0
+        }
+    }
+
+    /// A paragraph whose line height theme code sets directly, as a value at the default text size.
+    private struct DirectLineHeightParagraph: MarkdownThemeContent {
+        func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
+            config.paragraph.lineHeight = 24
             config.paragraph.marginBottom = 0
         }
     }
@@ -582,6 +655,7 @@ final class ThemeLineHeightTests: XCTestCase {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
             config.paragraph.font = font
             config.paragraph.lineHeight = max(30, ceil(font.lineHeight) + 2)
+            config.paragraph.scalesLineHeightWithFont = false
             config.paragraph.marginBottom = 0
         }
     }
@@ -672,6 +746,103 @@ final class ThemeLineHeightTests: XCTestCase {
         }
         for (upper, lower) in zip(lines, lines.dropFirst()) {
             XCTAssertGreaterThanOrEqual(lower.top, upper.top + upper.height - 0.01, message, file: file, line: line)
+        }
+    }
+
+    /// Asserts that in both text engines the first line paints nothing above the top of the text,
+    /// where a text view clips it, and that no two adjacent lines paint the same pixel.
+    private func assertLinesPaintApart(
+        _ text: NSAttributedString,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for (engine, lines) in [("TextKit 1", paintedLines(of: text, inTextKit2: false)), ("TextKit 2", paintedLines(of: text, inTextKit2: true))] {
+            XCTAssertGreaterThan(lines.count, 2, "\(engine) \(message)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(lines.first?.top ?? 0, -0.01, "\(engine) \(message)", file: file, line: line)
+            for (upper, lower) in zip(lines, lines.dropFirst()) {
+                let shared = zip(upper.alpha, lower.alpha).reduce(0) { $0 + ($1.0 > 0 && $1.1 > 0 ? 1 : 0) }
+                XCTAssertEqual(shared, 0, "\(engine) \(message)", file: file, line: line)
+            }
+        }
+    }
+
+    /// The pixels that one line of text paints.
+    private struct PaintedLine {
+        /// The alpha of each pixel, row by row, at 2x scale.
+        let alpha: [UInt8]
+        /// The topmost painted point, in the coordinates of the text.
+        let top: CGFloat
+    }
+
+    /// The pixels that each line of `text` paints at a width of 300 pt, except lines that hold
+    /// only a line break. A layout manager holds its text storage weakly, so each drawing keeps
+    /// the storage alive.
+    private func paintedLines(of text: NSAttributedString, inTextKit2: Bool) -> [PaintedLine] {
+        let width: CGFloat = 300
+        let margin: CGFloat = 100
+        let scale: CGFloat = 2
+        var draws: [(NSRange, (CGContext) -> Void)] = []
+        var height: CGFloat = 0
+        if inTextKit2 {
+            let storage = NSTextContentStorage()
+            let manager = NSTextLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: width, height: 0))
+            container.lineFragmentPadding = 0
+            manager.textContainer = container
+            storage.addTextLayoutManager(manager)
+            storage.attributedString = text
+            manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout]) { fragment in
+                height = max(height, fragment.layoutFragmentFrame.maxY)
+                let start = storage.offset(from: storage.documentRange.location, to: fragment.rangeInElement.location)
+                for line in fragment.textLineFragments {
+                    let origin = CGPoint(
+                        x: fragment.layoutFragmentFrame.minX + line.typographicBounds.minX,
+                        y: fragment.layoutFragmentFrame.minY + line.typographicBounds.minY
+                    )
+                    let range = NSRange(location: start + line.characterRange.location, length: line.characterRange.length)
+                    draws.append((range, { context in withExtendedLifetime(storage) { line.draw(at: origin, in: context) } }))
+                }
+                return true
+            }
+        } else {
+            let storage = NSTextStorage(attributedString: text)
+            let manager = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            manager.addTextContainer(container)
+            storage.addLayoutManager(manager)
+            manager.ensureLayout(for: container)
+            height = manager.usedRect(for: container).height
+            manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { _, _, _, glyphs, _ in
+                let range = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+                draws.append((range, { _ in withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: glyphs, at: .zero) } }))
+            }
+        }
+        let pixelWidth = Int(width * scale)
+        let pixelHeight = Int((height + margin * 2) * scale)
+        return draws.filter { Self.holdsText($0.0, in: text) }.map { _, draw in
+            var pixels = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
+            pixels.withUnsafeMutableBytes { buffer in
+                guard let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: pixelWidth,
+                    height: pixelHeight,
+                    bitsPerComponent: 8,
+                    bytesPerRow: pixelWidth * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return }
+                context.translateBy(x: 0, y: CGFloat(pixelHeight))
+                context.scaleBy(x: scale, y: -scale)
+                context.translateBy(x: 0, y: margin)
+                UIGraphicsPushContext(context)
+                draw(context)
+                UIGraphicsPopContext()
+            }
+            let alpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
+            let firstRow = alpha.firstIndex { $0 > 0 }.map { $0 / pixelWidth } ?? pixelHeight
+            return PaintedLine(alpha: alpha, top: CGFloat(firstRow) / scale - margin)
         }
     }
 

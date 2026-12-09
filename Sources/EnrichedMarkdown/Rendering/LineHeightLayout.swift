@@ -2,13 +2,12 @@ import UIKit
 
 /// How TextKit sets the lines of a block whose theme gives a line height.
 ///
-/// TextKit multiplies the ascent and descent of the fonts on each line by `multiple`, so a line
-/// takes its height from the fonts that set it and grows with them under Dynamic Type. Each line
-/// is at least `minimum` tall, the height of a line of the block's own font at that multiple.
-/// The minimum keeps a line set only in a smaller font, such as inline code, from closing up, and
-/// it keeps TextKit 1 and TextKit 2 together when the font has negative leading. TextKit then
-/// adds the leading of the line's first font below the line.
+/// Each line is at least `minimum` tall, the theme's line height for the block's font at the
+/// current text size. A line that holds a taller font, a raised or lowered run, or an attachment
+/// grows to fit them. TextKit then adds the leading of the line's first font below the line.
 struct LineHeightLayout: Equatable {
+    /// The theme's line height as a multiple of the ascent and descent of the block's font. It is
+    /// less than 1 if the theme sets lines closer than the font's own height.
     let multiple: CGFloat
     let minimum: CGFloat
     /// The ascent and descent of the block's font at the current text size.
@@ -36,10 +35,7 @@ struct BlockFonts: Equatable {
 struct ThemeLineHeight: Equatable {
     /// The distance from one baseline to the next.
     let value: CGFloat
-    /// Whether the value holds at the default text size. It does if the theme's `lineHeight(_:)`
-    /// gave the same value at the default size and at the current one. A value that the theme
-    /// works out for the trait collection, or that changed after the theme resolved, holds at
-    /// the current size.
+    /// Whether the value holds at the default text size, so it scales with the block's font.
     let isForStandardSize: Bool
     /// Whether `value` includes the leading that TextKit adds below each line.
     let includesLeading: Bool
@@ -76,7 +72,7 @@ extension MarkdownStyleConfiguration {
     ) -> ThemeLineHeight? {
         let style = self[keyPath: path]
         guard let value = style.lineHeight ?? unset, value > 0 else { return nil }
-        let isForStandardSize = style.lineHeight == nil || style.lineHeightAtDefaultSize?.value == style.lineHeight
+        let isForStandardSize = style.lineHeight == nil || style.scalesLineHeightWithFont
         return ThemeLineHeight(value: value, isForStandardSize: isForStandardSize, includesLeading: includesLeading)
     }
 
@@ -92,8 +88,7 @@ extension MarkdownStyleConfiguration {
         return BlockFonts(font: current, standardFont: font(defaultSizeStyles))
     }
 
-    /// Keeps the fonts and line heights of `standard`, the same theme resolved at the default
-    /// text size.
+    /// Keeps the fonts of `standard`, the same theme resolved at the default text size.
     mutating func recordDefaultSize(from standard: MarkdownStyleConfiguration) {
         paragraph.recordDefaultSize(from: standard.paragraph)
         heading1.recordDefaultSize(from: standard.heading1)
@@ -147,131 +142,5 @@ extension MarkdownStyleConfiguration {
     var codeBlockLayout: LineHeightLayout? {
         let fonts = blockFonts { $0.codeBlock.font ?? CodeBlockAttachmentStyle.defaultFont }
         return themeLineHeight(of: \.codeBlock)?.layout(for: fonts)
-    }
-}
-
-/// The fonts that set a run of text once Core Text substitutes fonts for the characters that
-/// the text's own fonts have no glyphs for.
-struct ShapingFonts {
-    /// The largest ascent among the fonts.
-    private(set) var ascent: CGFloat = 0
-    /// The largest descent among the fonts, as a distance below the baseline.
-    private(set) var descent: CGFloat = 0
-    /// The largest descent among the fonts that the text asks for. TextKit 2 sizes a line from
-    /// these alone.
-    private(set) var requestedDescent: CGFloat = 0
-    /// The leading of the font that the text asks for on the most characters, or nil if no
-    /// character has a font. It is 0 if that font's leading is negative.
-    private(set) var dominantLeading: CGFloat?
-    /// Whether the text holds an attachment.
-    private(set) var hasAttachment = false
-
-    /// The fonts of `range` in `text`. Every font covers ASCII, so only the other characters are
-    /// looked up, a word at a time unless the word's font lacks one of them.
-    ///
-    /// - Parameter unsetFont: The font of characters that have none, or nil to leave them out.
-    init(of text: NSAttributedString, in range: NSRange, unsetFont: UIFont? = nil) {
-        guard range.length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return }
-        self = withUnsafeTemporaryAllocation(of: UniChar.self, capacity: range.length) { characters in
-            CFStringGetCharacters(string, CFRange(location: range.location, length: range.length), characters.baseAddress!)
-            return withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: range.length) { glyphs in
-                Self(
-                    text,
-                    string: string,
-                    range: range,
-                    characters: UnsafeBufferPointer(characters),
-                    glyphs: glyphs.baseAddress!,
-                    unsetFont: unsetFont
-                )
-            }
-        }
-    }
-
-    private init(
-        _ text: NSAttributedString,
-        string: CFString,
-        range: NSRange,
-        characters: UnsafeBufferPointer<UniChar>,
-        glyphs: UnsafeMutablePointer<CGGlyph>,
-        unsetFont: UIFont?
-    ) {
-        var substitutes: [CTFont] = []
-        var fonts: [(font: UIFont, length: Int)] = []
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var requestedDescent: CGFloat = 0
-        var hasAttachment = false
-        func add(_ font: CTFont) {
-            ascent = max(ascent, CTFontGetAscent(font))
-            descent = max(descent, CTFontGetDescent(font))
-        }
-        func covers(_ font: CTFont, _ start: Int, _ count: Int) -> Bool {
-            CTFontGetGlyphsForCharacters(font, characters.baseAddress! + start, glyphs, count)
-        }
-        text.enumerateAttribute(.font, in: range, options: .longestEffectiveRangeNotRequired) { value, subrange, _ in
-            let font = (value as? UIFont) ?? unsetFont
-            if let font {
-                add(font)
-                requestedDescent = max(requestedDescent, CTFontGetDescent(font))
-                if let index = fonts.firstIndex(where: { $0.font === font }) ?? fonts.firstIndex(where: { $0.font == font }) {
-                    fonts[index].length += subrange.length
-                } else {
-                    fonts.append((font, subrange.length))
-                }
-            }
-            let end = NSMaxRange(subrange) - range.location
-            var start = subrange.location - range.location
-            while start < end {
-                guard characters[start] >= 0x80 else {
-                    start += 1
-                    continue
-                }
-                var wordEnd = start
-                var holdsObjectReplacement = false
-                while wordEnd < end, characters[wordEnd] >= 0x80 {
-                    holdsObjectReplacement = holdsObjectReplacement || characters[wordEnd] == 0xFFFC
-                    wordEnd += 1
-                }
-                defer { start = wordEnd }
-                if holdsObjectReplacement, !hasAttachment {
-                    hasAttachment = (start..<wordEnd).contains {
-                        characters[$0] == 0xFFFC && text.attribute(.attachment, at: range.location + $0, effectiveRange: nil) != nil
-                    }
-                }
-                guard let font, !covers(font, start, wordEnd - start) else { continue }
-                for index in start..<wordEnd {
-                    guard Self.paintsGlyph(characters[index]) else { continue }
-                    let count = Self.isHighSurrogate(characters[index]) && index + 1 < characters.count ? 2 : 1
-                    guard !covers(font, index, count), !substitutes.contains(where: { covers($0, index, count) }) else { continue }
-                    let substitute = CTFontCreateForString(font, string, CFRange(location: range.location + index, length: count))
-                    substitutes.append(substitute)
-                    add(substitute)
-                }
-            }
-        }
-        self.ascent = ascent
-        self.descent = descent
-        self.requestedDescent = requestedDescent
-        self.dominantLeading = fonts.max { $0.length < $1.length }.map { max($0.font.leading, 0) }
-        self.hasAttachment = hasAttachment
-    }
-
-    /// The ascent and descent of the tallest font.
-    var height: CGFloat { ascent + descent }
-
-    private static func isHighSurrogate(_ character: UniChar) -> Bool {
-        (0xD800...0xDBFF).contains(character)
-    }
-
-    /// Whether a character paints a glyph of its own. Line breaks, joiners, directional marks,
-    /// variation selectors, the low half of a surrogate pair and the character that an
-    /// attachment draws over do not.
-    private static func paintsGlyph(_ character: UniChar) -> Bool {
-        switch character {
-        case 0x80...0x9F, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0xFE00...0xFE0F, 0xDC00...0xDFFF, 0xFFFC:
-            return false
-        default:
-            return true
-        }
     }
 }

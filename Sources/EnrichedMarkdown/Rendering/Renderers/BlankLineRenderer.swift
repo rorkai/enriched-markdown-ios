@@ -27,7 +27,7 @@ final class BlankLineRenderer: NodeRenderer {
         let range = NSRange(location: start, length: output.length - start)
 
         if let lineHeight {
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, layout: lineHeight)
+            context.setLineHeight(lineHeight, ofParagraphsIn: range, of: output)
         }
         if let alignment = paragraph.textAlignment {
             ParagraphStyleHelpers.applyTextAlignment(to: output, range: range, alignment: alignment)

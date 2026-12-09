@@ -425,7 +425,7 @@ enum MarkdownHTMLGenerator {
         var html = ""
         let string = text.string as NSString
 
-        runs.sourceMap.enumerateRuns(of: text, in: range, textStart: runs.textStart) { attrs, runRange, _, _ in
+        runs.sourceMap.enumerateMarkdownRuns(of: text, in: range, textStart: runs.textStart) { attrs, runRange in
             let content = string.substring(with: runRange)
 
             if let attachment = attrs[.attachment] as? MarkdownImageAttachment {

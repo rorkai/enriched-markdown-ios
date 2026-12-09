@@ -41,6 +41,11 @@ final class CodeBlockRenderer: NodeRenderer {
                 plugin.styleCodeBlock(in: attributedCode, range: range, language: language, config: config)
             }
         }
+        var lineHeights = PendingLineHeights()
+        if let layout = style.lineLayout {
+            lineHeights.recordCode(layout, in: NSRange(location: 0, length: attributedCode.length))
+        }
+        lineHeights.resolve(in: attributedCode)
         let layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
         let attachment = CodeBlockAttachment(
             code: code,
@@ -124,7 +129,7 @@ final class CodeBlockRenderer: NodeRenderer {
         output.addAttribute(.paragraphStyle, value: baseStyle, range: contentRange)
 
         if let layout = config.themeLineHeight(of: \.codeBlock)?.layout(for: fonts) {
-            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: contentRange, layout: layout)
+            context.setCodeLineHeight(layout, in: contentRange)
         }
 
         if padding > 0 {

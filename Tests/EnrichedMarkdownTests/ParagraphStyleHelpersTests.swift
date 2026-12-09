@@ -42,21 +42,23 @@ final class ParagraphStyleHelpersTests: XCTestCase {
         XCTAssertEqual(contentStyle?.paragraphSpacing, 0)
     }
 
-    func testApplyLineHeightSetsTheParagraphStyleWithoutABaselineOffset() {
+    func testAResolvedLineHeightSetsTheParagraphStyleWithoutABaselineOffset() {
         let font = UIFont.systemFont(ofSize: 16, weight: .regular)
         let output = NSMutableAttributedString(
             string: "Hello",
             attributes: [.font: font]
         )
 
-        ParagraphStyleHelpers.applyLineHeight(
-            to: output,
-            range: NSRange(location: 0, length: output.length),
-            layout: LineHeightLayout(multiple: 1.2, minimum: 22, fontHeight: 18, leading: nil)
+        var lineHeights = PendingLineHeights()
+        lineHeights.record(
+            LineHeightLayout(multiple: 1.2, minimum: 22, fontHeight: 18, leading: nil),
+            forParagraphsIn: NSRange(location: 0, length: output.length),
+            of: output.mutableString
         )
+        lineHeights.resolve(in: output)
 
         let style = output.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        XCTAssertEqual(style?.lineHeightMultiple, 1.2)
+        XCTAssertEqual(style?.lineHeightMultiple, 1)
         XCTAssertEqual(style?.minimumLineHeight, 22)
         XCTAssertEqual(style?.maximumLineHeight, 0)
         XCTAssertNil(output.attribute(.baselineOffset, at: 0, effectiveRange: nil))

@@ -90,8 +90,14 @@ final class TableRenderer: NodeRenderer {
         cellContext.setBlockStyle(fonts: fonts, color: isHeader ? style.headerTextColor : style.textColor)
         factory.renderChildren(of: cellNode, into: cellOutput, context: cellContext)
         trimTrailingWhitespace(in: cellOutput, context: cellContext)
-        applyParagraphStyle(align: cellNode.attribute("align"), lineHeight: isHeader ? headerLayout : cellLayout, to: cellOutput)
+        applyParagraphStyle(
+            align: cellNode.attribute("align"),
+            lineHeight: isHeader ? headerLayout : cellLayout,
+            to: cellOutput,
+            context: cellContext
+        )
         BaselineShiftRenderer.applyShifts(to: cellOutput, context: cellContext, config: config)
+        cellContext.resolveLineHeights(in: cellOutput)
         factory.applyWritingDirection(to: cellOutput)
         return RenderedMarkdown(text: cellOutput, sourceMap: cellContext.sourceMap)
     }
@@ -110,20 +116,21 @@ final class TableRenderer: NodeRenderer {
     private func applyParagraphStyle(
         align: String?,
         lineHeight: LineHeightLayout?,
-        to cellOutput: NSMutableAttributedString
+        to cellOutput: NSMutableAttributedString,
+        context: RenderContext
     ) {
         guard cellOutput.length > 0 else { return }
         let paragraphStyle = NSMutableParagraphStyle()
         let range = NSRange(location: 0, length: cellOutput.length)
-        if let lineHeight {
-            ParagraphStyleHelpers.setLineHeight(of: paragraphStyle, as: lineHeight, for: cellOutput, in: range)
-        }
         switch align {
         case "center": paragraphStyle.alignment = .center
         case "right": paragraphStyle.alignment = .right
         default: break
         }
         cellOutput.addAttribute(.paragraphStyle, value: paragraphStyle, range: range)
+        if let lineHeight {
+            context.setLineHeight(lineHeight, ofParagraphsIn: range, of: cellOutput)
+        }
     }
 
     private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString, context: RenderContext) {
