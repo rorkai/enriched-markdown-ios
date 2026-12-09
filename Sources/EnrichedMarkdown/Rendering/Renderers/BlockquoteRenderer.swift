@@ -75,7 +75,7 @@ final class BlockquoteRenderer: NodeRenderer {
 
         let range = NSRange(location: contentStart, length: end - start)
         applyBlockAttributes(to: output, range: range, levels: levels)
-        applyParagraphLayout(to: output, range: range, depth: depth)
+        applyParagraphLayout(to: output, range: range, depth: depth, context: context)
 
         if depth == 0, let marginBottom = config.blockquote.marginBottom, marginBottom > 0 {
             ParagraphStyleHelpers.applyBlockSpacingAfter(to: output, marginBottom: marginBottom)
@@ -116,7 +116,7 @@ final class BlockquoteRenderer: NodeRenderer {
     /// already includes the quote offset) and nested quotes are already laid
     /// out, so both are skipped. Headings and code in the quote keep their
     /// own line height.
-    private func applyParagraphLayout(to output: NSMutableAttributedString, range: NSRange, depth: Int) {
+    private func applyParagraphLayout(to output: NSMutableAttributedString, range: NSRange, depth: Int, context: RenderContext) {
         let levelSpacing = (config.blockquote.borderWidth ?? 3) + (config.blockquote.gapWidth ?? 16)
         let indent = CGFloat(depth + 1) * levelSpacing
         let string = output.string as NSString
@@ -150,7 +150,7 @@ final class BlockquoteRenderer: NodeRenderer {
             output.addAttribute(.paragraphStyle, value: style, range: applyRange)
 
             if let lineHeight, !ParagraphStyleHelpers.keepsItsOwnLineHeight(attrs) {
-                ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, layout: lineHeight)
+                context.setLineHeight(lineHeight, ofParagraphsIn: applyRange, of: output)
             }
         }
     }

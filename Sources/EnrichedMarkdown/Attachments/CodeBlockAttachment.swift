@@ -73,24 +73,13 @@ struct CodeBlockAttachmentLayout: Equatable {
     /// and change the width.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
         let size = typographicSize(of: attributedCode)
-        let height = attributedCode.length == 0 ? 0 : ceil(size.height + lastLineOverhang(of: attributedCode))
+        let height = attributedCode.length == 0 ? 0 : ceil(size.height)
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
             codeSize: CGSize(width: ceil(size.width), height: height),
             contentInset: contentInset,
             headerHeight: contentInset + ceil(style.headerFont.lineHeight)
         )
-    }
-
-    /// How far the glyphs of the last line reach below the line. TextKit 2 puts the descent of
-    /// the fonts that the code asks for at the bottom of a line, so a deeper font that Core Text
-    /// substitutes for missing glyphs reaches below it.
-    private static func lastLineOverhang(of code: NSAttributedString) -> CGFloat {
-        let string = CFAttributedStringGetString(code as CFAttributedString) as NSString
-        let lastBreak = string.rangeOfCharacter(from: .newlines, options: .backwards)
-        let start = lastBreak.location == NSNotFound ? 0 : NSMaxRange(lastBreak)
-        let fonts = ShapingFonts(of: code, in: NSRange(location: start, length: code.length - start), unsetFont: CodeBlockAttachmentStyle.defaultFont)
-        return max(fonts.descent - fonts.requestedDescent, 0)
     }
 
     /// Before iOS 27, `boundingRect` takes seconds on long code. From iOS 27
@@ -185,14 +174,10 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         paragraphStyle.baseWritingDirection = .leftToRight
         paragraphStyle.lineBreakMode = .byClipping
 
-        let output = NSMutableAttributedString(string: code, attributes: [
+        return NSMutableAttributedString(string: code, attributes: [
             .font: style.font,
             .foregroundColor: style.textColor,
             .paragraphStyle: paragraphStyle
         ])
-        if let layout = style.lineLayout {
-            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: NSRange(location: 0, length: output.length), layout: layout)
-        }
-        return output
     }
 }

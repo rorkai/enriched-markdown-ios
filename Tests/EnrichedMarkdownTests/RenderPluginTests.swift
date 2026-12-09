@@ -306,7 +306,7 @@ final class RenderPluginTests: XCTestCase {
         let body = config.bodyFont
         XCTAssertLessThan(20 - max(body.leading, 0), body.ascender - body.descender)
         let plugin = StubPlugin(claimed: [.latexMathInline], makeRenderer: { TallStubAttachmentRenderer() })
-        let rendered = render("$a$ $b$ $c$", plugins: [plugin])
+        let rendered = render("$a$ $b$ $c$", plugins: [plugin]).text
 
         let storage = NSTextStorage(attributedString: rendered)
         let manager = NSLayoutManager()

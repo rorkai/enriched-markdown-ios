@@ -45,9 +45,7 @@ final class HeadingRenderer: NodeRenderer {
 
         let range = NSRange(location: start, length: output.length - start)
 
-        if let layout = config.themeLineHeight(of: path)?.layout(for: fonts) {
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, layout: layout)
-        }
+        let layout = config.themeLineHeight(of: path)?.layout(for: fonts)
 
         if let alignment = headingStyle.textAlignment {
             ParagraphStyleHelpers.applyTextAlignment(to: output, range: range, alignment: alignment)
@@ -69,6 +67,10 @@ final class HeadingRenderer: NodeRenderer {
                 at: spacingStart,
                 marginBottom: marginBottom
             )
+        }
+
+        if let layout {
+            context.setLineHeight(layout, ofParagraphsIn: NSRange(location: spacingStart, length: range.length), of: output)
         }
     }
 

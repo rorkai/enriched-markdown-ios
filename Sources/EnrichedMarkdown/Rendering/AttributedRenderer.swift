@@ -53,6 +53,7 @@ final class AttributedRenderer {
         context.clearBlockStyle()
         TrailingSpacing.strip(from: output, codeBlockPadding: config.codeBlock.padding ?? 0, context: context)
         BaselineShiftRenderer.applyShifts(to: output, context: context, config: config)
+        context.resolveLineHeights(in: output)
         SpoilerConcealment.conceal(output, in: NSRange(location: 0, length: output.length))
         factory.applyWritingDirection(to: output)
         return RenderedMarkdown(text: output, sourceMap: context.sourceMap)
