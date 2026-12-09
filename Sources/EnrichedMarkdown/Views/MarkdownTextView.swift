@@ -27,10 +27,12 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// as an identity token — reading it to compare would copy the whole
     /// document. This can.
     private var renderedText: NSAttributedString?
+    /// The instance the caller last passed. It equals `renderedText` but can come from other markdown.
+    private var acceptedText: NSAttributedString?
 
-    /// The markdown behind `renderedText`, if the caller passed it.
+    /// The markdown behind `acceptedText`, if the caller passed it.
     private var renderedMarkdown: String?
-    /// Where each run of `renderedText` came from in `renderedMarkdown`.
+    /// Where each run of `acceptedText` came from in `renderedMarkdown`.
     private var renderedSourceMap = SourceMap()
 
     private struct CachedFit {
@@ -319,7 +321,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         // guard below lets every update through and re-assigns the whole
         // document — measured at 30 re-assignments a second under a parent
         // that re-evaluates at frame rate.
-        if let renderedText, renderedText === attributedText { return }
+        if let acceptedText, acceptedText === attributedText { return }
+        acceptedText = attributedText
         guard !(self.attributedText?.isEqual(to: attributedText) ?? false) else {
             if fadesInAppendedText, markdown != renderedMarkdown {
                 appendedTextFade.sameTextDidRender(markdown: renderedMarkdown, to: markdown)

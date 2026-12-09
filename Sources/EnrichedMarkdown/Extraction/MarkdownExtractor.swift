@@ -83,7 +83,7 @@ enum MarkdownExtractor {
         var result = ""
         var state = ExtractionState()
 
-        sourceMap.enumerateRuns(of: attributedText, in: clamped) { attrs, attrRange, _ in
+        sourceMap.enumerateRuns(of: attributedText, in: clamped) { attrs, attrRange, _, _ in
             let text = (attributedText.string as NSString).substring(with: attrRange)
             guard !text.isEmpty else { return }
             appendRun(
@@ -105,7 +105,7 @@ enum MarkdownExtractor {
     /// any block handling.
     static func inlineMarkdown(for text: NSAttributedString, sourceMap: SourceMap) -> String {
         var result = ""
-        sourceMap.enumerateRuns(of: text, in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
+        sourceMap.enumerateRuns(of: text, in: NSRange(location: 0, length: text.length)) { attrs, range, _, _ in
             let run = (text.string as NSString).substring(with: range)
                 .replacingOccurrences(of: "\u{2028}", with: " ")
             result += applyInlineFormatting(run, traits: InlineTraits(attrs: attrs))

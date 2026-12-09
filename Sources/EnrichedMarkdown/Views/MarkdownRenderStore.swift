@@ -178,8 +178,10 @@ final class MarkdownRenderStore: ObservableObject {
 
     /// Flips one task item's checked state in place: rendered text and
     /// tracked source, no re-parse. Drops any in-flight render so a stale
-    /// result can't revert the toggle, then schedules its inputs again over
-    /// the toggled source, so a style change it carried is not lost.
+    /// result can't revert the toggle, then schedules its inputs again, so a
+    /// style change it carried is not lost. The pending source keeps the
+    /// toggle only where `TaskListInteraction.togglingSource(_:carryingInto:index:checked:)`
+    /// finds the same task in it.
     func applyTaskListToggle(index: Int, checked: Bool, config: MarkdownStyleConfiguration) {
         guard let toggled = TaskListInteraction.togglingItem(
             in: attributedText,
@@ -192,14 +194,14 @@ final class MarkdownRenderStore: ObservableObject {
         objectWillChange.send()
         attributedText = toggled
         if let shown = source {
-            source = RenderedSource(
-                markdown: TaskListInteraction.togglingSource(shown.markdown, index: index, checked: checked),
-                options: shown.options,
-                sourceMap: shown.sourceMap
+            let toggledSources = TaskListInteraction.togglingSource(
+                shown.markdown,
+                carryingInto: currentMarkdown,
+                index: index,
+                checked: checked
             )
-        }
-        if let markdown = currentMarkdown {
-            currentMarkdown = TaskListInteraction.togglingSource(markdown, index: index, checked: checked)
+            source = RenderedSource(markdown: toggledSources.shown, options: shown.options, sourceMap: shown.sourceMap)
+            currentMarkdown = toggledSources.pending
         }
         if let pending = pendingInputs {
             pendingInputs = nil

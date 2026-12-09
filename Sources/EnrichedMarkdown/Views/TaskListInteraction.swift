@@ -128,14 +128,42 @@ enum TaskListInteraction {
 
     /// Rewrites the `index`-th task marker in the markdown source.
     static func togglingSource(_ markdown: String, index: Int, checked: Bool) -> String {
-        guard index >= 0, let regex = taskMarkerRegex else { return markdown }
+        guard let marker = taskMarkerRange(at: index, in: markdown) else { return markdown }
+        return settingTaskMarker(in: marker, of: markdown, checked: checked)
+    }
 
+    /// Rewrites the `index`-th task marker in `shown`, the source of the text on screen, and the
+    /// same task in `pending`, a newer source that has not rendered yet.
+    ///
+    /// The marker in `pending` is the same task only if `pending` starts with `shown`, as it does
+    /// when text is appended. Otherwise `pending` comes back unchanged. A task inserted above the
+    /// tapped one would take its ordinal, and its offset too if the two lines start alike.
+    static func togglingSource(
+        _ shown: String,
+        carryingInto pending: String?,
+        index: Int,
+        checked: Bool
+    ) -> (shown: String, pending: String?) {
+        guard let marker = taskMarkerRange(at: index, in: shown) else { return (shown, pending) }
+        let toggled = settingTaskMarker(in: marker, of: shown, checked: checked)
+        guard let pending else { return (toggled, nil) }
+        if pending == shown {
+            return (toggled, toggled)
+        }
+        guard pending.utf8.starts(with: shown.utf8) else { return (toggled, pending) }
+        return (toggled, settingTaskMarker(in: marker, of: pending, checked: checked))
+    }
+
+    /// The UTF-16 range of the `index`-th task marker in `markdown`, from the list marker through `]`.
+    private static func taskMarkerRange(at index: Int, in markdown: String) -> NSRange? {
+        guard index >= 0, let regex = taskMarkerRegex else { return nil }
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: (markdown as NSString).length))
+        return index < matches.count ? matches[index].range : nil
+    }
+
+    private static func settingTaskMarker(in marker: NSRange, of markdown: String, checked: Bool) -> String {
         let nsMarkdown = markdown as NSString
-        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: nsMarkdown.length))
-        guard index < matches.count else { return markdown }
-
-        let match = matches[index]
-        let prefix = nsMarkdown.substring(with: match.range(at: 1))
-        return nsMarkdown.replacingCharacters(in: match.range, with: "\(prefix)[\(checked ? "x" : " ")]")
+        let listMarker = nsMarkdown.substring(with: NSRange(location: marker.location, length: marker.length - 3))
+        return nsMarkdown.replacingCharacters(in: marker, with: "\(listMarker)[\(checked ? "x" : " ")]")
     }
 }

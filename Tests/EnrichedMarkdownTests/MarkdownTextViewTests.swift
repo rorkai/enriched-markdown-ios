@@ -45,6 +45,7 @@ final class MarkdownTextViewTests: XCTestCase {
 
         XCTAssertEqual(show(twoLinks, "[A](u)[B](u)"), 2)
         XCTAssertEqual(show(oneLink, "[AB](u)"), 1)
+        XCTAssertEqual(show(twoLinks, "[A](u)[B](u)"), 2)
     }
 
     func testDisablingSelectionBlocksFirstResponder() {

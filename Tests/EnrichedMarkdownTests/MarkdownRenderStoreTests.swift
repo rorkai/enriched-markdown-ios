@@ -102,6 +102,34 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(copy((text.string as NSString).range(of: "# heading")), "\\# heading")
     }
 
+    func testATaskTappedWhileTextIsAppendedStaysCheckedWhenTheRenderLands() {
+        let store = MarkdownRenderStore()
+        render(store, MarkdownRenderInputs(markdown: "- [ ] milk", config: config))
+        store.schedule(MarkdownRenderInputs(markdown: "- [ ] milk\n- [ ] eggs", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [x] milk\n- [ ] eggs")
+        XCTAssertEqual(isChecked("milk", in: store), true)
+        XCTAssertEqual(isChecked("eggs", in: store), false)
+    }
+
+    func testATaskTappedWhileATaskIsInsertedAboveLeavesBothAsTheNewMarkdownHasThem() {
+        let store = MarkdownRenderStore()
+        render(store, MarkdownRenderInputs(markdown: "- [ ] milk", config: config))
+        store.schedule(MarkdownRenderInputs(markdown: "- [ ] call Sam\n- [ ] milk", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        XCTAssertEqual(store.source?.markdown, "- [x] milk")
+        XCTAssertEqual(isChecked("milk", in: store), true)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [ ] call Sam\n- [ ] milk")
+        XCTAssertEqual(isChecked("call Sam", in: store), false)
+        XCTAssertEqual(isChecked("milk", in: store), false)
+    }
+
     func testFirstFrameRendersInPlaceAndSkipsTheScheduleThatFollows() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)
@@ -143,6 +171,13 @@ final class MarkdownRenderStoreTests: XCTestCase {
         drainRenders(of: store)
         cancellable.cancel()
         XCTAssertEqual(published, 1, "render applied")
+    }
+
+    private func isChecked(_ item: String, in store: MarkdownRenderStore) -> Bool? {
+        let location = (store.attributedText.string as NSString).range(of: item).location
+        guard location != NSNotFound else { return nil }
+        let value = store.attributedText.attribute(MarkdownAttribute.taskListItem, at: location, effectiveRange: nil)
+        return value.map { MarkdownAttributeValue.boolValue(from: $0) }
     }
 
     /// Fails if `body` makes the store publish, now or once every render it

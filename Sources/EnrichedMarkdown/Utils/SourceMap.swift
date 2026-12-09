@@ -127,40 +127,37 @@ package struct SourceMap: Equatable {
         }
     }
 
-    /// The runs that overlap `range`, cut to it, with locations relative to its start. The result
-    /// matches the text that `attributedSubstring(from:)` returns for the same range.
-    func slice(_ range: NSRange) -> SourceMap {
-        var slice = SourceMap()
-        for run in runs[firstRun(endingAfter: range.location)...] {
-            let overlap = NSIntersectionRange(run.range, range)
-            guard overlap.length > 0 else { break }
-            var relativeRun = run
-            relativeRun.range = NSRange(location: overlap.location - range.location, length: overlap.length)
-            slice.runs.append(relativeRun)
-        }
-        return slice
-    }
-
     /// Calls `body` for each attribute run of `text` in `range`, split where a recorded run starts
     /// or ends. Two adjacent nodes with the same style therefore come out as separate parts.
-    /// `source` is the recorded run that covers the part, or `nil` if no node recorded it.
+    /// `source` is the recorded run that covers the part, or `nil` if no node recorded it. Set
+    /// `stop` to `true` to end the enumeration.
+    ///
+    /// - Parameter textStart: Where `text` starts in the render this map belongs to. Pass it when
+    ///   `text` is a substring of the render. Parts and `source` ranges are relative to `text`.
     func enumerateRuns(
         of text: NSAttributedString,
         in range: NSRange,
-        using body: (_ attributes: [NSAttributedString.Key: Any], _ part: NSRange, _ source: Run?) -> Void
+        textStart: Int = 0,
+        using body: (_ attributes: [NSAttributedString.Key: Any], _ part: NSRange, _ source: Run?, _ stop: inout Bool) -> Void
     ) {
-        var index = firstRun(endingAfter: range.location)
-        text.enumerateAttributes(in: range, options: []) { attributes, attributeRun, _ in
+        var index = firstRun(endingAfter: range.location + textStart)
+        text.enumerateAttributes(in: range, options: []) { attributes, attributeRun, stopAttributes in
             var location = attributeRun.location
             let end = NSMaxRange(attributeRun)
             while location < end {
-                while index < runs.count, NSMaxRange(runs[index].range) <= location {
+                while index < runs.count, NSMaxRange(runs[index].range) - textStart <= location {
                     index += 1
                 }
-                let next = index < runs.count ? runs[index] : nil
-                let covers = next.map { $0.range.location <= location } ?? false
-                let partEnd = min(end, covers ? NSMaxRange(next!.range) : next?.range.location ?? end)
-                body(attributes, NSRange(location: location, length: partEnd - location), covers ? next : nil)
+                var source = index < runs.count ? runs[index] : nil
+                source?.range.location -= textStart
+                let covers = source.map { $0.range.location <= location } ?? false
+                let partEnd = min(end, covers ? NSMaxRange(source!.range) : source?.range.location ?? end)
+                var stop = false
+                body(attributes, NSRange(location: location, length: partEnd - location), covers ? source : nil, &stop)
+                if stop {
+                    stopAttributes.pointee = true
+                    return
+                }
                 location = partEnd
             }
         }
@@ -168,6 +165,7 @@ package struct SourceMap: Equatable {
 
     /// The index of the first character in `range` that has a source position, if any does.
     func firstCharacterWithSourcePosition(in range: NSRange) -> Int? {
+        guard range.length > 0 else { return nil }
         for run in runs[firstRun(endingAfter: range.location)...] {
             guard run.range.location < NSMaxRange(range) else { return nil }
             if run.position != nil {

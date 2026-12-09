@@ -84,8 +84,7 @@ private extension MarkdownSourceSlicer {
         var runs: [MappedRun] = []
         var failed = false
 
-        sourceMap.enumerateRuns(of: attributedText, in: selection) { attrs, runRange, source in
-            guard !failed else { return }
+        sourceMap.enumerateRuns(of: attributedText, in: selection) { attrs, runRange, source, stop in
             if attrs[.attachment] != nil {
                 // Attachments map all-or-nothing: their placeholder is a
                 // single character, so the node range is never narrowed.
@@ -93,6 +92,7 @@ private extension MarkdownSourceSlicer {
                       sourceRange.length > 0,
                       NSMaxRange(sourceRange) <= sourceByteCount else {
                     failed = true
+                    stop = true
                     return
                 }
                 let nodeRange = sourceRange.location..<NSMaxRange(sourceRange)
@@ -110,6 +110,7 @@ private extension MarkdownSourceSlicer {
             }
             guard let source, let sourceRange = source.sourceRange else {
                 failed = true
+                stop = true
                 return
             }
 
@@ -126,6 +127,7 @@ private extension MarkdownSourceSlicer {
             let end = NSMaxRange(sourceRange) - string.substring(with: suffix).utf8.count
             guard start < end, end <= sourceByteCount else {
                 failed = true
+                stop = true
                 return
             }
             runs.append(MappedRun(
