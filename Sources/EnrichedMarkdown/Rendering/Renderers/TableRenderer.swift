@@ -87,7 +87,7 @@ final class TableRenderer: NodeRenderer {
 
     private func cellFont(isHeader: Bool, style: TableAttachmentStyle) -> UIFont {
         let base = style.font
-            ?? (config.paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)).withSize(style.fontSize)
+            ?? (config.paragraph.font ?? config.bodyFont).withSize(style.fontSize)
         guard isHeader else { return base }
         let headerBase = style.headerFont ?? base
         guard let boldDescriptor = headerBase.fontDescriptor.withSymbolicTraits(.traitBold) else {
@@ -104,8 +104,19 @@ final class TableRenderer: NodeRenderer {
         guard cellOutput.length > 0 else { return }
         let paragraphStyle = NSMutableParagraphStyle()
         if style.lineHeight > 0 {
-            paragraphStyle.minimumLineHeight = style.lineHeight
-            paragraphStyle.maximumLineHeight = style.lineHeight
+            let themeLineHeight = ThemeLineHeight(
+                style.lineHeight,
+                styleFont: config.table.font,
+                textStyle: config.table.textStyle,
+                contentSizeCategory: config.preferredContentSizeCategory
+            )
+            let lineHeight = ParagraphStyleHelpers.scaledLineHeight(
+                themeLineHeight,
+                of: cellOutput,
+                in: NSRange(location: 0, length: cellOutput.length)
+            )
+            paragraphStyle.minimumLineHeight = lineHeight
+            paragraphStyle.maximumLineHeight = lineHeight
         }
         switch align {
         case "center": paragraphStyle.alignment = .center

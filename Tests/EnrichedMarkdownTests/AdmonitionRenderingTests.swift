@@ -182,8 +182,10 @@ final class AdmonitionRenderingTests: XCTestCase {
         lineHeightConfig.blockquote.lineHeight = 30
         let result = render("> [!NOTE]\n> body", config: lineHeightConfig)
 
-        XCTAssertEqual(paragraphStyle(onWord: "Note", in: result)?.minimumLineHeight, 30)
-        XCTAssertEqual(paragraphStyle(onWord: "body", in: result)?.minimumLineHeight, 30)
+        for word in ["Note", "body"] {
+            let leading = max((attributes(onWord: word, in: result)[.font] as? UIFont)?.leading ?? 0, 0)
+            XCTAssertEqual(paragraphStyle(onWord: word, in: result)?.minimumLineHeight ?? 0, 30 - leading, accuracy: 0.001)
+        }
         XCTAssertGreaterThan(
             paragraphStyle(onWord: "Note", in: result)?.headIndent ?? 0,
             paragraphStyle(onWord: "body", in: result)?.headIndent ?? 0

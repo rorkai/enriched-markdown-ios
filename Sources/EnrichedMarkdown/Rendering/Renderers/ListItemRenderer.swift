@@ -36,7 +36,7 @@ final class ListItemRenderer: NodeRenderer {
         let marginLeading = config.list.marginLeading ?? 24
         let blockquoteIndent = CGFloat(context.blockquoteDepth) * blockquoteLevelSpacing()
         let totalIndent = blockquoteIndent + baseMarkerWidth + gapWidth + (CGFloat(nestingLevel) * marginLeading)
-        let lineHeight = config.list.lineHeight ?? 0
+        let lineHeight = ThemeLineHeight(config.list, in: config)
 
         let metadata: [NSAttributedString.Key: Any] = [
             MarkdownAttribute.listDepth: nestingLevel,
@@ -140,7 +140,7 @@ final class ListItemRenderer: NodeRenderer {
         nestingLevel: Int,
         metadata: [NSAttributedString.Key: Any],
         totalIndent: CGFloat,
-        lineHeight: CGFloat
+        lineHeight: ThemeLineHeight?
     ) {
         let string = output.string as NSString
         var location = itemRange.location
@@ -164,9 +164,10 @@ final class ListItemRenderer: NodeRenderer {
             style.firstLineHeadIndent = totalIndent
             style.headIndent = totalIndent
 
-            if lineHeight > 0 {
-                style.minimumLineHeight = lineHeight
-                style.maximumLineHeight = lineHeight
+            if let lineHeight {
+                let limits = ParagraphStyleHelpers.lineHeightLimits(lineHeight, of: output, in: applyRange)
+                style.minimumLineHeight = limits.minimum
+                style.maximumLineHeight = limits.maximum
             }
 
             var attributes = metadata

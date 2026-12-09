@@ -184,3 +184,12 @@ enum FontHelpers {
         return traits?[.slant] as? CGFloat
     }
 }
+
+extension UIFont {
+    /// The font of `style` at `category`, or at the system's text size if `category` is
+    /// unspecified.
+    static func preferredFont(forTextStyle style: TextStyle, at category: UIContentSizeCategory) -> UIFont {
+        guard category != .unspecified else { return preferredFont(forTextStyle: style) }
+        return preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+    }
+}

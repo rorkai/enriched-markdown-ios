@@ -19,7 +19,12 @@ public enum TableAlignment: String, Equatable, Sendable {
 
 public struct TableStyle: Equatable, Sendable {
     public var font: UIFont?
+    /// The text style that `font` grows with under Dynamic Type, if the theme made the font
+    /// from one. A monospaced font made from a text style does not keep the text style itself.
+    package var textStyle: UIFont.TextStyle?
     public var foregroundColor: UIColor?
+    /// The distance from one baseline to the next at the default text size. If the font grows
+    /// with Dynamic Type, the lines grow by the same factor.
     public var lineHeight: CGFloat?
     public var headerFont: UIFont?
     public var headerTextColor: UIColor?
@@ -72,7 +77,10 @@ public struct TableStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: TableStyle) {
-        font = other.font ?? font
+        if let font = other.font {
+            self.font = font
+            textStyle = other.textStyle
+        }
         foregroundColor = other.foregroundColor ?? foregroundColor
         lineHeight = other.lineHeight ?? lineHeight
         headerFont = other.headerFont ?? headerFont

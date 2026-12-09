@@ -19,13 +19,13 @@ final class BlankLineRenderer: NodeRenderer {
         ParagraphStyleHelpers.ensureStartingOnNewLine(in: output)
 
         let paragraph = config.paragraph
-        let font = paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let font = paragraph.font ?? config.bodyFont
 
         let start = output.length
         output.append(NSAttributedString(string: String(repeating: "\n", count: count), attributes: [.font: font]))
         let range = NSRange(location: start, length: output.length - start)
 
-        if let lineHeight = paragraph.lineHeight {
+        if let lineHeight = ThemeLineHeight(paragraph, in: config) {
             ParagraphStyleHelpers.applyLineHeight(to: output, range: range, lineHeight: lineHeight)
         }
         if let alignment = paragraph.textAlignment {

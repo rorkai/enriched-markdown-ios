@@ -18,7 +18,7 @@ final class BlockquoteRenderer: NodeRenderer {
         let levels = context.blockquoteLevels
 
         let blockStyle = config.blockquote
-        let font = blockStyle.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let font = blockStyle.font ?? config.bodyFont
         let color = blockStyle.foregroundColor ?? UIColor.label
         context.setBlockStyle(font: font, color: color, blockType: .blockquote)
 
@@ -144,7 +144,7 @@ final class BlockquoteRenderer: NodeRenderer {
             style.tailIndent = 0
             output.addAttribute(.paragraphStyle, value: style, range: applyRange)
 
-            if let lineHeight = config.blockquote.lineHeight {
+            if let lineHeight = ThemeLineHeight(config.blockquote, in: config) {
                 ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, lineHeight: lineHeight)
             }
         }

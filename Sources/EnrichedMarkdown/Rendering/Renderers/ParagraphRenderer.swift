@@ -14,7 +14,7 @@ final class ParagraphRenderer: NodeRenderer {
         let paragraphStyle = config.paragraph
 
         if isTopLevel {
-            let font = paragraphStyle.font ?? UIFont.preferredFont(forTextStyle: .body)
+            let font = paragraphStyle.font ?? config.bodyFont
             let color = paragraphStyle.foregroundColor ?? UIColor.label
             context.setBlockStyle(font: font, color: color)
         }
@@ -58,7 +58,7 @@ final class ParagraphRenderer: NodeRenderer {
 
         let range = NSRange(location: start, length: output.length - start)
 
-        if !isBlockImage, let lineHeight = paragraphStyle.lineHeight {
+        if !isBlockImage, let lineHeight = ThemeLineHeight(paragraphStyle, in: config) {
             ParagraphStyleHelpers.applyLineHeight(to: output, range: range, lineHeight: lineHeight)
         }
 
