@@ -259,7 +259,7 @@ final class CodeBlockShapedText {
     /// finds the first part it draws by bisection and stops at the first part past its end.
     private let isOrdered: [Bool]
     private let fonts: [CTFont]
-    private let colors: [UIColor]
+    let colors: [UIColor]
 
     /// Shapes the lines `ranges` of `text` with `typesetter` and keeps their glyphs. Each line is
     /// copied and released before the next one is shaped, so a long paragraph never holds all its
@@ -328,8 +328,9 @@ final class CodeBlockShapedText {
     /// A typesetter for `text`, which is the default typesetter if `shapesAlike` says that Core
     /// Text's limit on a long string moves none of the glyphs of `text`.
     static func typesetter(for text: NSAttributedString, shapesAlike: Bool) -> CTTypesetter {
+        let length = text.length
         typesetterCount.withLock { $0 += 1 }
-        typesetLength.withLock { $0 += text.length }
+        typesetLength.withLock { $0 += length }
         if shapesAlike {
             return CTTypesetterCreateWithAttributedString(text)
         }
@@ -457,6 +458,10 @@ final class CodeBlockShapedText {
         /// about a third of packing a highlighted block. Highlighted code reuses a few color
         /// objects, and `colors` keeps each one alive.
         private var colorIndices: [ObjectIdentifier: UInt32] = [:]
+        /// Colors by value. A color equal to one in `colors` but in an object of its own is found
+        /// here. Its identity is not recorded, because the object is not kept and its address could
+        /// later belong to another color.
+        private var colorValueIndices: [UIColor: UInt32] = [:]
         /// The color of the run before, because highlighted code repeats a few colors many times.
         private var lastColor: (color: UIColor, index: UInt32)?
         private let expectedGlyphs: Int
@@ -564,12 +569,15 @@ final class CodeBlockShapedText {
             if let last = lastColor, last.color === color {
                 return last.index
             }
-            let index = colorIndices[ObjectIdentifier(color)] ?? {
-                let index = UInt32(colors.count)
+            let index: UInt32
+            if let known = colorIndices[ObjectIdentifier(color)] ?? colorValueIndices[color] {
+                index = known
+            } else {
+                index = UInt32(colors.count)
                 colorIndices[ObjectIdentifier(color)] = index
+                colorValueIndices[color] = index
                 colors.append(color)
-                return index
-            }()
+            }
             lastColor = (color, index)
             return index
         }

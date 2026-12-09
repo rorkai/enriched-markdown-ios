@@ -293,6 +293,35 @@ final class CodeBlockLinesTests: XCTestCase {
         XCTAssertLessThanOrEqual(CodeBlockShapedText.typesetLength.withLock { $0 } - start, text.length)
     }
 
+    /// Core Text's limit can move glyphs in Courier, so long rows need a typesetter without it.
+    /// Each row got one of its own, and a log of 1,000 rows took 54 to 62 ms instead of 47 to 51.
+    func testDistinctLongRowsInCourierShareOneTypesetter() throws {
+        let courier = try XCTUnwrap(UIFont(name: "Courier", size: 14))
+        let rows = (0..<50).map { "\($0) " + String(repeating: "request ok ", count: 110) }
+        let text = NSAttributedString(string: rows.joined(separator: "\n"), attributes: [.font: courier])
+        let start = CodeBlockShapedText.typesetterCount.withLock { $0 }
+        _ = CodeBlockLines(attributedCode: text)
+
+        XCTAssertLessThanOrEqual(CodeBlockShapedText.typesetterCount.withLock { $0 } - start, 2)
+    }
+
+    /// The colors of a line were found by identity only. A highlighter that tags each token
+    /// and makes a color object for it added one color to the line for each of 4,096 tokens.
+    func testEqualColorsInObjectsOfTheirOwnShareOneEntry() throws {
+        let text = NSMutableAttributedString(attributedString: code(String(repeating: "Ab12", count: 4_096)))
+        func color(_ token: Int) -> UIColor {
+            UIColor(red: token.isMultiple(of: 2) ? 0.7 : 0.3, green: 0.2, blue: 0.4, alpha: 1)
+        }
+        for token in 0..<4_096 {
+            let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color(token), .init("Token"): token]
+            text.addAttributes(attributes, range: NSRange(location: token * 4, length: 4))
+        }
+        let lines = CodeBlockLines(attributedCode: text)
+
+        XCTAssertFalse(color(0) === color(2))
+        XCTAssertEqual(try XCTUnwrap(lines.shapedTexts.first).colors.count, 2)
+    }
+
     /// Long log lines that differ only in a request ID have the same `NSString` hash, so each
     /// line was compared with every line before it, and 4,000 of them took 1 s instead of 0.2 s.
     func testLongLinesWithTheSameStringHashTakeTimeInProportionToTheirCount() {
