@@ -1149,8 +1149,10 @@ final class CodeBlockAttachmentTests: XCTestCase {
         try assertStackedMarksPaintAboveTheirLine(after: lines, separator: "\u{2028}")
     }
 
-    /// Printable ASCII in a font without kerning gets the default typesetter, which sets a long
-    /// line faster. Its limit on a long string must then move none of the glyphs.
+    /// Printable ASCII in Menlo or the system monospaced font gets the default typesetter, which
+    /// sets a long line faster. Its limit on a long string must then move none of the glyphs.
+    /// Thonburi passed a check for kerning tables, yet the limit left out its ligatures, so any
+    /// other font, a feature setting or an attribute that shapes text gets the unbounded one.
     func testLongPrintableASCIIShapesAsTheUnboundedTypesetterShapesIt() throws {
         let json = "[" + (1...1000).map { "{\"id\":\($0),\"name\":\"Na \($0) Imy\",\"tag\":\"ok\",\"ok\":true}" }.joined(separator: ",") + "]"
         let printable = (0..<24_000).map { index -> String in
@@ -1159,7 +1161,10 @@ final class CodeBlockAttachmentTests: XCTestCase {
             return String(UnicodeScalar(UInt8(0x20 + index % 95)))
         }.joined()
         let menlo = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 13))
-        for font in [menlo, UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)] {
+        let system = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let italic = try XCTUnwrap(UIFont.monospacedSystemFont(ofSize: 13, weight: .bold).fontDescriptor.withSymbolicTraits(.traitItalic))
+        let fonts = [menlo, try XCTUnwrap(UIFont(name: "Menlo-BoldItalic", size: 13)), system, UIFont(descriptor: italic, size: 13)]
+        for font in fonts {
             for string in [json, printable] {
                 let text = NSAttributedString(string: string, attributes: [.font: font])
                 XCTAssertTrue(CodeBlockShapedText.shapesAlikeWithoutLimit(text))
@@ -1180,6 +1185,20 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(NSAttributedString(string: json, attributes: [.font: courier])))
         XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(NSAttributedString(string: json + "\u{1F642}", attributes: [.font: menlo])))
         XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(NSAttributedString(string: json)))
+        let thonburi = try XCTUnwrap(UIFont(name: "Thonburi", size: 13))
+        let slashlessZero: [[UIFontDescriptor.FeatureKey: Int]] = [[.type: 35, .selector: 6]]
+        let ligatures: [[UIFontDescriptor.FeatureKey: Int]] = [[.type: kLigaturesType, .selector: kCommonLigaturesOnSelector]]
+        let rightToLeft = [NSWritingDirection.rightToLeft.rawValue | NSWritingDirectionFormatType.embedding.rawValue]
+        let shapingAttributes: [[NSAttributedString.Key: Any]] = [
+            [.font: thonburi],
+            [.font: UIFont(descriptor: system.fontDescriptor.addingAttributes([.featureSettings: slashlessZero]), size: 13)],
+            [.font: UIFont(descriptor: menlo.fontDescriptor.addingAttributes([.featureSettings: ligatures]), size: 13)],
+            [.font: menlo, .ligature: 2], [.font: menlo, .kern: 1], [.font: system, .tracking: 0.5], [.font: system, .writingDirection: rightToLeft]
+        ]
+        for attributes in shapingAttributes {
+            let text = NSAttributedString(string: printable, attributes: attributes)
+            XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(text), "\(attributes)")
+        }
     }
 
     private func glyphsAndPositions(of line: CTLine) -> [CGFloat] {
@@ -1217,6 +1236,9 @@ final class CodeBlockAttachmentTests: XCTestCase {
         let style = try XCTUnwrap(attachments(in: render(python)).first).style
         for code in ["a\u{2029}", "a\n", "a\r\n", "a\u{2028}"] {
             let attributedCode = CodeBlockAttachment.attributedCode(code, style: style)
+            var lineHeights = PendingLineHeights()
+            lineHeights.recordCode(try XCTUnwrap(style.lineLayout), in: NSRange(location: 0, length: attributedCode.length))
+            lineHeights.resolve(in: attributedCode)
             let height = CodeBlockLines(attributedCode: attributedCode).size.height
             XCTAssertEqual(height, ReferenceText(attributedCode).height, accuracy: 0.01, code.debugDescription)
             XCTAssertEqual(height, 40, accuracy: 0.01, code.debugDescription)

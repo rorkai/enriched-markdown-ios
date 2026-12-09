@@ -244,6 +244,55 @@ final class CodeBlockLinesTests: XCTestCase {
         XCTAssertEqual(block?.shapedTexts.count, 1)
     }
 
+    /// A long row added above rows equal to it shaped glyphs of its own, because a render looked
+    /// only at the rows above a row for glyphs to share. Twenty updates that each added the same
+    /// row at the top kept twenty copies of its glyphs.
+    func testALongLineAddedAboveEqualLinesSharesTheirGlyphs() {
+        let row = String(repeating: "zA ", count: 800)
+        var code = ""
+        var block: CodeBlockLines?
+        for update in 1...20 {
+            code = "header-\(update)\n\(row)\nmarker-\(update)\n" + code
+            block = CodeBlockLines(attributedCode: self.code(code), previous: block)
+        }
+
+        XCTAssertEqual(block?.shapedTexts.count, 1)
+    }
+
+    /// The default typesetter leaves out ligatures in a long line, and the block set a long line
+    /// of a font that ligates with it. A line of "config " in 20 pt Thonburi came out 837.5 pt
+    /// wider than TextKit sets it, and Menlo with common ligatures turned on came out at another
+    /// width after the line streamed in than in a fresh render.
+    func testALongLineInAFontThatLigatesIsAsWideAsTheUnboundedTypesetterSetsIt() throws {
+        let line = String(repeating: "config ", count: 1_600) + "x"
+        let thonburi = try XCTUnwrap(UIFont(name: "Thonburi", size: 20))
+        let ligatures: [[UIFontDescriptor.FeatureKey: Int]] = [[.type: kLigaturesType, .selector: kCommonLigaturesOnSelector]]
+        let ligatingMenlo = UIFont(descriptor: menlo.fontDescriptor.addingAttributes([.featureSettings: ligatures]), size: 20)
+        for font in [thonburi, ligatingMenlo] {
+            let text = NSAttributedString(string: line, attributes: [.font: font])
+            let typesetter = try XCTUnwrap(CTTypesetterCreateWithAttributedStringAndOptions(
+                text, [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary
+            ))
+            let unbounded = CTLineGetTypographicBounds(CTTypesetterCreateLine(typesetter, CFRange(location: 0, length: text.length)), nil, nil, nil)
+            let half = CodeBlockLines(attributedCode: text.attributedSubstring(from: NSRange(location: 0, length: text.length / 2)))
+
+            XCTAssertEqual(CodeBlockLines(attributedCode: text).size.width, unbounded, accuracy: 0.5, "\(font.fontName)")
+            XCTAssertEqual(CodeBlockLines(attributedCode: text, previous: half).size.width, unbounded, accuracy: 0.5, "\(font.fontName)")
+        }
+    }
+
+    /// One plain header above long rows with emoji made the block typeset all of its code for
+    /// that one line, and then each row again, so a log of such rows took a third longer to lay
+    /// out with a header than without one.
+    func testAPlainHeaderAboveRowsWithEmojiTypesetsTheCodeOnce() {
+        let rows = (0..<50).map { "\u{1F7E2} \($0) " + String(repeating: "request ok ", count: 110) }
+        let text = code((["level message"] + rows).joined(separator: "\n"))
+        let start = CodeBlockShapedText.typesetLength.withLock { $0 }
+        _ = CodeBlockLines(attributedCode: text)
+
+        XCTAssertLessThanOrEqual(CodeBlockShapedText.typesetLength.withLock { $0 } - start, text.length)
+    }
+
     /// Long log lines that differ only in a request ID have the same `NSString` hash, so each
     /// line was compared with every line before it, and 4,000 of them took 1 s instead of 0.2 s.
     func testLongLinesWithTheSameStringHashTakeTimeInProportionToTheirCount() {

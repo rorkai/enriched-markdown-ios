@@ -113,6 +113,9 @@ final class CodeBlockLines {
 
         let unmatchedLength = matches.isEmpty ? units.count : breaks.indices.reduce(0) { matches[$1] == nil ? $0 + breaks[$1].length : $0 }
         var build = Build(code: code, units: units, breaks: breaks, shapesMostOfTheCode: unmatchedLength * 2 >= units.count)
+        if let previous, !matches.isEmpty {
+            build.indexKeptLines(matches, from: previous)
+        }
         for paragraph in paragraphs {
             if !paragraph.isLeftToRight, matches.isEmpty || matches[paragraph.lines.lowerBound] == nil {
                 build.addParagraph(paragraph)
@@ -253,25 +256,17 @@ final class CodeBlockLines {
     /// descent to the paragraph's line height limits, keeps the descent at the
     /// bottom of that height, and adds the leading below it (measured on iOS
     /// 26.5 and 27.2, 2026-12-08).
-    private static func verticalMetrics(of code: NSAttributedString, in range: NSRange, kerning: inout KerningFonts) -> VerticalMetrics {
+    private static func verticalMetrics(of code: NSAttributedString, in range: NSRange, styles: inout CodeBlockRunStyles) -> VerticalMetrics {
         let characters = range.length > 0 ? range : NSRange(location: max(range.location - 1, 0), length: min(code.length, 1))
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         var leading: CGFloat = 0
-        var kerns = false
-        code.enumerateAttribute(.font, in: characters, options: .longestEffectiveRangeNotRequired) { value, _, _ in
-            guard let font = value as? UIFont else {
-                kerns = true
-                let font = UIFont(name: "Helvetica", size: 12) ?? .systemFont(ofSize: 12)
-                ascent = max(ascent, font.ascender)
-                descent = max(descent, -font.descender)
-                leading = max(leading, font.leading)
-                return
-            }
-            ascent = max(ascent, font.ascender)
-            descent = max(descent, -font.descender)
-            leading = max(leading, font.leading)
-            kerns = kerns || kerning.kerns(font)
+        var shapesAlike = true
+        styles.forEachRun(of: code, in: characters) { style in
+            ascent = max(ascent, style.ascent)
+            descent = max(descent, style.descent)
+            leading = max(leading, style.leading)
+            shapesAlike = shapesAlike && style.shapesAlike
         }
         var height = ascent + descent
         if characters.length > 0, let style = code.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle {
@@ -282,7 +277,14 @@ final class CodeBlockLines {
                 height = min(height, style.maximumLineHeight)
             }
         }
-        return VerticalMetrics(height: height + leading, baseline: height - descent, kerns: kerns)
+        return VerticalMetrics(height: height + leading, baseline: height - descent, shapesAlike: shapesAlike)
+    }
+
+    /// A run of a range that lines were compared with, and where the run ends, counted from the
+    /// start of the range.
+    struct KnownRun {
+        let end: Int
+        let attributes: CFDictionary
     }
 
     /// A typesetter over `text`, which holds a range of the code from `start` on.
@@ -292,27 +294,12 @@ final class CodeBlockLines {
         let start: Int
     }
 
-    /// A line's height and baseline before it is measured, and whether a font of the line kerns.
+    /// A line's height and baseline before it is measured, and whether the attributes of every
+    /// run of the line pass ``CodeBlockShapedText/shapesPlainCharactersAlike(_:)``.
     struct VerticalMetrics {
         let height: CGFloat
         let baseline: CGFloat
-        let kerns: Bool
-    }
-
-    /// Which fonts of a block have a kerning table, looked up once for each font.
-    struct KerningFonts {
-        private var last: (font: UIFont, kerns: Bool)?
-        private var known: [ObjectIdentifier: Bool] = [:]
-
-        mutating func kerns(_ font: UIFont) -> Bool {
-            if let last, last.font === font {
-                return last.kerns
-            }
-            let kerns = known[ObjectIdentifier(font)] ?? CodeBlockShapedText.hasKerningTable(font)
-            known[ObjectIdentifier(font)] = kerns
-            last = (font, kerns)
-            return kerns
-        }
+        let shapesAlike: Bool
     }
 }
 
@@ -334,13 +321,20 @@ private extension CodeBlockLines {
         /// The glyphs that this block keeps, by the hash of the characters they were shaped
         /// from, with where those characters are in `code`.
         private var shapedByHash: [Int: [(text: CodeBlockShapedText, range: NSRange)]] = [:]
+        /// The attribute runs of each range in `shapedByHash` that a line was compared with, by
+        /// where the range starts.
+        private var runsByLocation: [Int: [KnownRun]] = [:]
         /// Short lines in a row. One typesetter measures them together.
         private var span: [Int] = []
         /// Whether Core Text's limit on a long string moves no glyph of the lines in `span`.
         private var spanShapesAlike = true
-        private var kerning = KerningFonts()
-        /// The default typesetter over all of `code`, once a line uses it.
+        private var styles = CodeBlockRunStyles()
+        /// The default typesetter over all of `code`, once a second range that it could shape
+        /// asks for it.
         private var codeTypesetter: CTTypesetter?
+        /// How many ranges that the default typesetter over all of `code` could shape have asked
+        /// for a typesetter.
+        private var rangesForCodeTypesetter = 0
         private let cache = CodeBlockShapingCache()
 
         init(code: NSAttributedString, units: [unichar], breaks: [LineBreak], shapesMostOfTheCode: Bool) {
@@ -356,9 +350,10 @@ private extension CodeBlockLines {
         /// short lines after it. A long line is shaped at once and keeps its glyphs.
         mutating func addLine(_ index: Int) {
             let line = breaks[index]
-            let kerns = addMetrics(of: line)
+            let attributesShapeAlike = addMetrics(of: line)
             guard line.length > 0 else { return }
-            let shapesAlike = !kerns && units[line.location..<line.location + line.length].allSatisfy(CodeBlockShapedText.isPlainCharacter)
+            let characters = units[line.location..<line.location + line.length]
+            let shapesAlike = attributesShapeAlike && characters.allSatisfy(CodeBlockShapedText.isPlainCharacter)
             guard line.length > CodeBlockLines.longLineLength else {
                 span.append(index)
                 spanShapesAlike = spanShapesAlike && shapesAlike
@@ -391,12 +386,21 @@ private extension CodeBlockLines {
             }
             if !previous.shapedLines.isEmpty, previous.shapedLines[match.line].text >= 0 {
                 let kept = previous.shapedLines[match.line]
-                let text = previous.shapedTexts[Int(kept.text)]
-                let isFirstUse = textIndices[ObjectIdentifier(text)] == nil
-                keep(text, line: Int(kept.line), as: index)
-                if isFirstUse, text.measures.count == 1 {
-                    shapedByHash[text.sourceHash, default: []].append((text, NSRange(location: breaks[index].location, length: breaks[index].length)))
-                }
+                keep(previous.shapedTexts[Int(kept.text)], line: Int(kept.line), as: index)
+            }
+        }
+
+        /// Lets lines that this block shapes share the glyphs that matched long lines keep from
+        /// `previous`, even if they come before those lines, as a row prepended above copies of
+        /// itself does.
+        mutating func indexKeptLines(_ matches: [Match?], from previous: CodeBlockLines) {
+            guard !previous.shapedLines.isEmpty else { return }
+            var indexed = Set<ObjectIdentifier>()
+            for (index, match) in matches.enumerated() {
+                guard let match, previous.shapedLines[match.line].text >= 0 else { continue }
+                let text = previous.shapedTexts[Int(previous.shapedLines[match.line].text)]
+                guard text.measures.count == 1, indexed.insert(ObjectIdentifier(text)).inserted else { continue }
+                shapedByHash[text.sourceHash, default: []].append((text, NSRange(location: breaks[index].location, length: breaks[index].length)))
             }
         }
 
@@ -422,13 +426,14 @@ private extension CodeBlockLines {
         }
 
         /// A line as its fonts and its paragraph's line height limits size it, before it is
-        /// measured. Returns whether a font of the line kerns.
+        /// measured. Returns whether the attributes of every run of the line pass
+        /// ``CodeBlockShapedText/shapesPlainCharactersAlike(_:)``.
         @discardableResult
         private mutating func addMetrics(of line: LineBreak) -> Bool {
             let vertical = CodeBlockLines.verticalMetrics(
                 of: code,
                 in: NSRange(location: line.location, length: line.end - line.location),
-                kerning: &kerning
+                styles: &styles
             )
             metrics.append(Metrics(
                 location: line.location,
@@ -437,17 +442,27 @@ private extension CodeBlockLines {
                 baseline: vertical.baseline,
                 overhang: vertical.height
             ))
-            return vertical.kerns
+            return vertical.shapesAlike
         }
 
         /// The typesetter that shapes `range`.
+        ///
         /// If the lines shape alike with Core Text's limit and the render shapes most of the code,
         /// one default typesetter over all of the code shapes them, so their text is not copied.
+        /// Creating that typesetter shapes all of the code, which one short range does not repay,
+        /// as in a log whose header is the only plain line. So the first such range copies its
+        /// text unless it holds half of the code, and the second creates the typesetter.
         private mutating func shaping(_ range: NSRange, shapesAlike: Bool) -> Shaping {
             if shapesAlike, shapesMostOfTheCode || range.length == code.length {
-                let typesetter = codeTypesetter ?? CodeBlockShapedText.typesetter(for: code, shapesAlike: true)
-                codeTypesetter = typesetter
-                return Shaping(text: code, typesetter: typesetter, start: 0)
+                rangesForCodeTypesetter += 1
+                if let codeTypesetter {
+                    return Shaping(text: code, typesetter: codeTypesetter, start: 0)
+                }
+                if rangesForCodeTypesetter > 1 || range.length * 2 >= code.length {
+                    let typesetter = CodeBlockShapedText.typesetter(for: code, shapesAlike: true)
+                    codeTypesetter = typesetter
+                    return Shaping(text: code, typesetter: typesetter, start: 0)
+                }
             }
             let text = range.length == code.length ? code : code.attributedSubstring(from: range)
             return Shaping(text: text, typesetter: CodeBlockShapedText.typesetter(for: text, shapesAlike: shapesAlike), start: range.location)
@@ -460,8 +475,8 @@ private extension CodeBlockLines {
         private mutating func shape(_ range: NSRange, lines numbers: Range<Int>, shapesAlike: Bool) {
             let hash = CodeBlockShapedText.hash(of: units[range.location..<NSMaxRange(range)])
             let text: CodeBlockShapedText
-            if let known = shapedByHash[hash]?.first(where: { holdTheSameText($0.range, range) }) {
-                text = known.text
+            if let known = sameText(as: range, among: shapedByHash[hash] ?? []) {
+                text = known
             } else {
                 let shaped = autoreleasepool {
                     let shaping = shaping(range, shapesAlike: shapesAlike)
@@ -478,11 +493,56 @@ private extension CodeBlockLines {
             }
         }
 
-        /// Whether two ranges of the code hold the same characters with the same attributes.
-        private func holdTheSameText(_ one: NSRange, _ other: NSRange) -> Bool {
-            one.length == other.length
-                && units[one.location..<NSMaxRange(one)].elementsEqual(units[other.location..<NSMaxRange(other)])
-                && code.attributedSubstring(from: one).isEqual(to: code.attributedSubstring(from: other))
+        /// The glyphs of the first of `candidates` whose range holds the same characters with the
+        /// same attributes as `range`.
+        private mutating func sameText(as range: NSRange, among candidates: [(text: CodeBlockShapedText, range: NSRange)]) -> CodeBlockShapedText? {
+            for candidate in candidates where holdTheSameText(candidate.range, range) {
+                return candidate.text
+            }
+            return nil
+        }
+
+        /// Whether `range` holds the same characters with the same attributes as `known`. The
+        /// runs of `known` are kept after the first comparison, and those of `range` are read
+        /// from start to end. Reading the two ranges in turn made Core Foundation search its runs
+        /// from far away at each step, and so did copying them as substrings, which took most of
+        /// the time for a thousand copies of one highlighted row.
+        private mutating func holdTheSameText(_ known: NSRange, _ range: NSRange) -> Bool {
+            guard known.length == range.length,
+                  units[known.location..<NSMaxRange(known)].elementsEqual(units[range.location..<NSMaxRange(range)])
+            else { return false }
+            let knownRuns = runs(of: known)
+            guard knownRuns.last?.end == known.length else { return false }
+            let attributed = code as CFAttributedString
+            var offset = 0
+            var index = 0
+            while offset < range.length {
+                while knownRuns[index].end <= offset {
+                    index += 1
+                }
+                var run = CFRange()
+                guard let attributes = CFAttributedStringGetAttributes(attributed, range.location + offset, &run),
+                      attributes === knownRuns[index].attributes || CFEqual(attributes, knownRuns[index].attributes)
+                else { return false }
+                offset = min(run.location + run.length - range.location, knownRuns[index].end)
+            }
+            return true
+        }
+
+        private mutating func runs(of range: NSRange) -> [KnownRun] {
+            if let runs = runsByLocation[range.location] {
+                return runs
+            }
+            var runs: [KnownRun] = []
+            var location = range.location
+            while location < NSMaxRange(range) {
+                var run = CFRange()
+                guard let attributes = CFAttributedStringGetAttributes(code as CFAttributedString, location, &run) else { break }
+                location = min(run.location + run.length, NSMaxRange(range))
+                runs.append(KnownRun(end: location - range.location, attributes: attributes))
+            }
+            runsByLocation[range.location] = runs
+            return runs
         }
 
         private mutating func keep(_ text: CodeBlockShapedText, line: Int, as index: Int) {
