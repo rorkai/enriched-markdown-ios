@@ -42,13 +42,9 @@ final class ImageDownloader: ImageDownloading {
     /// Loads waiting on a resolver's answer, apart per resolver, so a view
     /// never takes the answer of a resolver it does not have.
     private var inFlightResolutions: [ResolutionKey: [(ImageLoadResult) -> Void]] = [:]
-    /// Notices that resolvers answered, so a render shows them as at once as
-    /// a cached image. Each holds only for the resolver that answered it.
-    private let notices: NSCache<NSString, ResolvedNotice> = {
-        let cache = NSCache<NSString, ResolvedNotice>()
-        cache.countLimit = 200
-        return cache
-    }()
+    /// The notices each resolver answered, by request key, so a render shows
+    /// them as at once as a cached image. They go with their resolver.
+    private let notices = NSMapTable<AnyObject, ResolverNotices>.weakToStrongObjects()
     private let lock = NSLock()
 
     private static let sharedResolvedCache = URLCache(
@@ -173,17 +169,19 @@ final class ImageDownloader: ImageDownloading {
 
         let headers = ImageCacheKey.normalizedHeaders(headers)
         let requestKey = ImageCacheKey.resolvedRequestKey(url: source, headers: headers)
+        lock.lock()
+        let notice = notices.object(forKey: resolver)?.bySource[requestKey]
+        lock.unlock()
+        if let notice {
+            completion(.notice(notice))
+            return
+        }
         if let cached = MarkdownImageAttachment.resolvedImageCache.object(forKey: requestKey as NSString) {
             completion(.image(cached))
             return
         }
 
         let key = ResolutionKey(resolver: ObjectIdentifier(resolver), requestKey: requestKey)
-        if let notice = notices.object(forKey: key.description as NSString), notice.resolver === resolver {
-            completion(.notice(notice.text))
-            return
-        }
-
         lock.lock()
         if var existing = inFlightResolutions[key] {
             existing.append(completion)
@@ -205,7 +203,7 @@ final class ImageDownloader: ImageDownloading {
             }
             switch await resolver.imageSource(for: source) {
             case .notice(let text):
-                notices.setObject(ResolvedNotice(resolver: resolver, text: text), forKey: key.description as NSString)
+                keep(text, for: requestKey, from: resolver)
                 finishResolution(.notice(text), for: key)
             case .url(let url):
                 let image = await fetch(url, headers: headers, storingUnder: cacheRequest)
@@ -234,6 +232,14 @@ final class ImageDownloader: ImageDownloading {
         return image
     }
 
+    private func keep(_ notice: String, for requestKey: String, from resolver: any MarkdownImageSourceResolver) {
+        lock.lock()
+        defer { lock.unlock() }
+        let kept = notices.object(forKey: resolver) ?? ResolverNotices()
+        kept.bySource[requestKey] = notice
+        notices.setObject(kept, forKey: resolver)
+    }
+
     private func finishResolution(_ result: ImageLoadResult, for key: ResolutionKey) {
         if case .image(let image?) = result {
             MarkdownImageAttachment.resolvedImageCache.setObject(image, forKey: key.requestKey as NSString, cost: image.byteCost)
@@ -246,25 +252,13 @@ final class ImageDownloader: ImageDownloading {
         }
     }
 
-    private struct ResolutionKey: Hashable, CustomStringConvertible {
+    private struct ResolutionKey: Hashable {
         let resolver: ObjectIdentifier
         let requestKey: String
-
-        var description: String {
-            "\(resolver)|\(requestKey)"
-        }
     }
 
-    /// A notice and the resolver that answered it, which a later resolver at
-    /// the same address is not.
-    private final class ResolvedNotice {
-        weak var resolver: AnyObject?
-        let text: String
-
-        init(resolver: AnyObject, text: String) {
-            self.resolver = resolver
-            self.text = text
-        }
+    private final class ResolverNotices {
+        var bySource: [String: String] = [:]
     }
 
     /// A request for `source` when it is an http or https URL.

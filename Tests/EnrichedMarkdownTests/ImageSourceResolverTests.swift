@@ -110,6 +110,18 @@ final class ImageSourceResolverTests: XCTestCase {
         XCTAssertEqual(resolver.askedSources, [source])
     }
 
+    func testResolverKeepsItsNoticeAfterAnotherLoadsTheImage() throws {
+        let source = "https://cdn.example/\(#function).png"
+        let blocking = StubImageSourceResolver(.notice("Blocked"))
+        let downloader = makeDownloader()
+        _ = load(source, with: downloader, resolver: blocking)
+        _ = load(source, with: downloader, resolver: StubImageSourceResolver(.url(try XCTUnwrap(URL(string: source)))))
+
+        let again = load(source, with: downloader, resolver: blocking)
+
+        guard case .notice("Blocked") = again else { return XCTFail("Expected the kept notice, got \(String(describing: again))") }
+    }
+
     func testResolvedImageIsKeptUnderTheSourceForTheNextURL() throws {
         let source = "https://api.example/media/\(#function).png"
         let firstURL = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png?signature=1"))
