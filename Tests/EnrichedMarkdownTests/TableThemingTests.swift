@@ -250,7 +250,7 @@ final class TableThemingTests: XCTestCase {
 
     func testLinkURLResolvesInsideLinkedCell() {
         guard let table = attachment(for: tableMarkdown) else { return XCTFail("no table") }
-        let gridView = TableGridView(model: table.model, layout: table.layout, style: table.style)
+        let gridView = TableGridView(attachment: table)
         gridView.frame = CGRect(x: 0, y: 0, width: table.layout.totalWidth, height: table.layout.totalHeight)
 
         // The link sits in row 1 (first body row), column 2.

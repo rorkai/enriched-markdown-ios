@@ -27,14 +27,16 @@ private struct WidthCases: Decodable {
 /// a caller passes the opener callback or not.
 final class Md4cEventLogTests: XCTestCase {
     private static let rendererFlags = MarkdownParserBridge.md4cFlagMask(for: .commonMark)
-    private static let modes = [MD4C_EVENT_LOG_PARSE, MD4C_EVENT_LOG_NULL_OPENER, MD4C_EVENT_LOG_OPENERS]
+    private static let modes = [
+        MD4C_EVENT_LOG_PARSE, MD4C_EVENT_LOG_NULL_OPENER, MD4C_EVENT_LOG_OPENERS, MD4C_EVENT_LOG_TABLE_OPENERS
+    ]
 
     private func fixture() throws -> Fixture {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "md4c-event-logs", withExtension: "json"))
         return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
     }
 
-    /// The log of `markdown`, without the `opener` lines that only MD4C_EVENT_LOG_OPENERS adds.
+    /// The log of `markdown`, without the `opener` lines that the modes with a callback add.
     private func log(_ markdown: String, flags: UInt32, mode: Md4cEventLogMode) -> String {
         let lines = rawLog(markdown, flags: flags, mode: mode).split(separator: "\n", omittingEmptySubsequences: false)
         return lines.filter { !$0.hasPrefix("opener ") }.joined(separator: "\n")
@@ -137,22 +139,49 @@ final class Md4cEventLogTests: XCTestCase {
     /// Every thematic break, code block, table and image gets an opener right before md4c enters
     /// it, at the byte where it opens, and nothing else gets one.
     func testOpenersComeRightBeforeEachRuleCodeBlockTableAndImage() throws {
+        XCTAssertEqual(try openerFailures(mode: MD4C_EVENT_LOG_OPENERS), [])
+    }
+
+    /// With table openers, every table row also gets one at its first byte, and every cell that
+    /// its row has text for gets one after the pipe before it, or at its row's first byte.
+    func testTableOpenersComeRightBeforeEachRowAndEachCellWithText() throws {
+        XCTAssertEqual(try openerFailures(mode: MD4C_EVENT_LOG_TABLE_OPENERS), [])
+    }
+
+    func testACellThatMd4cAddsToAShortRowGetsNoOpener() {
+        let lines = rawLog("| a | b |\n|-|-|\n| x |", flags: Self.rendererFlags, mode: MD4C_EVENT_LOG_TABLE_OPENERS)
+            .split(separator: "\n")
+            .filter { $0.hasPrefix("opener ") || $0 == "enter TR" || $0.hasPrefix("enter TH ") || $0.hasPrefix("enter TD ") }
+        XCTAssertEqual(lines, [
+            "opener 0", "opener 0", "enter TR", "opener 1", "enter TH align=0", "opener 5", "enter TH align=0",
+            "opener 16", "enter TR", "opener 17", "enter TD align=0", "enter TD align=0"
+        ])
+    }
+
+    private func openerFailures(mode: Md4cEventLogMode) throws -> [String] {
         let fixture = try fixture()
         let documents = fixture.cases.map(\.markdown) + fixture.generated.map { $0[0] }
             + fixture.widths.lines.flatMap { line in (0..<fixture.widths.count).map { widthDocument(line, width: $0) } }
+        let reportsTables = mode == MD4C_EVENT_LOG_TABLE_OPENERS
         var failures: [String] = []
         for markdown in documents {
             let bytes = Array(markdown.utf8)
             for flags in fixture.flags {
-                let lines = rawLog(markdown, flags: flags, mode: MD4C_EVENT_LOG_OPENERS).split(separator: "\n")
+                let lines = rawLog(markdown, flags: flags, mode: mode).split(separator: "\n")
+                var rowStart = -1
                 for (index, line) in lines.enumerated() {
                     let opens = line.hasPrefix("enter HR") || line.hasPrefix("enter CODE fence=")
                         || line.hasPrefix("enter TABLE ") || line.hasPrefix("enter IMG ")
+                        || (reportsTables && line == "enter TR")
                     let previous = index > 0 ? lines[index - 1] : ""
+                    if line == "enter TR" {
+                        rowStart = previous.hasPrefix("opener ") ? Int(previous.dropFirst("opener ".count)) ?? -1 : -1
+                    }
                     if line.hasPrefix("opener ") {
                         let next = index + 1 < lines.count ? String(lines[index + 1]) : ""
                         let offset = Int(line.dropFirst("opener ".count)) ?? -1
-                        if !isOpener(offset, of: next, in: bytes) {
+                        let cellStart = reportsTables ? rowStart : nil
+                        if !isOpener(offset, of: next, rowStart: cellStart, in: bytes) {
                             failures.append("\(markdown.debugDescription), flags \(flags): \(line) before \(next)")
                         }
                     } else if opens, !previous.hasPrefix("opener ") {
@@ -161,13 +190,23 @@ final class Md4cEventLogTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(failures, [])
+        return failures
     }
 
-    private func isOpener(_ offset: Int, of line: String, in bytes: [UInt8]) -> Bool {
+    /// Whether `offset` is where the block or image that `line` enters opens. A table row or cell
+    /// opens there only with table openers, which `rowStart` gives as the current row's first byte.
+    private func isOpener(_ offset: Int, of line: String, rowStart: Int?, in bytes: [UInt8]) -> Bool {
         guard offset >= 0, offset < bytes.count else { return false }
         let byte = bytes[offset]
         let isBlank = [0x20, 0x09, 0x0A, 0x0D].contains(byte)
+        if let rowStart {
+            if line == "enter TR" {
+                return byte != 0x20 && byte != 0x09
+            }
+            if line.hasPrefix("enter TH ") || line.hasPrefix("enter TD ") {
+                return (offset > 0 && bytes[offset - 1] == UInt8(ascii: "|")) || offset == rowStart
+            }
+        }
         if line.hasPrefix("enter IMG ") {
             return byte == UInt8(ascii: "!")
         }

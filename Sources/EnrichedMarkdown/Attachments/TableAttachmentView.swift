@@ -40,17 +40,13 @@ final class TableAttachmentViewProvider: NSTextAttachmentViewProvider {
 
 final class TableAttachmentView: UIView, UIScrollViewDelegate, UIContextMenuInteractionDelegate {
     private let scrollView = HorizontalBlockScrollView()
-    private let gridView: TableGridView
+    let gridView: TableGridView
     private let attachment: TableAttachment
     private var didRestoreOffset = false
 
     init(attachment: TableAttachment) {
         self.attachment = attachment
-        self.gridView = TableGridView(
-            model: attachment.model,
-            layout: attachment.layout,
-            style: attachment.style
-        )
+        self.gridView = TableGridView(attachment: attachment)
         super.init(frame: .zero)
 
         scrollView.showsVerticalScrollIndicator = false
@@ -73,6 +69,15 @@ final class TableAttachmentView: UIView, UIScrollViewDelegate, UIContextMenuInte
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        attachment.view = self
+        if let textView = enclosingMarkdownTextView(), textView.fadesInAppendedText {
+            textView.appendedTextFade.tableViewDidMoveToWindow()
+        }
     }
 
     override func layoutSubviews() {
@@ -162,19 +167,33 @@ final class TableAttachmentView: UIView, UIScrollViewDelegate, UIContextMenuInte
     }
 }
 
-/// Draws the whole grid in one pass; cell rects overlap by one border width
-/// so adjacent strokes coincide.
+/// Shows a table's grid as two layers, its backgrounds and borders below and its cells' text
+/// above, so the fade of appended text can mask new text without the backgrounds around it.
+/// Cell rects overlap by one border width so adjacent strokes coincide.
 final class TableGridView: UIView {
     private let model: TableModel
     private let layout: TableAttachmentLayout
     private let style: TableAttachmentStyle
+    private var cellLayouts: [CellIndex: TableCellLayout] = [:]
+    /// Draws each cell's background and border.
+    let backgroundView: UIView
+    /// Draws each cell's text.
+    let cellTextView: UIView
 
-    init(model: TableModel, layout: TableAttachmentLayout, style: TableAttachmentStyle) {
-        self.model = model
-        self.layout = layout
-        self.style = style
+    init(attachment: TableAttachment) {
+        model = attachment.model
+        layout = attachment.layout
+        style = attachment.style
+        backgroundView = TableGridLayerView { [model, layout, style] rect in
+            Self.drawBackgrounds(in: rect, model: model, layout: layout, style: style)
+        }
+        cellTextView = TableGridLayerView { [model, layout, style] rect in
+            Self.drawText(in: rect, model: model, layout: layout, style: style)
+        }
         super.init(frame: .zero)
         isOpaque = false
+        addSubview(backgroundView)
+        addSubview(cellTextView)
     }
 
     @available(*, unavailable)
@@ -182,15 +201,25 @@ final class TableGridView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        backgroundView.frame = bounds
+        cellTextView.frame = bounds
+    }
 
-        var yOffset: CGFloat = 0
+    private static func drawBackgrounds(
+        in rect: CGRect,
+        model: TableModel,
+        layout: TableAttachmentLayout,
+        style: TableAttachmentStyle
+    ) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
         var bodyRowIndex = 0
         for (rowIndex, row) in model.rows.enumerated() {
             let rowHeight = layout.rowHeights[rowIndex]
+            let yOffset = layout.rowOrigins[rowIndex]
             let isHeaderRow = row.first?.isHeader ?? false
-            let background = rowBackground(isHeader: isHeaderRow, bodyRowIndex: bodyRowIndex)
+            let background = rowBackground(isHeader: isHeaderRow, bodyRowIndex: bodyRowIndex, style: style)
             if !isHeaderRow {
                 bodyRowIndex += 1
             }
@@ -210,22 +239,36 @@ final class TableGridView: UIView {
                 context.setStrokeColor(style.borderColor.cgColor)
                 context.setLineWidth(style.borderWidth)
                 context.stroke(cellRect)
+                xOffset += columnWidth
+            }
+        }
+    }
 
+    private static func drawText(
+        in rect: CGRect,
+        model: TableModel,
+        layout: TableAttachmentLayout,
+        style: TableAttachmentStyle
+    ) {
+        for (rowIndex, row) in model.rows.enumerated() {
+            let yOffset = layout.rowOrigins[rowIndex]
+            let rowHeight = layout.rowHeights[rowIndex]
+            guard yOffset < rect.maxY, yOffset + rowHeight > rect.minY else { continue }
+            var xOffset: CGFloat = 0
+            for column in 0..<model.columnCount {
                 if column < row.count {
                     row[column].attributedText.draw(
-                        with: textRect(column: column, xOffset: xOffset, yOffset: yOffset, rowHeight: rowHeight),
+                        with: textRect(column: column, xOffset: xOffset, yOffset: yOffset, rowHeight: rowHeight, layout: layout, style: style),
                         options: [.usesLineFragmentOrigin, .usesFontLeading],
                         context: nil
                     )
                 }
-                xOffset += columnWidth
+                xOffset += layout.columnWidths[column]
             }
-            yOffset += rowHeight
         }
     }
 
-    /// Resolves a tap on the grid to a `.link` attribute in the tapped
-    /// cell, via a throwaway TextKit stack matching the drawing geometry.
+    /// Resolves a tap on the grid to a `.link` attribute in the tapped cell.
     func linkURL(at point: CGPoint) -> URL? {
         guard let cell = cell(at: point) else { return nil }
         let local = CGPoint(x: point.x - cell.textRect.minX, y: point.y - cell.textRect.minY)
@@ -233,59 +276,109 @@ final class TableGridView: UIView {
               local.x <= cell.textRect.width, local.y <= cell.textRect.height else {
             return nil
         }
-
-        let storage = NSTextStorage(attributedString: cell.text)
-        let layoutManager = NSLayoutManager()
-        let container = NSTextContainer(size: cell.textRect.size)
-        container.lineFragmentPadding = 0
-        layoutManager.addTextContainer(container)
-        storage.addLayoutManager(layoutManager)
-
-        let glyphIndex = layoutManager.glyphIndex(for: local, in: container)
-        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
-        let glyphRect = layoutManager.boundingRect(
-            forGlyphRange: NSRange(location: glyphIndex, length: 1),
-            in: container
-        )
-        guard glyphRect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
-
-        let characterIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
-        guard characterIndex < cell.text.length else { return nil }
-        let value = cell.text.attribute(.link, at: characterIndex, effectiveRange: nil)
-        if let url = value as? URL { return url }
-        if let string = value as? String { return URL(string: string) }
-        return nil
+        return cellLayout(at: cell.index).link(near: local)
     }
 
-    private func cell(at point: CGPoint) -> (text: NSAttributedString, textRect: CGRect)? {
-        var yOffset: CGFloat = 0
-        for (rowIndex, row) in model.rows.enumerated() {
-            let rowHeight = layout.rowHeights[rowIndex]
-            if point.y >= yOffset, point.y < yOffset + rowHeight {
-                var xOffset: CGFloat = 0
-                for column in 0..<model.columnCount {
-                    let columnWidth = layout.columnWidths[column]
-                    if point.x >= xOffset, point.x < xOffset + columnWidth {
-                        guard column < row.count else { return nil }
-                        return (
-                            row[column].attributedText,
-                            textRect(column: column, xOffset: xOffset, yOffset: yOffset, rowHeight: rowHeight)
-                        )
-                    }
-                    xOffset += columnWidth
-                }
-                return nil
+    /// The parts of the grid that show the table from `position` on, for the fade of appended text.
+    /// In `cellTextView` that is the cell text from `position` on, and in `backgroundView` it is the
+    /// rows after `position`'s row, below that row's bottom border. The next row draws its top
+    /// border inside that row's rectangle, so that border stays shown. Returns nil if the ink of a
+    /// cell reaches out of its row next to the edge between shown and new text, or across an edge
+    /// between shown and new lines inside the cell, because no mask can then hide only the new ink.
+    func fadeAreas(from position: TablePosition) -> (text: [CGRect], background: [CGRect])? {
+        guard position.row < model.rows.count else { return ([], []) }
+        let rows = position.row..<min(position.row + 2, model.rows.count)
+        guard rows.allSatisfy(inkStaysInside(row:)) else { return nil }
+        let top = layout.rowOrigins[position.row]
+        let rowHeight = layout.rowHeights[position.row]
+        var text: [CGRect] = []
+        var xOffset: CGFloat = 0
+        for column in 0..<model.columnCount {
+            let columnWidth = layout.columnWidths[column]
+            if column > position.column {
+                text.append(CGRect(x: xOffset, y: top, width: columnWidth, height: rowHeight))
+            } else if column == position.column, column < model.rows[position.row].count {
+                let textRect = textRect(column: column, xOffset: xOffset, yOffset: top, rowHeight: rowHeight)
+                guard let area = cellLayout(at: CellIndex(row: position.row, column: column)).area(
+                    from: position.offset,
+                    left: xOffset - textRect.minX,
+                    right: xOffset + columnWidth - textRect.minX,
+                    bottom: top + rowHeight - textRect.minY
+                ) else { return nil }
+                text += area.map { $0.offsetBy(dx: textRect.minX, dy: textRect.minY) }
             }
-            yOffset += rowHeight
+            xOffset += columnWidth
+        }
+        let below = top + rowHeight
+        guard below < layout.totalHeight else { return (text, []) }
+        text.append(CGRect(x: 0, y: below, width: layout.totalWidth, height: layout.totalHeight - below))
+        let belowBorder = below + style.borderWidth
+        let background = belowBorder < layout.totalHeight
+            ? [CGRect(x: 0, y: belowBorder, width: layout.totalWidth, height: layout.totalHeight - belowBorder)]
+            : []
+        return (text, background)
+    }
+
+    /// The grid's bounds once the table view lays it out, which can come after the text view's
+    /// own layout pass.
+    var laidOutBounds: CGRect {
+        CGRect(x: 0, y: 0, width: layout.totalWidth, height: layout.totalHeight)
+    }
+
+    /// Whether the ink of each cell in `row` stays between the row's top and bottom border.
+    private func inkStaysInside(row: Int) -> Bool {
+        let top = layout.rowOrigins[row]
+        let bottom = top + layout.rowHeights[row]
+        let textTop = top + style.cellPaddingVertical
+        return model.rows[row].indices.allSatisfy { column in
+            guard let ink = cellLayout(at: CellIndex(row: row, column: column)).inkExtent else { return true }
+            return textTop + ink.top >= top && textTop + ink.bottom <= bottom
+        }
+    }
+
+    /// The layout of the text of the cell at `index`, laid out the first time a tap or a fade
+    /// needs it, which spares a table that is only drawn.
+    private func cellLayout(at index: CellIndex) -> TableCellLayout {
+        if let cached = cellLayouts[index] { return cached }
+        let width = layout.columnWidths[index.column] - style.cellPaddingHorizontal * 2
+        let cellLayout = TableCellLayout(text: model.rows[index.row][index.column].attributedText, width: width)
+        cellLayouts[index] = cellLayout
+        return cellLayout
+    }
+
+    private func cell(at point: CGPoint) -> (index: CellIndex, textRect: CGRect)? {
+        for (rowIndex, row) in model.rows.enumerated() {
+            let yOffset = layout.rowOrigins[rowIndex]
+            let rowHeight = layout.rowHeights[rowIndex]
+            guard point.y >= yOffset, point.y < yOffset + rowHeight else { continue }
+            var xOffset: CGFloat = 0
+            for column in 0..<model.columnCount {
+                let columnWidth = layout.columnWidths[column]
+                if point.x >= xOffset, point.x < xOffset + columnWidth {
+                    guard column < row.count else { return nil }
+                    return (
+                        CellIndex(row: rowIndex, column: column),
+                        textRect(column: column, xOffset: xOffset, yOffset: yOffset, rowHeight: rowHeight)
+                    )
+                }
+                xOffset += columnWidth
+            }
+            return nil
         }
         return nil
     }
 
-    private func textRect(
+    private func textRect(column: Int, xOffset: CGFloat, yOffset: CGFloat, rowHeight: CGFloat) -> CGRect {
+        Self.textRect(column: column, xOffset: xOffset, yOffset: yOffset, rowHeight: rowHeight, layout: layout, style: style)
+    }
+
+    private static func textRect(
         column: Int,
         xOffset: CGFloat,
         yOffset: CGFloat,
-        rowHeight: CGFloat
+        rowHeight: CGFloat,
+        layout: TableAttachmentLayout,
+        style: TableAttachmentStyle
     ) -> CGRect {
         CGRect(
             x: xOffset + style.cellPaddingHorizontal,
@@ -295,10 +388,37 @@ final class TableGridView: UIView {
         )
     }
 
-    private func rowBackground(isHeader: Bool, bodyRowIndex: Int) -> UIColor {
+    private static func rowBackground(isHeader: Bool, bodyRowIndex: Int, style: TableAttachmentStyle) -> UIColor {
         if isHeader {
             return style.headerBackground
         }
         return bodyRowIndex.isMultiple(of: 2) ? style.rowEvenBackground : style.rowOddBackground
+    }
+}
+
+private struct CellIndex: Hashable {
+    let row: Int
+    let column: Int
+}
+
+/// Draws one layer of a table's grid.
+private final class TableGridLayerView: UIView {
+    private let drawLayer: (CGRect) -> Void
+
+    init(draw: @escaping (CGRect) -> Void) {
+        drawLayer = draw
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        drawLayer(rect)
     }
 }

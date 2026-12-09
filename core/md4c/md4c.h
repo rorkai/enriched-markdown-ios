@@ -499,6 +499,16 @@ int md_parse(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser, void *u
 int md_parse_with_openers(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser,
                           void (*opener)(MD_OFFSET offset, void *userdata), void *userdata);
 
+/* Same as md_parse_with_openers(), and also calls opener() right before
+ * enter_block() of every MD_BLOCK_TR, and of every MD_BLOCK_TH and MD_BLOCK_TD
+ * that its row has text for. A table row opens at its first byte. A table cell
+ * opens at the first byte after the pipe before it, or at the first byte of its
+ * row if no pipe comes before it. A cell that md4c adds because its row has too
+ * few gets no call. Upstream md4c does not have this function.
+ */
+int md_parse_with_table_openers(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser,
+                                void (*opener)(MD_OFFSET offset, void *userdata), void *userdata);
+
 #ifdef __cplusplus
 } /* extern "C" { */
 #endif

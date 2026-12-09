@@ -190,11 +190,18 @@ package struct SourceMap: Equatable {
     /// produced. Characters without a source position, such as list markers and paragraph breaks,
     /// count as later ones. An attachment belongs to the byte where it opens.
     func end(ofTextBefore sourceStart: Int, in text: NSString) -> Int {
+        guard let last = lastRun(producedBefore: sourceStart) else { return 0 }
+        return last.range.location + last.position.firstCharacter(producedAtOrAfter: sourceStart, in: last.range, of: text)
+    }
+
+    /// The last run with a source position that starts before `sourceStart`, if there is one.
+    /// Everything after it comes from bytes at or after `sourceStart`.
+    func lastRun(producedBefore sourceStart: Int) -> (range: NSRange, position: MarkdownSourcePosition)? {
         for run in runs.reversed() {
             guard let position = run.position, position.start < sourceStart else { continue }
-            return run.range.location + position.firstCharacter(producedAtOrAfter: sourceStart, in: run.range, of: text)
+            return (run.range, position)
         }
-        return 0
+        return nil
     }
 
     /// The index of the first run that ends after `location`, or the run count if none does.

@@ -8,14 +8,36 @@ struct TableCellModel: Equatable {
     /// links, …), for Copy as Markdown.
     let markdownText: String
     let isHeader: Bool
+    /// Where each run of `attributedText` came from in the document's markdown, if the parse
+    /// recorded source spans.
+    let sourceMap: SourceMap
+    /// The UTF-8 offset in the document's markdown where the cell opens, if the parse recorded
+    /// source spans and the cell is in the markdown. An empty cell has one too.
+    let sourceStart: Int?
 }
 
 struct TableModel: Equatable {
     let rows: [[TableCellModel]]
+    /// Where each row opens in the document's markdown, as a UTF-8 offset. Each entry is nil
+    /// unless the parse recorded source spans. If md4c added some or all of a row's cells, the
+    /// row still has its offset.
+    let rowStarts: [Int?]
     let columnCount: Int
     /// Raw `align` attribute per column ("left"/"center"/"right"/nil),
     /// taken from the header row; used to rebuild markdown separators.
     let columnAlignments: [String?]
+}
+
+/// A place in a table's text, read row by row and cell by cell.
+struct TablePosition: Comparable {
+    let row: Int
+    let column: Int
+    /// A UTF-16 offset into the cell's text.
+    let offset: Int
+
+    static func < (lhs: TablePosition, rhs: TablePosition) -> Bool {
+        (lhs.row, lhs.column, lhs.offset) < (rhs.row, rhs.column, rhs.offset)
+    }
 }
 
 /// Style values resolved from `MarkdownStyleConfiguration.table`, with RN-parity
@@ -82,6 +104,8 @@ struct TableAttachmentStyle: Equatable {
 struct TableAttachmentLayout: Equatable {
     let columnWidths: [CGFloat]
     let rowHeights: [CGFloat]
+    /// How far below the table's top each row starts.
+    let rowOrigins: [CGFloat]
     let totalWidth: CGFloat
     let totalHeight: CGFloat
 
@@ -106,6 +130,8 @@ struct TableAttachmentLayout: Equatable {
         }
 
         var rowHeights: [CGFloat] = []
+        var rowOrigins: [CGFloat] = []
+        var top: CGFloat = 0
         for row in model.rows {
             var rowHeight: CGFloat = 0
             for (column, cell) in row.enumerated() {
@@ -117,14 +143,17 @@ struct TableAttachmentLayout: Equatable {
                 )
                 rowHeight = max(rowHeight, ceil(bounding.height) + verticalPadding)
             }
+            rowOrigins.append(top)
             rowHeights.append(rowHeight)
+            top += rowHeight
         }
 
         return TableAttachmentLayout(
             columnWidths: columnWidths,
             rowHeights: rowHeights,
+            rowOrigins: rowOrigins,
             totalWidth: columnWidths.reduce(0, +) + style.borderWidth,
-            totalHeight: rowHeights.reduce(0, +) + style.borderWidth
+            totalHeight: top + style.borderWidth
         )
     }
 
@@ -168,6 +197,17 @@ final class TableAttachment: NSTextAttachment, HorizontallyScrollingAttachment {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The view that shows this table while it is in a window.
+    weak var view: TableAttachmentView?
+
+    /// The place after the table's last character.
+    var endPosition: TablePosition {
+        guard let row = model.rows.indices.last, let cell = model.rows[row].last else {
+            return TablePosition(row: 0, column: 0, offset: 0)
+        }
+        return TablePosition(row: row, column: model.rows[row].count - 1, offset: cell.attributedText.length)
     }
 
     /// Tab-separated plain text for the pasteboard and accessibility.

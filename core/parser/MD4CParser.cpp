@@ -300,7 +300,9 @@ public:
       }
 
       case MD_BLOCK_TR: {
-        impl->pushNode(std::make_shared<MarkdownASTNode>(NodeType::TableRow));
+        auto node = std::make_shared<MarkdownASTNode>(NodeType::TableRow);
+        impl->recordOpener(node.get());
+        impl->pushNode(node);
         break;
       }
 
@@ -327,6 +329,7 @@ public:
           }
           node->setAttribute("align", alignStr);
         }
+        impl->recordOpener(node.get());
         impl->pushNode(node);
         break;
       }
@@ -915,8 +918,8 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
   };
 
   // Parse the markdown
-  int result = md_parse_with_openers(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser,
-                                     md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr, impl_.get());
+  int result = md_parse_with_table_openers(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser,
+                                           md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr, impl_.get());
 
   if (result != 0) {
     // Parsing failed, return empty document
