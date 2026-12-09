@@ -131,6 +131,10 @@ final class AppendedTextFade {
             paths[fade.id] = path.subtracting(later)
             later = path.union(later)
         }
+        guard let tableMaskAreas = tableMaskAreas(in: textView) else {
+            stop()
+            return
+        }
         let shown = CGPath(rect: everywhere, transform: nil).subtracting(later)
         let views = later.isEmpty ? [] : textView.subviews.filter { view in
             (view as? MarkdownDecorationView)?.pass != .background && !view.isHidden && view.alpha > 0
@@ -154,40 +158,69 @@ final class AppendedTextFade {
             mask.layer.frame = view.convert(textView.bounds, from: textView)
             mask.show(shown, fades: fades.map { ($0.id, $0.beginTime) }, paths: paths)
         }
-        layOutTableMasks(in: textView)
+        showTableMasks(tableMaskAreas)
         CATransaction.commit()
     }
 
-    /// Masks the text that each fade covers inside a table that it began in, on the table's grid.
-    private func layOutTableMasks(in textView: UITextView) {
-        var grids: [TableGridView] = []
+    /// What a mask shows of one view of a table. Outside `paths` the view shows at full opacity,
+    /// and inside each fade's path it shows at that fade's opacity.
+    private struct TableMaskArea {
+        let view: UIView
+        let bounds: CGRect
+        let paths: [Int: CGPath]
+        let later: CGPath
+        let fades: [(id: Int, beginTime: CFTimeInterval)]
+    }
+
+    /// Where each fade that began inside a table covers that table's text and its new rows.
+    /// Returns nil if a table's shown and new ink reach into each other, because no mask can then
+    /// hide only the new ink.
+    private func tableMaskAreas(in textView: UITextView) -> [TableMaskArea]? {
+        var areas: [TableMaskArea] = []
         for index in Set(fades.compactMap { $0.table?.index }) {
             guard let grid = Self.tableGrid(at: index, in: textView.textStorage) else { continue }
             let inside = fades.filter { $0.table?.index == index }
-            var paths: [Int: CGPath] = [:]
-            var later: CGPath = CGMutablePath()
+            var textPaths: [Int: CGPath] = [:]
+            var backgroundPaths: [Int: CGPath] = [:]
+            var laterText: CGPath = CGMutablePath()
+            var laterBackground: CGPath = CGMutablePath()
             for fade in inside.reversed() {
                 guard let position = fade.table?.position else { continue }
-                let path = CGMutablePath()
-                path.addRects(grid.area(from: position))
-                paths[fade.id] = path.subtracting(later)
-                later = path.union(later)
+                guard let fadeAreas = grid.fadeAreas(from: position) else { return nil }
+                let text = CGMutablePath()
+                text.addRects(fadeAreas.text)
+                textPaths[fade.id] = text.subtracting(laterText)
+                laterText = text.union(laterText)
+                let background = CGMutablePath()
+                background.addRects(fadeAreas.background)
+                backgroundPaths[fade.id] = background.subtracting(laterBackground)
+                laterBackground = background.union(laterBackground)
             }
-            let mask = tableMasks.first { $0.view === grid } ?? {
-                let mask = AppendedTextFadeMask(view: grid, time: frozenTime)
+            let times = inside.map { (id: $0.id, beginTime: $0.beginTime) }
+            areas.append(TableMaskArea(view: grid.cellTextView, bounds: grid.laidOutBounds, paths: textPaths, later: laterText, fades: times))
+            areas.append(TableMaskArea(
+                view: grid.backgroundView,
+                bounds: grid.laidOutBounds,
+                paths: backgroundPaths,
+                later: laterBackground,
+                fades: times
+            ))
+        }
+        return areas
+    }
+
+    private func showTableMasks(_ areas: [TableMaskArea]) {
+        for area in areas {
+            let mask = tableMasks.first { $0.view === area.view } ?? {
+                let mask = AppendedTextFadeMask(view: area.view, time: frozenTime)
                 tableMasks.append(mask)
                 return mask
             }()
-            mask.layer.frame = grid.laidOutBounds
-            mask.show(
-                CGPath(rect: grid.laidOutBounds, transform: nil).subtracting(later),
-                fades: inside.map { ($0.id, $0.beginTime) },
-                paths: paths
-            )
-            grids.append(grid)
+            mask.layer.frame = area.bounds
+            mask.show(CGPath(rect: area.bounds, transform: nil).subtracting(area.later), fades: area.fades, paths: area.paths)
         }
         tableMasks.removeAll { mask in
-            guard let view = mask.view, grids.contains(where: { $0 === view }) else {
+            guard let view = mask.view, areas.contains(where: { $0.view === view }) else {
                 mask.detach()
                 return true
             }
@@ -206,9 +239,13 @@ final class AppendedTextFade {
     /// layout pass, before it draws a frame without the mask.
     func tableViewDidMoveToWindow() {
         guard let textView, fades.contains(where: { $0.table != nil }) else { return }
+        guard let areas = tableMaskAreas(in: textView) else {
+            stop()
+            return
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layOutTableMasks(in: textView)
+        showTableMasks(areas)
         CATransaction.commit()
     }
 
@@ -313,11 +350,11 @@ final class AppendedTextFade {
         var position = TablePosition(row: 0, column: 0, offset: 0)
         search: for (row, cells) in attachment.model.rows.enumerated().reversed() {
             for (column, cell) in cells.enumerated().reversed() {
-                let offset = cell.sourceMap.end(ofTextBefore: sourceStart, in: cell.attributedText.string as NSString)
-                if offset > 0 {
-                    position = TablePosition(row: row, column: column, offset: offset)
-                    break search
-                }
+                guard let cellStart = cell.sourceStart, cellStart < sourceStart else { continue }
+                let text = cell.attributedText.string as NSString
+                let offset = cell.sourceMap.end(ofTextBefore: sourceStart, in: text)
+                position = TablePosition(row: row, column: column, offset: characterBoundary(atOrAfter: offset, in: text))
+                break search
             }
         }
         return position < attachment.endPosition ? (last.range.location, position) : nil
@@ -503,49 +540,16 @@ final class AppendedTextFade {
     /// How far the shaped glyphs of `line` reach above and below its line box. Core Text applies
     /// the baseline offset that centers text in a taller line, so the ink bounds include it.
     private static func inkOverhang(of line: NSTextLineFragment) -> (top: CGFloat, bottom: CGFloat) {
-        let baseline = line.glyphOrigin.y
-        let depth = line.typographicBounds.height - baseline
-        return withShapedRuns(of: line) { text, runs in
-            runs.reduce((top: -CGFloat.infinity, bottom: -CGFloat.infinity)) { overhang, run in
-                let ink = CTRunGetImageBounds(run, nil, CFRange())
-                let isAttachment = text.attribute(.attachment, at: CTRunGetStringRange(run).location, effectiveRange: nil) != nil
-                guard !ink.isEmpty, !isAttachment else { return overhang }
-                return (max(overhang.top, ink.maxY - baseline), max(overhang.bottom, -ink.minY - depth))
-            }
-        }
+        ShapedText.inkOverhang(
+            of: line.attributedString.attributedSubstring(from: line.characterRange),
+            baseline: line.glyphOrigin.y,
+            height: line.typographicBounds.height
+        )
     }
 
-    /// The first index at or after `index` in `line`'s text where a shaped glyph starts. Arabic
-    /// draws lām and alif as one glyph, so a render that adds the alif after a shown lām would
-    /// otherwise split that glyph. The glyph keeps the opacity it had, and the fade starts after it.
+    /// The first index at or after `index` in `line`'s text where a shaped glyph starts.
     private static func glyphStart(atOrAfter index: Int, in line: NSTextLineFragment) -> Int {
-        withShapedRuns(of: line) { text, runs in
-            var starts = IndexSet()
-            for run in runs {
-                let count = CTRunGetGlyphCount(run)
-                var glyphs = [CGGlyph](repeating: 0, count: count)
-                var indices = [CFIndex](repeating: 0, count: count)
-                CTRunGetGlyphs(run, CFRange(), &glyphs)
-                CTRunGetStringIndices(run, CFRange(), &indices)
-                for (glyph, index) in zip(glyphs, indices) where glyph != CGGlyph(kCGFontIndexInvalid) {
-                    starts.insert(index)
-                }
-            }
-            return starts.integerGreaterThanOrEqualTo(index) ?? text.length
-        }
-    }
-
-    /// Shapes `line` as Core Text shapes it for TextKit and passes its text and glyph runs to
-    /// `body`. A run does not retain its line, so the line outlives `body`.
-    private static func withShapedRuns<Result>(
-        of line: NSTextLineFragment,
-        _ body: (NSAttributedString, [CTRun]) -> Result
-    ) -> Result {
-        let text = line.attributedString.attributedSubstring(from: line.characterRange)
-        let shaped = CTLineCreateWithAttributedString(text)
-        return withExtendedLifetime(shaped) {
-            body(text, CTLineGetGlyphRuns(shaped) as? [CTRun] ?? [])
-        }
+        ShapedText.glyphStart(atOrAfter: index, in: line.attributedString.attributedSubstring(from: line.characterRange))
     }
 
     /// Lays out only the fragment at `location`. Enumerating with `.ensuresLayout` lays out

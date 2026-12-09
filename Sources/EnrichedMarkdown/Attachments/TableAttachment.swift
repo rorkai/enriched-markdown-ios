@@ -8,8 +8,12 @@ struct TableCellModel: Equatable {
     /// links, …), for Copy as Markdown.
     let markdownText: String
     let isHeader: Bool
-    /// Where each run of `attributedText` came from in the document's markdown.
+    /// Where each run of `attributedText` came from in the document's markdown, if the parse
+    /// recorded source spans.
     let sourceMap: SourceMap
+    /// The UTF-8 offset in the document's markdown where the cell opens, if the parse recorded
+    /// source spans and the cell is in the markdown. An empty cell has one too.
+    let sourceStart: Int?
 }
 
 struct TableModel: Equatable {
@@ -96,23 +100,25 @@ struct TableAttachmentStyle: Equatable {
 struct TableAttachmentLayout: Equatable {
     let columnWidths: [CGFloat]
     let rowHeights: [CGFloat]
+    /// How far below the table's top each row starts.
+    let rowOrigins: [CGFloat]
     let totalWidth: CGFloat
     let totalHeight: CGFloat
 
-    static func compute(model: TableModel, style: TableAttachmentStyle) -> TableAttachmentLayout {
+    /// Measures each cell with its layout, and leaves each layout at its column's width.
+    static func compute(
+        cellLayouts: [[TableCellLayout]],
+        columnCount: Int,
+        style: TableAttachmentStyle
+    ) -> TableAttachmentLayout {
         let horizontalPadding = style.cellPaddingHorizontal * 2
         let verticalPadding = style.cellPaddingVertical * 2
-        var columnWidths = [CGFloat](repeating: 0, count: model.columnCount)
+        var columnWidths = [CGFloat](repeating: 0, count: columnCount)
 
-        for row in model.rows {
+        for row in cellLayouts {
             for (column, cell) in row.enumerated() {
-                let bounding = cell.attributedText.boundingRect(
-                    with: CGSize(width: Self.maxColumnWidth, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    context: nil
-                )
                 let width = min(
-                    max(ceil(bounding.width) + horizontalPadding, Self.minColumnWidth),
+                    max(ceil(cell.layOut(width: Self.maxColumnWidth).width) + horizontalPadding, Self.minColumnWidth),
                     Self.maxColumnWidth + horizontalPadding
                 )
                 columnWidths[column] = max(columnWidths[column], width)
@@ -120,25 +126,25 @@ struct TableAttachmentLayout: Equatable {
         }
 
         var rowHeights: [CGFloat] = []
-        for row in model.rows {
+        var rowOrigins: [CGFloat] = []
+        var top: CGFloat = 0
+        for row in cellLayouts {
             var rowHeight: CGFloat = 0
             for (column, cell) in row.enumerated() {
-                let availableWidth = columnWidths[column] - horizontalPadding
-                let bounding = cell.attributedText.boundingRect(
-                    with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    context: nil
-                )
-                rowHeight = max(rowHeight, ceil(bounding.height) + verticalPadding)
+                let height = cell.layOut(width: columnWidths[column] - horizontalPadding).height
+                rowHeight = max(rowHeight, ceil(height) + verticalPadding)
             }
+            rowOrigins.append(top)
             rowHeights.append(rowHeight)
+            top += rowHeight
         }
 
         return TableAttachmentLayout(
             columnWidths: columnWidths,
             rowHeights: rowHeights,
+            rowOrigins: rowOrigins,
             totalWidth: columnWidths.reduce(0, +) + style.borderWidth,
-            totalHeight: rowHeights.reduce(0, +) + style.borderWidth
+            totalHeight: top + style.borderWidth
         )
     }
 
@@ -167,13 +173,16 @@ final class TableAttachment: NSTextAttachment, HorizontallyScrollingAttachment {
     let model: TableModel
     let layout: TableAttachmentLayout
     let style: TableAttachmentStyle
+    /// The layout of each cell's text, at its column's width, in the order of `model.rows`.
+    let cellLayouts: [[TableCellLayout]]
 
     var preservedContentOffset: CGPoint = .zero
 
     init(model: TableModel, style: TableAttachmentStyle) {
         self.model = model
         self.style = style
-        self.layout = TableAttachmentLayout.compute(model: model, style: style)
+        cellLayouts = model.rows.map { row in row.map { TableCellLayout(text: $0.attributedText) } }
+        layout = TableAttachmentLayout.compute(cellLayouts: cellLayouts, columnCount: model.columnCount, style: style)
         _ = Self.providerRegistration
         // fileType only persists with non-nil contents; the data is never read.
         super.init(data: Data("table".utf8), ofType: Self.fileType)

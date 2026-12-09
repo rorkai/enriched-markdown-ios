@@ -5274,8 +5274,11 @@ md_process_table_row(MD_CTX* ctx, MD_BLOCKTYPE cell_type, OFF beg, OFF end,
     MD_ENTER_BLOCK(MD_BLOCK_TR, NULL);
     k = 0;
     for(i = 0; i < j-1  &&  k < col_count; i++) {
-        if(pipe_offs[i] < pipe_offs[i+1]-1)
+        if(pipe_offs[i] < pipe_offs[i+1]-1) {
+            if(ctx->opener != NULL)
+                ctx->opener(pipe_offs[i], ctx->userdata);
             MD_CHECK(md_process_table_cell(ctx, cell_type, align[k++], pipe_offs[i], pipe_offs[i+1]-1));
+        }
     }
     /* Make sure we call enough table cells even if the current table contains
      * too few of them. */

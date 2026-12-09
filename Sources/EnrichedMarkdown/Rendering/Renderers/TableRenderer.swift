@@ -34,6 +34,7 @@ final class TableRenderer: NodeRenderer {
     private func buildModel(from node: MarkdownASTNode, style: TableAttachmentStyle) -> TableModel {
         var rows: [[TableCellModel]] = []
         var columnCount = 0
+        let recordsSourceSpans = !node.sourceSpans.isEmpty
         var columnAlignments: [String?] = []
 
         for section in node.children where section.type == .tableHead || section.type == .tableBody {
@@ -49,7 +50,8 @@ final class TableRenderer: NodeRenderer {
                         plainText: rendered.text.string,
                         markdownText: MarkdownExtractor.inlineMarkdown(for: rendered.text, sourceMap: rendered.sourceMap),
                         isHeader: isHeader,
-                        sourceMap: rendered.sourceMap
+                        sourceMap: recordsSourceSpans ? rendered.sourceMap : SourceMap(),
+                        sourceStart: cellNode.sourceSpans.first?.sourceStart
                     ))
                     if sectionIsHead, columnAlignments.count < cells.count {
                         columnAlignments.append(cellNode.attribute("align"))

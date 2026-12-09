@@ -327,6 +327,7 @@ public:
           }
           node->setAttribute("align", alignStr);
         }
+        impl->recordOpener(node.get());
         impl->pushNode(node);
         break;
       }

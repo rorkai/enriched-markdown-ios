@@ -135,8 +135,9 @@ final class Md4cEventLogTests: XCTestCase {
     }
 
     /// Every thematic break, code block, table and image gets an opener right before md4c enters
-    /// it, at the byte where it opens, and nothing else gets one.
-    func testOpenersComeRightBeforeEachRuleCodeBlockTableAndImage() throws {
+    /// it, at the byte where it opens. So does every table cell that its row has text for, at the
+    /// byte after the pipe before it or at its row's first byte. Nothing else gets one.
+    func testOpenersComeRightBeforeEachRuleCodeBlockTableCellAndImage() throws {
         let fixture = try fixture()
         let documents = fixture.cases.map(\.markdown) + fixture.generated.map { $0[0] }
             + fixture.widths.lines.flatMap { line in (0..<fixture.widths.count).map { widthDocument(line, width: $0) } }
@@ -152,7 +153,8 @@ final class Md4cEventLogTests: XCTestCase {
                     if line.hasPrefix("opener ") {
                         let next = index + 1 < lines.count ? String(lines[index + 1]) : ""
                         let offset = Int(line.dropFirst("opener ".count)) ?? -1
-                        if !isOpener(offset, of: next, in: bytes) {
+                        let startsRow = previous == "enter TR"
+                        if !isOpener(offset, of: next, startsRow: startsRow, in: bytes) {
                             failures.append("\(markdown.debugDescription), flags \(flags): \(line) before \(next)")
                         }
                     } else if opens, !previous.hasPrefix("opener ") {
@@ -164,10 +166,14 @@ final class Md4cEventLogTests: XCTestCase {
         XCTAssertEqual(failures, [])
     }
 
-    private func isOpener(_ offset: Int, of line: String, in bytes: [UInt8]) -> Bool {
+    private func isOpener(_ offset: Int, of line: String, startsRow: Bool, in bytes: [UInt8]) -> Bool {
         guard offset >= 0, offset < bytes.count else { return false }
         let byte = bytes[offset]
         let isBlank = [0x20, 0x09, 0x0A, 0x0D].contains(byte)
+        if line.hasPrefix("enter TH ") || line.hasPrefix("enter TD ") {
+            let followsAPipe = offset > 0 && bytes[offset - 1] == UInt8(ascii: "|")
+            return followsAPipe || (startsRow && !isBlank && byte != UInt8(ascii: "|"))
+        }
         if line.hasPrefix("enter IMG ") {
             return byte == UInt8(ascii: "!")
         }
@@ -184,11 +190,11 @@ final class Md4cEventLogTests: XCTestCase {
     }
 
     func testATableOpensAtItsHeaderRowAfterRemovedReferenceDefinitions() {
-        XCTAssertEqual(openers(in: "intro\n\n[r]: /url\n---\n|---|"), [17])
+        XCTAssertEqual(openers(in: "intro\n\n[r]: /url\n---\n|---|"), [17, 17])
     }
 
     func testATableOpensAfterATaskCheckbox() {
-        XCTAssertEqual(openers(in: "intro\n\n- [x] | new |\n  |---|"), [13])
+        XCTAssertEqual(openers(in: "intro\n\n- [x] | new |\n  |---|"), [13, 14])
     }
 
     func testATableWhoseHeaderRowATaskCheckboxLeftEmptyOpensAtItsDelimiterRow() {
@@ -209,7 +215,7 @@ final class Md4cEventLogTests: XCTestCase {
     }
 
     func testAnImageInATableCellOpensAtItsExclamationMark() {
-        XCTAssertEqual(openers(in: "| a |\n|-|\n| [![](x)](/url) |"), [0, 13])
+        XCTAssertEqual(openers(in: "| a |\n|-|\n| [![](x)](/url) |"), [0, 1, 11, 13])
     }
 
     func testListItemsQuotesHeadingsParagraphsAndHTMLGetNoOpener() {
