@@ -125,10 +125,10 @@ final class ThemeLineHeightTests: XCTestCase {
     }
 
     func testAFontTheThemeScalesItselfKeepsItsLinesInProportion() throws {
-        let theme = MarkdownTheme(content: ScaledHelveticaParagraph())
+        let theme = [MarkdownTheme(content: ScaledHelveticaParagraph()), MarkdownTheme { Paragraph().lineHeight(24) }]
         let standardFont = try XCTUnwrap(UIFont(name: "Helvetica", size: 16))
         for size in [UIContentSizeCategory.large, largest] {
-            let config = resolve([theme], at: size)
+            let config = resolve(theme, at: size)
             let font = try XCTUnwrap(config.paragraph.font)
             let expected = expectedLines(value: 24, font: font, standardFont: standardFont)
             if size == .large {
@@ -284,6 +284,267 @@ final class ThemeLineHeightTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(attachment.layout.codeSize.height, 3 * naturalHeight(of: code))
     }
 
+    func testTallerInlineCodeKeepsItsHeightUnderACompactLineHeight() throws {
+        let theme = MarkdownTheme {
+            Paragraph().font(size: 17).lineHeight(17)
+            Heading(2).font(size: 17).lineHeight(17).marginBottom(0)
+            Blockquote().font(size: 17).lineHeight(17)
+            List().font(size: 17).lineHeight(17)
+            Table().font(size: 17).lineHeight(17)
+            Code().font(.body)
+        }
+        let config = resolve([.default, flush, theme], at: largest)
+        XCTAssertGreaterThan(try XCTUnwrap(config.code.font).pointSize, 40)
+        let text = Array(repeating: "Åg `Åg` Åg", count: 8).joined(separator: " ")
+
+        for markdown in [text, "## \(text)", "> \(text)", "- \(text)"] {
+            let rendered = MarkdownRenderer.render(markdown, config: config)
+            for lines in [textKit1Lines(of: rendered), textKit2Lines(of: rendered)] {
+                XCTAssertGreaterThan(lines.count, 2, markdown)
+                assertRoom(in: lines, of: rendered, markdown)
+            }
+        }
+
+        let table = MarkdownRenderer.render("| A |\n|---|\n| \(text) |", config: config)
+        let cell = try XCTUnwrap(attachments(of: TableAttachment.self, in: table).first?.model.rows.last?.first).attributedText
+        let cellLines = textKit2Lines(of: cell, width: 200)
+        XCTAssertGreaterThan(cellLines.count, 2)
+        assertRoom(in: cellLines, of: cell)
+    }
+
+    func testAParagraphInAQuoteOrAListTakesTheQuoteOrListLineHeight() throws {
+        let theme = MarkdownTheme {
+            Paragraph().font(size: 17).lineHeight(20)
+            Blockquote().font(size: 17).lineHeight(30)
+            List().font(size: 17).lineHeight(30)
+        }
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush, theme], at: size)
+            for markdown in ["> \(words)", "- \(words)"] {
+                let rendered = MarkdownRenderer.render(markdown, config: config)
+                for lines in [textKit1Lines(of: rendered), textKit2Lines(of: rendered)] {
+                    XCTAssertGreaterThan(lines.count, 2, "\(markdown.prefix(1)) \(size.rawValue)")
+                    for (upper, lower) in zip(lines, lines.dropFirst()) {
+                        XCTAssertEqual(lower.baseline - upper.baseline, 30, accuracy: 0.01, "\(markdown.prefix(1)) \(size.rawValue)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testAQuoteOrAListKeepsTheLineHeightOfAHeadingOrCodeInIt() throws {
+        let theme = MarkdownTheme {
+            Blockquote().font(.body).lineHeight(24)
+            List().font(.body).lineHeight(24)
+            Heading(2).font(size: 15).lineHeight(18).marginBottom(0)
+            CodeBlock().font(size: 13, design: .monospaced).lineHeight(17)
+        }
+        let heading = Array(repeating: "Heading", count: 16).joined(separator: " ")
+        let code = (1...4).map { "let value\($0) = \($0)" }
+        struct Case {
+            let markdown: String
+            let key: NSAttributedString.Key
+            let pitch: CGFloat
+        }
+        let cases = [
+            Case(markdown: "> ## \(heading)", key: MarkdownAttribute.headingLevel, pitch: 18),
+            Case(markdown: "- ## \(heading)", key: MarkdownAttribute.headingLevel, pitch: 18),
+            Case(
+                markdown: "> ```\n" + code.map { "> \($0)" }.joined(separator: "\n") + "\n> ```",
+                key: MarkdownAttribute.codeBlock,
+                pitch: 17
+            ),
+            Case(
+                markdown: "- item\n\n  ```\n" + code.map { "  \($0)" }.joined(separator: "\n") + "\n  ```",
+                key: MarkdownAttribute.codeBlock,
+                pitch: 17
+            )
+        ]
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush, theme], at: size)
+            for testCase in cases {
+                let rendered = MarkdownRenderer.render(testCase.markdown, config: config)
+                for lines in [textKit1Lines(of: rendered), textKit2Lines(of: rendered)] {
+                    let own = lines.filter { rendered.attribute(testCase.key, at: $0.range.location, effectiveRange: nil) != nil }
+                    XCTAssertGreaterThan(own.count, 2, "\(testCase.markdown) \(size.rawValue)")
+                    for (upper, lower) in zip(own, own.dropFirst()) {
+                        XCTAssertEqual(lower.baseline - upper.baseline, testCase.pitch, accuracy: 0.01, "\(testCase.markdown) \(size.rawValue)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testAParagraphOfInlineCodeKeepsTheThemeLineHeight() throws {
+        let themes = [
+            (flush, CGFloat(24.713)),
+            (MarkdownTheme { Paragraph().lineHeight(23.713).marginBottom(0) }, CGFloat(23.713))
+        ]
+        for (theme, pitch) in themes {
+            let config = resolve([.default, flush, theme], at: .large)
+            let text = MarkdownRenderer.render("`\(words)`", config: config)
+            let textKit2 = textKit2Lines(of: text)
+            for lines in [textKit1Lines(of: text), textKit2] {
+                XCTAssertGreaterThan(lines.count, 2)
+                for (upper, lower) in zip(lines, lines.dropFirst()) {
+                    XCTAssertEqual(lower.baseline - upper.baseline, pitch, accuracy: 0.01)
+                }
+            }
+            XCTAssertEqual(drawnHeight(of: text), CGFloat(textKit2.count) * pitch, accuracy: 0.01)
+        }
+    }
+
+    func testLinesWithSuperscriptsKeepTheThemeLineHeight() throws {
+        let standardBody = UIFont.preferredFont(forTextStyle: .body, at: .large)
+        let markdown = words.split(separator: " ").enumerated().map { $0.offset.isMultiple(of: 3) ? "^\($0.element)^" : String($0.element) }
+            .joined(separator: " ")
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush], at: size)
+            let pitch = expectedLines(value: 24.713, font: config.bodyFont, standardFont: standardBody).pitch
+            let text = MarkdownRenderer.render(markdown, config: config, options: MarkdownParsingOptions(superscript: true))
+            XCTAssertNotNil(text.attribute(MarkdownAttribute.superscript, at: 0, effectiveRange: nil))
+
+            for (engine, lines) in [("TextKit 1", textKit1Lines(of: text)), ("TextKit 2", textKit2Lines(of: text))] {
+                XCTAssertGreaterThan(lines.count, 2, "\(engine) \(size.rawValue)")
+                for (upper, lower) in zip(lines, lines.dropFirst()) {
+                    XCTAssertEqual(lower.baseline - upper.baseline, pitch, accuracy: 0.01, "\(engine) \(size.rawValue)")
+                }
+            }
+        }
+    }
+
+    func testBothTextKitsSpaceAParagraphOfSuperscriptAlike() throws {
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush], at: size)
+            let text = MarkdownRenderer.render("^\(words)^", config: config, options: MarkdownParsingOptions(superscript: true))
+            let textKit1 = textKit1Lines(of: text)
+            let textKit2 = textKit2Lines(of: text)
+            XCTAssertGreaterThan(textKit1.count, 2, size.rawValue)
+            XCTAssertEqual(textKit1.map(\.range), textKit2.map(\.range), size.rawValue)
+            for (first, second) in zip(textKit1, textKit2) {
+                XCTAssertEqual(first.baseline, second.baseline, accuracy: 0.01, size.rawValue)
+            }
+            let pitches = zip(textKit1, textKit1.dropFirst()).map { $1.baseline - $0.baseline }
+            for pitch in pitches.dropFirst() {
+                XCTAssertEqual(pitch, pitches[0], accuracy: 0.01, size.rawValue)
+            }
+        }
+    }
+
+    /// TextKit 2 sizes a line from the fonts the text asks for, so only TextKit 1 lines grow for a
+    /// substitute. Table cells measure and draw their text that way.
+    func testATextKit1LineInAScriptItsFontLacksKeepsRoomForTheSubstitute() throws {
+        let hindi = Array(repeating: "\u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940} \u{0915}\u{094D}\u{0937}\u{093F}", count: 12)
+            .joined(separator: " ")
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, flush], at: size)
+            let substitute = CTFontCreateForString(config.bodyFont, hindi as CFString, CFRange(location: 0, length: 1))
+            let substituteHeight = CTFontGetAscent(substitute) + CTFontGetDescent(substitute)
+            XCTAssertGreaterThan(substituteHeight, naturalHeight(of: config.bodyFont) + 0.5, size.rawValue)
+            let text = MarkdownRenderer.render(hindi, config: config)
+            let lines = textKit1Lines(of: text)
+
+            XCTAssertGreaterThan(lines.count, 2, size.rawValue)
+            for line in lines {
+                XCTAssertGreaterThanOrEqual(line.height, substituteHeight - 0.01, size.rawValue)
+            }
+        }
+    }
+
+    func testSubstitutedGlyphsStayInsideTheirLineOfCode() throws {
+        let theme = MarkdownTheme {
+            CodeBlock().font(.system(.footnote, design: .monospaced)).lineHeight(17)
+        }
+        let config = resolve([.default, theme], at: largest)
+        let codeFont = try XCTUnwrap(config.codeBlock.font)
+        let tibetan = "\u{0F67}\u{0F71}\u{0F74}\u{0F83}"
+        let substitute = CTFontCreateForString(codeFont, tibetan as CFString, CFRange(location: 0, length: 1))
+        let substituteHeight = CTFontGetAscent(substitute) + CTFontGetDescent(substitute)
+        XCTAssertGreaterThan(substituteHeight, naturalHeight(of: codeFont))
+        let code = (1...6).map { $0.isMultiple(of: 2) ? "\(tibetan) \(tibetan)" : "let a = \($0)" }.joined(separator: "\n")
+
+        let wrapping = MarkdownRenderer.render("```\n\(code)\n```", config: config)
+        for lines in [textKit1Lines(of: wrapping), textKit2Lines(of: wrapping)] {
+            let codeLines = lines.filter { wrapping.attribute(MarkdownAttribute.codeBlock, at: $0.range.location, effectiveRange: nil) != nil }
+            XCTAssertEqual(codeLines.count, 6)
+            for (upper, lower) in zip(codeLines, codeLines.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(lower.baseline - upper.baseline, substituteHeight - 0.01)
+            }
+        }
+
+        let scrollable = MarkdownRenderer.render("```\n\(code)\n```", config: config, codeBlockLayout: .scrollable)
+        let attachment = try XCTUnwrap(attachments(of: CodeBlockAttachment.self, in: scrollable).first)
+        let lines = textKit2Lines(of: attachment.attributedCode, width: 10_000)
+        let last = try XCTUnwrap(lines.last)
+        let lastText = attachment.attributedCode.attributedSubstring(from: last.range)
+        let ink = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(lastText), .useGlyphPathBounds)
+        XCTAssertLessThanOrEqual(last.baseline - ink.minY, attachment.layout.codeSize.height + 0.01)
+    }
+
+    func testMergingAResolvedConfigurationKeepsHowItsLineHeightsScale() throws {
+        let theme = MarkdownTheme {
+            Paragraph().font(.title2).lineHeight(28).marginBottom(0)
+        }
+        let resolved = resolve([theme], at: largest)
+        var merged = resolve([.default], at: largest)
+        merged.merge(resolved)
+
+        let alone = textKit2Lines(of: MarkdownRenderer.render(words, config: resolved))
+        let combined = textKit2Lines(of: MarkdownRenderer.render(words, config: merged))
+        XCTAssertGreaterThan(alone.count, 2)
+        XCTAssertEqual(alone.count, combined.count)
+        XCTAssertGreaterThan(alone[1].baseline - alone[0].baseline, 60)
+        for (one, other) in zip(alone, combined) {
+            XCTAssertEqual(one.baseline, other.baseline, accuracy: 0.01)
+        }
+    }
+
+    func testAFontSetAfterTheThemeResolvesKeepsTheThemeLineHeight() throws {
+        let theme = [MarkdownTheme(content: ScaledHelveticaParagraph()), MarkdownTheme { Paragraph().lineHeight(24) }]
+        let helvetica = try XCTUnwrap(resolve(theme, at: .extraExtraExtraLarge).paragraph.font)
+        for size in [UIContentSizeCategory.large, .extraExtraLarge, .extraExtraExtraLarge, largest] {
+            var config = resolve(theme, at: size)
+            config.paragraph.font = helvetica
+            let text = MarkdownRenderer.render(words, config: config)
+
+            for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+                XCTAssertGreaterThan(lines.count, 2)
+                for (upper, lower) in zip(lines, lines.dropFirst()) {
+                    XCTAssertEqual(lower.baseline - upper.baseline, 24, accuracy: 0.01, size.rawValue)
+                }
+            }
+        }
+    }
+
+    func testALineHeightAThemeWorksOutForEachTextSizeAppliesAsGiven() throws {
+        let theme = MarkdownTheme(content: FlooredLineHeightParagraph())
+        for size in [UIContentSizeCategory.large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge] {
+            let config = resolve([theme], at: size)
+            let lineHeight = try XCTUnwrap(config.paragraph.lineHeight)
+            let text = MarkdownRenderer.render(words, config: config)
+
+            for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+                XCTAssertGreaterThan(lines.count, 2)
+                for (upper, lower) in zip(lines, lines.dropFirst()) {
+                    XCTAssertEqual(lower.baseline - upper.baseline, lineHeight, accuracy: 0.01, size.rawValue)
+                }
+            }
+        }
+    }
+
+    func testADiscardedRenderKeepsNothingTheThemeMadeAlive() {
+        let made = MadeObjects()
+        let theme = MarkdownTheme(content: TrackedColorParagraph(made: made))
+        autoreleasepool {
+            for _ in 0..<3 {
+                let config = resolve([.default, theme], at: largest)
+                _ = MarkdownRenderer.render(words, config: config)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(made.objects.count, 6)
+        XCTAssertTrue(made.objects.allSatisfy { $0.value == nil })
+    }
+
     private struct Line {
         let range: NSRange
         let top: CGFloat
@@ -300,7 +561,6 @@ final class ThemeLineHeightTests: XCTestCase {
                 for: helvetica,
                 compatibleWith: traitCollection
             )
-            config.paragraph.lineHeight = 24
             config.paragraph.marginBottom = 0
         }
     }
@@ -311,6 +571,43 @@ final class ThemeLineHeightTests: XCTestCase {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
             config.paragraph.font = font
             config.paragraph.lineHeight = ceil(font.lineHeight) + 2
+            config.paragraph.marginBottom = 0
+        }
+    }
+
+    /// A paragraph whose line height the theme works out for each text size, with a floor that
+    /// holds at the smaller sizes, so it equals the value at the default size at several sizes.
+    private struct FlooredLineHeightParagraph: MarkdownThemeContent {
+        func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
+            let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+            config.paragraph.font = font
+            config.paragraph.lineHeight = max(30, ceil(font.lineHeight) + 2)
+            config.paragraph.marginBottom = 0
+        }
+    }
+
+    /// The objects that a theme made, held weakly.
+    private final class MadeObjects {
+        var objects: [WeakObject] = []
+    }
+
+    private struct WeakObject {
+        weak var value: AnyObject?
+    }
+
+    private final class Token {}
+
+    /// A paragraph whose color holds an object the theme makes each time it resolves.
+    private struct TrackedColorParagraph: MarkdownThemeContent {
+        let made: MadeObjects
+
+        func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
+            let token = Token()
+            made.objects.append(WeakObject(value: token))
+            config.paragraph.foregroundColor = UIColor { _ in
+                withExtendedLifetime(token) { .label }
+            }
+            config.paragraph.lineHeight = 24
             config.paragraph.marginBottom = 0
         }
     }
@@ -379,6 +676,8 @@ final class ThemeLineHeightTests: XCTestCase {
     }
 
     /// The lines that TextKit 1 lays out at `width`, except lines that hold only a line break.
+    /// TextKit 1 places a raised glyph above the baseline, so the baseline adds back the
+    /// first glyph's baseline offset.
     private func textKit1Lines(of text: NSAttributedString, width: CGFloat = 300) -> [Line] {
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
@@ -391,7 +690,9 @@ final class ThemeLineHeightTests: XCTestCase {
         let glyphs = NSRange(location: 0, length: manager.numberOfGlyphs)
         manager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, lineGlyphs, _ in
             let range = manager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
-            let baseline = rect.minY + manager.location(forGlyphAt: lineGlyphs.location).y
+            let first = manager.characterIndexForGlyph(at: lineGlyphs.location)
+            let offset = (text.attribute(.baselineOffset, at: first, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+            let baseline = rect.minY + manager.location(forGlyphAt: lineGlyphs.location).y + offset
             lines.append(Line(range: range, top: rect.minY, height: rect.height, baseline: baseline))
         }
         return lines.filter { Self.holdsText($0.range, in: text) }

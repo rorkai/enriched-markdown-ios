@@ -175,7 +175,10 @@ public extension MarkdownThemeElement {
         }
         if let marginTop { style.marginTop = marginTop }
         if let marginBottom { style.marginBottom = marginBottom }
-        if let lineHeight { style.lineHeight = lineHeight }
+        if let lineHeight {
+            style.lineHeight = lineHeight
+            style.lineHeightAtDefaultSize = DefaultSizeValue(lineHeight)
+        }
     }
 }
 
