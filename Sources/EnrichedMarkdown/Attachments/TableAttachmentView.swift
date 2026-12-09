@@ -271,12 +271,14 @@ final class TableGridView: UIView {
     /// Resolves a tap on the grid to a `.link` attribute in the tapped cell.
     func linkURL(at point: CGPoint) -> URL? {
         guard let cell = cell(at: point) else { return nil }
+        let layout = cellLayout(at: cell.index)
         let local = CGPoint(x: point.x - cell.textRect.minX, y: point.y - cell.textRect.minY)
-        guard local.x >= 0, local.y >= 0,
-              local.x <= cell.textRect.width, local.y <= cell.textRect.height else {
+        let ink = layout.paintedExtent
+        guard local.x >= 0, local.x <= cell.textRect.width,
+              local.y >= min(ink?.top ?? 0, 0), local.y <= max(ink?.bottom ?? 0, cell.textRect.height) else {
             return nil
         }
-        return cellLayout(at: cell.index).link(near: local)
+        return layout.link(near: local)
     }
 
     /// The parts of the grid that show the table from `position` on, for the fade of appended text.

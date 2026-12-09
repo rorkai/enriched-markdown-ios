@@ -7,6 +7,9 @@ import XCTest
 final class ThemeLineHeightTests: XCTestCase {
     private let words = Array(repeating: "The line wraps here", count: 8).joined(separator: " ")
     private let largest = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+    /// Lines of lowered text and raised text in turn, so that a mark below one line meets an
+    /// accent above the next.
+    private let alternatingShiftedLines = ["~g\u{0323}~ ~g\u{0323}~", "^\u{1EAE}^ ^\u{1EAE}^", "~g\u{0323}~ ~g\u{0323}~", "^\u{1EAE}^ ^\u{1EAE}^"]
     private let flush = MarkdownTheme {
         Paragraph().marginBottom(0)
     }
@@ -565,12 +568,25 @@ final class ThemeLineHeightTests: XCTestCase {
     func testRaisedAndLoweredTextPaintsInsideItsLines() throws {
         let options = MarkdownParsingOptions(superscript: true, subscript: true)
         let shifted = Array(repeating: "~g\u{0323}~ ^\u{1EAE}^ bC", count: 16).joined(separator: " ")
+        let hardBroken = alternatingShiftedLines.joined(separator: "\\\n")
         for size in [UIContentSizeCategory.large, largest] {
             let config = resolve([.default, flush], at: size)
-            for markdown in [shifted, "^\(words)^"] {
+            for markdown in [shifted, hardBroken, "^\(words)^"] {
                 assertLinesPaintApart(MarkdownRenderer.render(markdown, config: config, options: options), "\(markdown.prefix(8)) \(size.rawValue)")
             }
         }
+    }
+
+    func testRaisedAndLoweredTextPaintsInsideTheLinesOfATableCell() throws {
+        let options = MarkdownParsingOptions(superscript: true, subscript: true)
+        let cellLines = alternatingShiftedLines.joined(separator: "\u{2028}")
+        let config = resolve([.default, MarkdownTheme { Table().font(.body).lineHeight(22) }], at: largest)
+        let rendered = MarkdownRenderer.render("| A |\n|---|\n| \(cellLines) |", config: config, options: options)
+
+        let table = try XCTUnwrap(attachments(of: TableAttachment.self, in: rendered).first)
+        let cell = try XCTUnwrap(table.model.rows.last?.first).attributedText
+        let width = table.layout.columnWidths[0] - table.style.cellPaddingHorizontal * 2
+        assertLinesPaintApart(cell, width: width, in: [.stringDrawing], "table cell \(width) pt wide")
     }
 
     func testPlainLinesBeforeInlineCodeKeepTheThemeLineHeight() throws {
@@ -637,6 +653,19 @@ final class ThemeLineHeightTests: XCTestCase {
         let lastText = attachment.attributedCode.attributedSubstring(from: last.range)
         let ink = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(lastText), .useGlyphPathBounds)
         XCTAssertLessThanOrEqual(last.baseline - ink.minY, attachment.layout.codeSize.height + 0.01)
+    }
+
+    /// The grid of code took only its fonts' heights, so the dot below a g in the code's own font
+    /// painted into the next line.
+    func testACombiningMarkInCodePaintsInsideItsLine() throws {
+        let theme = MarkdownTheme { CodeBlock().lineHeight(19) }
+        let code = ["g\u{0323}", "let", "g\u{0323}"].joined(separator: "\n")
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, theme], at: size)
+            let scrollable = MarkdownRenderer.render("```\n\(code)\n```", config: config, codeBlockLayout: .scrollable)
+            let attachment = try XCTUnwrap(attachments(of: CodeBlockAttachment.self, in: scrollable).first)
+            assertLinesPaintApart(attachment.attributedCode, "code at \(size.rawValue)")
+        }
     }
 
     func testMergingAResolvedConfigurationKeepsHowItsLineHeightsScale() throws {
@@ -872,20 +901,35 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
-    /// Asserts that in both text engines the first line paints nothing above the top of the text,
-    /// where a text view clips it, and that no two adjacent lines paint the same pixel.
+    /// The ways the library draws text.
+    private enum TextDrawing: String {
+        case textKit1 = "TextKit 1"
+        case textKit2 = "TextKit 2"
+        /// The way a table cell draws its text.
+        case stringDrawing = "string drawing"
+    }
+
+    /// Asserts that no two adjacent lines of `text` paint the same pixel. In a text engine, it also
+    /// asserts that the first line paints nothing above the top of the text, where a text view
+    /// clips it. A table cell draws into its padding there instead.
     private func assertLinesPaintApart(
         _ text: NSAttributedString,
+        width: CGFloat = 300,
+        in drawings: [TextDrawing] = [.textKit1, .textKit2],
         _ message: String,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        for (engine, lines) in [("TextKit 1", paintedLines(of: text, inTextKit2: false)), ("TextKit 2", paintedLines(of: text, inTextKit2: true))] {
-            XCTAssertGreaterThan(lines.count, 2, "\(engine) \(message)", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(lines.first?.top ?? 0, -0.01, "\(engine) \(message)", file: file, line: line)
+        for drawing in drawings {
+            let lines = paintedLines(of: text, width: width, drawnWith: drawing)
+            let label = "\(drawing.rawValue) \(message)"
+            XCTAssertGreaterThan(lines.count, 2, label, file: file, line: line)
+            if drawing != .stringDrawing {
+                XCTAssertGreaterThanOrEqual(lines.first?.top ?? 0, -0.01, label, file: file, line: line)
+            }
             for (upper, lower) in zip(lines, lines.dropFirst()) {
                 let shared = zip(upper.alpha, lower.alpha).reduce(0) { $0 + ($1.0 > 0 && $1.1 > 0 ? 1 : 0) }
-                XCTAssertEqual(shared, 0, "\(engine) \(message)", file: file, line: line)
+                XCTAssertEqual(shared, 0, label, file: file, line: line)
             }
         }
     }
@@ -898,16 +942,16 @@ final class ThemeLineHeightTests: XCTestCase {
         let top: CGFloat
     }
 
-    /// The pixels that each line of `text` paints at a width of 300 pt, except lines that hold
-    /// only a line break. A layout manager holds its text storage weakly, so each drawing keeps
-    /// the storage alive.
-    private func paintedLines(of text: NSAttributedString, inTextKit2: Bool) -> [PaintedLine] {
-        let width: CGFloat = 300
+    /// The pixels that each line of `text` paints at `width`, except lines that hold only a line
+    /// break. A layout manager holds its text storage weakly, so each drawing keeps the storage
+    /// alive. String drawing has no line of its own to draw, so it draws the whole text with every
+    /// other line clear, and takes the lines that TextKit 1 breaks.
+    private func paintedLines(of text: NSAttributedString, width: CGFloat, drawnWith drawing: TextDrawing) -> [PaintedLine] {
         let margin: CGFloat = 100
         let scale: CGFloat = 2
         var draws: [(NSRange, (CGContext) -> Void)] = []
         var height: CGFloat = 0
-        if inTextKit2 {
+        if drawing == .textKit2 {
             let storage = NSTextContentStorage()
             let manager = NSTextLayoutManager()
             let container = NSTextContainer(size: CGSize(width: width, height: 0))
@@ -939,7 +983,16 @@ final class ThemeLineHeightTests: XCTestCase {
             height = manager.usedRect(for: container).height
             manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { _, _, _, glyphs, _ in
                 let range = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-                draws.append((range, { _ in withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: glyphs, at: .zero) } }))
+                guard drawing == .stringDrawing else {
+                    draws.append((range, { _ in withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: glyphs, at: .zero) } }))
+                    return
+                }
+                let alone = NSMutableAttributedString(attributedString: text)
+                alone.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 0, length: range.location))
+                let after = NSRange(location: range.upperBound, length: text.length - range.upperBound)
+                alone.addAttribute(.foregroundColor, value: UIColor.clear, range: after)
+                let bounds = CGRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
+                draws.append((range, { _ in alone.draw(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil) }))
             }
         }
         let pixelWidth = Int(width * scale)

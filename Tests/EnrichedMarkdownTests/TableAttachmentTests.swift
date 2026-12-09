@@ -145,6 +145,72 @@ final class TableAttachmentTests: XCTestCase {
         }
     }
 
+    /// A 22 pt cell font on the default 20 pt cell lines painted the tops of letters above the
+    /// cell's text, and a mark below the last line painted below it, where taps found no link.
+    func testEveryPixelALinkPaintsOpensItWhenTheCellFontIsTallerThanItsLineHeight() throws {
+        let markdown = """
+        | Head | Other |
+        |---|---|
+        | Tall [\u{1EAE}g\u{0323} \u{00C5}j link](https://example.org/a) text | x |
+        | \u{1EAE} [\u{1E30}\u{1EF9}](https://example.org/b) | [g\u{0323}y](https://example.org/c) |
+        | j\u{0323}[y](https://example.org/d) | |
+        """
+        for size in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+            var config = MarkdownStyleConfiguration.resolve(
+                layers: [.default, MarkdownTheme { Table().font(size: 22) }],
+                traitCollection: UITraitCollection(preferredContentSizeCategory: size)
+            )
+            config.link.underline = false
+            let rendered = MarkdownRenderer.render(markdown, config: config)
+            var found: TableAttachment?
+            rendered.enumerateAttribute(.attachment, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+                found = found ?? value as? TableAttachment
+            }
+            let table = try XCTUnwrap(found)
+            let grid = TableGridView(attachment: table)
+            grid.frame = CGRect(x: 0, y: 0, width: table.layout.totalWidth, height: table.layout.totalHeight)
+            grid.layoutIfNeeded()
+            for (row, cells) in table.model.rows.enumerated() {
+                for (column, cell) in cells.enumerated() {
+                    let textRect = Self.textRect(row: row, column: column, in: table)
+                    let runs = Self.paintedRuns(of: cell.attributedText, in: textRect)
+                    let linkInk = runs.filter { $0.link != nil }.flatMap(\.painted).map(\.x)
+                    for (link, painted) in runs {
+                        if let link {
+                            let missed = painted.filter { grid.linkURL(at: $0)?.absoluteString != "\(link)" }
+                            XCTAssertEqual(missed.count, 0, "\(link) at \(size.rawValue), first \(missed.prefix(3))")
+                            continue
+                        }
+                        let overflow = painted.filter { point in
+                            !textRect.contains(point) && !linkInk.contains { abs($0 - point.x) < 1 }
+                        }
+                        let opened = overflow.filter { grid.linkURL(at: $0) != nil }
+                        XCTAssertEqual(opened.count, 0, "plain text at \(size.rawValue), first \(opened.prefix(3))")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pixels that each run of `text` with or without a link paints when the cell draws
+    /// `text` in `textRect`, with any alpha.
+    private static func paintedRuns(of text: NSAttributedString, in textRect: CGRect) -> [(link: Any?, painted: [CGPoint])] {
+        var runs: [(link: Any?, painted: [CGPoint])] = []
+        let whole = NSRange(location: 0, length: text.length)
+        text.enumerateAttribute(.link, in: whole) { link, range, _ in
+            let alone = NSMutableAttributedString(attributedString: text)
+            alone.removeAttribute(.link, range: whole)
+            alone.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 0, length: range.location))
+            let after = NSRange(location: range.upperBound, length: text.length - range.upperBound)
+            alone.addAttribute(.foregroundColor, value: UIColor.clear, range: after)
+            let painted = inkPoints(in: textRect.insetBy(dx: -8, dy: -8), opacity: 0) {
+                alone.draw(with: textRect, options: drawing, context: nil)
+            }
+            runs.append((link, painted))
+        }
+        return runs
+    }
+
     private static let drawing: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
 
     private static func textRect(row: Int, column: Int, in table: TableAttachment) -> CGRect {

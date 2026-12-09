@@ -22,8 +22,11 @@ public struct TableStyle: Equatable, Sendable {
         didSet { fontAtDefaultSize = nil }
     }
     public var foregroundColor: UIColor?
-    /// The distance from one baseline to the next at the default text size. The renderer keeps
-    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
+    /// The distance from one baseline to the next at the default text size, before the font's
+    /// leading. A cell adds the leading below each line, so `lineHeight(20)` sets the default
+    /// 14 pt lines 21.41 pt apart. The renderer keeps the value as a multiple of the font's
+    /// height, so the lines grow with the font under Dynamic Type, and no line is set closer than
+    /// its font's height.
     public var lineHeight: CGFloat? {
         didSet { lineHeightAtDefaultSize = nil }
     }
