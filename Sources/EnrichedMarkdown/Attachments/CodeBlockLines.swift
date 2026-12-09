@@ -294,8 +294,8 @@ final class CodeBlockLines {
         let start: Int
     }
 
-    /// A line's height and baseline before it is measured, and whether the attributes of every
-    /// run of the line pass ``CodeBlockShapedText/shapesPlainCharactersAlike(_:)``.
+    /// A line's height and baseline before it is measured, and whether every run of the line has
+    /// a style that ``CodeBlockRunStyles`` says shapes alike.
     struct VerticalMetrics {
         let height: CGFloat
         let baseline: CGFloat
@@ -431,8 +431,8 @@ private extension CodeBlockLines {
         }
 
         /// A line as its fonts and its paragraph's line height limits size it, before it is
-        /// measured. Returns whether the attributes of every run of the line pass
-        /// ``CodeBlockShapedText/shapesPlainCharactersAlike(_:)``.
+        /// measured. Returns whether every run of the line has a style that ``CodeBlockRunStyles``
+        /// says shapes alike.
         @discardableResult
         private mutating func addMetrics(of line: LineBreak) -> Bool {
             let vertical = CodeBlockLines.verticalMetrics(
