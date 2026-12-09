@@ -1141,6 +1141,54 @@ final class CodeBlockAttachmentTests: XCTestCase {
         try assertStackedMarksPaintAboveTheirLine(after: lines, separator: "\u{2028}")
     }
 
+    /// Printable ASCII in a font without kerning gets the default typesetter, which sets a long
+    /// line faster. Its limit on a long string must then move none of the glyphs.
+    func testLongPrintableASCIIShapesAsTheUnboundedTypesetterShapesIt() throws {
+        let json = "[" + (1...1000).map { "{\"id\":\($0),\"name\":\"Na \($0) Imy\",\"tag\":\"ok\",\"ok\":true}" }.joined(separator: ",") + "]"
+        let printable = (0..<24_000).map { index -> String in
+            if index % 97 == 96 { return "\n" }
+            if index % 37 == 36 { return "\t" }
+            return String(UnicodeScalar(UInt8(0x20 + index % 95)))
+        }.joined()
+        let menlo = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 13))
+        for font in [menlo, UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)] {
+            for string in [json, printable] {
+                let text = NSAttributedString(string: string, attributes: [.font: font])
+                XCTAssertTrue(CodeBlockShapedText.shapesAlikeWithoutLimit(text))
+                let unbounded = try XCTUnwrap(CTTypesetterCreateWithAttributedStringAndOptions(
+                    text, [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary
+                ))
+                let bounded = CTTypesetterCreateWithAttributedString(text)
+                (string as NSString).enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byLines) { _, range, _, _ in
+                    let cfRange = CFRange(location: range.location, length: range.length)
+                    XCTAssertEqual(
+                        self.glyphsAndPositions(of: CTTypesetterCreateLine(bounded, cfRange)),
+                        self.glyphsAndPositions(of: CTTypesetterCreateLine(unbounded, cfRange))
+                    )
+                }
+            }
+        }
+        let courier = try XCTUnwrap(UIFont(name: "CourierNewPSMT", size: 13))
+        XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(NSAttributedString(string: json, attributes: [.font: courier])))
+        XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(NSAttributedString(string: json + "\u{1F642}", attributes: [.font: menlo])))
+        XCTAssertFalse(CodeBlockShapedText.shapesAlikeWithoutLimit(NSAttributedString(string: json)))
+    }
+
+    private func glyphsAndPositions(of line: CTLine) -> [CGFloat] {
+        var values: [CGFloat] = []
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            for (glyph, position) in zip(glyphs, positions) {
+                values += [CGFloat(glyph), position.x, position.y]
+            }
+        }
+        return values
+    }
+
     private func assertStackedMarksPaintAboveTheirLine(after lines: [String], separator: String = "\n") throws {
         let code = (lines + ["a" + String(repeating: "\u{0301}", count: 22)]).joined(separator: separator)
         let attachment = try XCTUnwrap(attachments(in: render("```\n\(code)\n```")).first)

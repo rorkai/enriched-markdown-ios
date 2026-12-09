@@ -261,16 +261,16 @@ final class CodeBlockShapedText {
     private let fonts: [CTFont]
     private let colors: [UIColor]
 
-    /// Shapes `source` and keeps the glyphs of its lines. Each line is copied and released
-    /// before the next one is shaped, so a long paragraph never holds all its lines at once.
+    /// Shapes the lines `ranges` of `text` with `typesetter` and keeps their glyphs. Each line is
+    /// copied and released before the next one is shaped, so a long paragraph never holds all its
+    /// lines at once.
     ///
     /// - Parameters:
-    ///   - lines: The lines of `source`, which follow from its line breaks.
-    ///   - sourceHash: The hash of `source` from ``hash(of:)``.
-    init(shaping source: NSAttributedString, lines ranges: [NSRange], sourceHash: Int, cache: CodeBlockShapingCache) {
+    ///   - typesetter: A typesetter over all of `text`.
+    ///   - sourceHash: The hash of the characters the lines span, from ``hash(of:)``.
+    init(shaping text: NSAttributedString, lines ranges: [NSRange], typesetter: CTTypesetter, sourceHash: Int, cache: CodeBlockShapingCache) {
         self.sourceHash = sourceHash
-        let typesetter = Self.typesetter(for: source)
-        var builder = Builder(expectedGlyphs: source.length)
+        var builder = Builder(expectedGlyphs: ranges.reduce(0) { $0 + $1.length })
         var measures: [CodeBlockLineMeasure?] = []
         var lineParts: [UInt32] = []
         var isOrdered: [Bool] = []
@@ -286,7 +286,7 @@ final class CodeBlockShapedText {
                 continue
             }
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length))
-            measures.append(builder.add(line, text: source, cache: cache))
+            measures.append(builder.add(line, text: text, cache: cache))
             isOrdered.append(Self.isOrdered(builder.parts[first...]))
         }
         lineParts.append(UInt32(builder.parts.count))
@@ -301,19 +301,11 @@ final class CodeBlockShapedText {
         colors = builder.colors
     }
 
-    /// A hash of every UTF-16 unit of `text`. `NSString` hashes only the ends of a long string.
-    static func hash(of text: NSAttributedString) -> Int {
+    /// A hash of every UTF-16 unit of `units`. `NSString` hashes only the ends of a long string.
+    static func hash(of units: ArraySlice<unichar>) -> Int {
         var hasher = Hasher()
-        hasher.combine(text.length)
-        guard text.length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return hasher.finalize() }
-        if let characters = CFStringGetCharactersPtr(string) {
-            hasher.combine(bytes: UnsafeRawBufferPointer(start: UnsafeRawPointer(characters), count: text.length * MemoryLayout<UniChar>.stride))
-        } else {
-            withUnsafeTemporaryAllocation(of: UniChar.self, capacity: text.length) { characters in
-                CFStringGetCharacters(string, CFRange(location: 0, length: text.length), characters.baseAddress!)
-                hasher.combine(bytes: UnsafeRawBufferPointer(characters))
-            }
-        }
+        hasher.combine(units.count)
+        units.withUnsafeBytes { hasher.combine(bytes: $0) }
         return hasher.finalize()
     }
 
@@ -322,11 +314,74 @@ final class CodeBlockShapedText {
     static let typesetterCount = OSAllocatedUnfairLock(initialState: 0)
 
     /// A typesetter that shapes all of `text` as TextKit 2 does. By default Core Text limits how
-    /// much work it does on a long string, and then stacks marks lower than TextKit 2.
+    /// much work it does on a long string, and then stacks marks lower than TextKit 2 and kerns
+    /// differently. If `text` shapes the same either way, it gets the default typesetter, which
+    /// sets a long line faster.
     static func typesetter(for text: NSAttributedString) -> CTTypesetter {
+        typesetter(for: text, shapesAlike: shapesAlikeWithoutLimit(text))
+    }
+
+    /// A typesetter for `text`, which is the default typesetter if `shapesAlike` says that Core
+    /// Text's limit on a long string moves none of the glyphs of `text`.
+    static func typesetter(for text: NSAttributedString, shapesAlike: Bool) -> CTTypesetter {
         typesetterCount.withLock { $0 += 1 }
+        if shapesAlike {
+            return CTTypesetterCreateWithAttributedString(text)
+        }
         return CTTypesetterCreateWithAttributedStringAndOptions(text, [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary)
             ?? CTTypesetterCreateWithAttributedString(text)
+    }
+
+    /// Whether the default typesetter's limit on a long string leaves every glyph of `text` where
+    /// it is. That holds if every character is printable ASCII, a tab or a line break, and no font
+    /// of `text` has a kerning table.
+    static func shapesAlikeWithoutLimit(_ text: NSAttributedString) -> Bool {
+        let length = text.length
+        guard length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return false }
+        let isPlain = withUnsafeTemporaryAllocation(of: UniChar.self, capacity: min(length, 1_024)) { buffer in
+            var location = 0
+            while location < length {
+                let count = min(buffer.count, length - location)
+                CFStringGetCharacters(string, CFRange(location: location, length: count), buffer.baseAddress!)
+                guard buffer[0..<count].allSatisfy(isPlainCharacter) else { return false }
+                location += count
+            }
+            return true
+        }
+        guard isPlain else { return false }
+        var checkedFont: UIFont?
+        var kerns = false
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: length), options: .longestEffectiveRangeNotRequired) { value, _, stop in
+            guard let font = value as? UIFont else {
+                kerns = true
+                stop.pointee = true
+                return
+            }
+            guard font !== checkedFont else { return }
+            checkedFont = font
+            if hasKerningTable(font) {
+                kerns = true
+                stop.pointee = true
+            }
+        }
+        return !kerns
+    }
+
+    /// Whether `character` is printable ASCII, a tab or a line break.
+    static func isPlainCharacter(_ character: UniChar) -> Bool {
+        (0x20...0x7E).contains(character) || character == 0x09 || character == 0x0A || character == 0x0D
+    }
+
+    private static let kerningTables: Set<CTFontTableTag> = [
+        CTFontTableTag(kCTFontTableKern), CTFontTableTag(kCTFontTableKerx), CTFontTableTag(kCTFontTableGPOS)
+    ]
+
+    /// Whether `font` has a table that kerns or positions its glyphs.
+    static func hasKerningTable(_ font: CTFont) -> Bool {
+        guard let tables = CTFontCopyAvailableTables(font, []) else { return true }
+        return (0..<CFArrayGetCount(tables)).contains { index in
+            kerningTables.contains(CTFontTableTag(truncatingIfNeeded: UInt(bitPattern: CFArrayGetValueAtIndex(tables, index))))
+        }
     }
 
     private static func isOrdered(_ parts: ArraySlice<Part>) -> Bool {
