@@ -130,6 +130,32 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(isChecked("milk", in: store), false)
     }
 
+    func testATaskTappedAfterAnEarlierTapWhileTextIsAppendedStaysChecked() {
+        let store = MarkdownRenderStore()
+        render(store, MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] B", config: config))
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        store.schedule(MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] B\n\nmore", config: config))
+
+        store.applyTaskListToggle(index: 1, checked: true, config: config)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [ ] A\n- [x] B\n\nmore")
+        XCTAssertEqual(isChecked("A", in: store), false)
+        XCTAssertEqual(isChecked("B", in: store), true)
+    }
+
+    func testATaskTappedWhileALineBelowIsRevisedStaysChecked() {
+        let store = MarkdownRenderStore()
+        render(store, MarkdownRenderInputs(markdown: "- [ ] A\n\n**draft**", config: config))
+        store.schedule(MarkdownRenderInputs(markdown: "- [ ] A\n\n**draft text**", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [x] A\n\n**draft text**")
+        XCTAssertEqual(isChecked("A", in: store), true)
+    }
+
     func testFirstFrameRendersInPlaceAndSkipsTheScheduleThatFollows() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)

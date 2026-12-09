@@ -27,8 +27,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// as an identity token — reading it to compare would copy the whole
     /// document. This can.
     private var renderedText: NSAttributedString?
-    /// The instance the caller last passed. It equals `renderedText` but can come from other markdown.
-    private var acceptedText: NSAttributedString?
+    /// The instance the caller last passed, equal to `renderedText`. Weak, since only a caller that holds it can pass it again.
+    private weak var acceptedText: NSAttributedString?
 
     /// The markdown behind `acceptedText`, if the caller passed it.
     private var renderedMarkdown: String?
