@@ -275,8 +275,8 @@ final class AppendedTextFadeTests: XCTestCase {
 
     func testGlyphsTallerThanTheirLinesShowAtOnce() {
         let huge = MarkdownStyleConfiguration.resolve(
-            layers: [.default, Self.theme],
-            traitCollection: ThemeResolver.traitCollection(colorScheme: .light, dynamicTypeSize: .accessibility4)
+            layers: [.default, Self.theme, MarkdownTheme { Paragraph().font(size: 47) }],
+            traitCollection: ThemeResolver.traitCollection(colorScheme: .light, dynamicTypeSize: .large)
         )
         let start = "Prefix words that fit on one line"
         let expected = drawnInk(of: installedTextView(showing: start + " and some tail words", config: huge), near: Self.ink)
