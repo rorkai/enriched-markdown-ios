@@ -57,75 +57,26 @@ enum ParagraphStyleHelpers {
         output.addAttribute(.paragraphStyle, value: style, range: range)
     }
 
-    /// Sets the line height limits of `range` from a theme line height.
-    ///
-    /// The lines come out `lineHeight` apart, grown with the font that sets most of the range.
-    /// TextKit adds the leading of a line's first font below the line after it applies the
-    /// limits, so the limits leave out the leading of that font. TextKit adds no negative
-    /// leading, which the body font has at the largest accessibility sizes. If another font or
-    /// a plugin attachment such as typeset math needs more room, the lines may grow to fit it.
-    static func applyLineHeight(to output: NSMutableAttributedString, range: NSRange, lineHeight: ThemeLineHeight) {
+    /// Sets the lines of `range` as `layout` says, with no maximum, so a line grows to fit a
+    /// taller font or a plugin attachment such as typeset math.
+    static func applyLineHeight(to output: NSMutableAttributedString, range: NSRange, layout: LineHeightLayout) {
         guard range.length > 0 else { return }
-
-        let limits = lineHeightLimits(lineHeight, of: output, in: range)
         let style = getOrCreateParagraphStyle(in: output, at: range.location)
         style.lineSpacing = 0
-        style.minimumLineHeight = limits.minimum
-        style.maximumLineHeight = limits.maximum
+        style.lineHeightMultiple = layout.multiple
+        style.minimumLineHeight = layout.minimum
+        style.maximumLineHeight = 0
         output.addAttribute(.paragraphStyle, value: style, range: range)
     }
 
-    /// The minimum and maximum line height that set the lines of `range` apart as
-    /// ``applyLineHeight(to:range:lineHeight:)`` does. A maximum of 0 lets a line grow.
-    static func lineHeightLimits(
-        _ lineHeight: ThemeLineHeight,
-        of text: NSAttributedString,
-        in range: NSRange
-    ) -> (minimum: CGFloat, maximum: CGFloat) {
-        let fonts = fonts(of: text, in: range)
-        guard let font = fonts.first ?? lineHeight.styleFont else { return (lineHeight.value, lineHeight.value) }
-        let limit = max(lineHeight.value(for: font) - max(font.leading, 0), 0)
-        let needsRoom = fonts.dropFirst().contains { $0.ascender - $0.descender > limit }
-            || containsPluginAttachment(text, in: range)
-        return (limit, needsRoom ? 0 : limit)
-    }
-
-    /// The line height for the font that sets most of `range`. Text drawn with
-    /// `NSAttributedString.draw` adds a font's leading only between lines, so table cells take
-    /// this height as their limits.
-    static func scaledLineHeight(_ lineHeight: ThemeLineHeight, of text: NSAttributedString, in range: NSRange) -> CGFloat {
-        guard let font = fonts(of: text, in: range).first ?? lineHeight.styleFont else { return lineHeight.value }
-        return lineHeight.value(for: font)
-    }
-
-    /// The fonts of `range`, the one that sets the most characters first, then the others in
-    /// the order they appear.
-    private static func fonts(of text: NSAttributedString, in range: NSRange) -> [UIFont] {
-        var order: [UIFont] = []
-        var lengths: [UIFont: Int] = [:]
-        text.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
-            guard let font = value as? UIFont else { return }
-            if lengths[font] == nil {
-                order.append(font)
-            }
-            lengths[font, default: 0] += subrange.length
-        }
-        guard let main = order.indices.max(by: { lengths[order[$0], default: 0] < lengths[order[$1], default: 0] }) else {
-            return []
-        }
-        let font = order.remove(at: main)
-        return [font] + order
-    }
-
-    private static func containsPluginAttachment(_ output: NSAttributedString, in range: NSRange) -> Bool {
-        var found = false
-        output.enumerateAttribute(.attachment, in: range, options: []) { value, _, stop in
-            if value is any MarkdownPluginAttachment {
-                found = true
-                stop.pointee = true
-            }
-        }
-        return found
+    /// Sets every line of `range` to `height`, so the lines of code stay on one grid.
+    static func applyFixedLineHeight(to output: NSMutableAttributedString, range: NSRange, height: CGFloat) {
+        guard range.length > 0, height > 0 else { return }
+        let style = getOrCreateParagraphStyle(in: output, at: range.location)
+        style.lineSpacing = 0
+        style.minimumLineHeight = height
+        style.maximumLineHeight = height
+        output.addAttribute(.paragraphStyle, value: style, range: range)
     }
 
     static func applyTextAlignment(

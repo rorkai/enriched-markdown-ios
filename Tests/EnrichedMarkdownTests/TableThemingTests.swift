@@ -102,8 +102,8 @@ final class TableThemingTests: XCTestCase {
 
         XCTAssertEqual(centerStyle?.alignment, .center)
         XCTAssertEqual(rightStyle?.alignment, .right)
-        XCTAssertEqual(centerStyle?.minimumLineHeight, 20)
-        XCTAssertEqual(centerStyle?.maximumLineHeight, 20)
+        XCTAssertEqual(centerStyle?.minimumLineHeight ?? 0, 20, accuracy: 0.0001)
+        XCTAssertEqual(centerStyle?.maximumLineHeight, 0)
     }
 
     // Cells are assembled separately from the document string, so the

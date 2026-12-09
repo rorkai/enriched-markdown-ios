@@ -264,18 +264,17 @@ final class RenderPluginTests: XCTestCase {
         XCTAssertEqual(store.source?.options.latexMathEnabled, true)
     }
 
-    func testPluginAttachmentDropsLineHeightCap() {
+    func testLineHeightNeverCapsAPluginAttachment() {
         config.paragraph.lineHeight = 20
 
         let plain = render("plain text", plugins: [mathStubPlugin])
         let withAttachment = render("with $x$ math", plugins: [mathStubPlugin])
 
         let leading = max((plain.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.leading ?? 0, 0)
-        XCTAssertEqual(paragraphStyle(in: plain)?.maximumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
+        XCTAssertEqual(paragraphStyle(in: plain)?.maximumLineHeight, 0)
         XCTAssertEqual(paragraphStyle(in: withAttachment)?.maximumLineHeight, 0)
         XCTAssertEqual(paragraphStyle(in: withAttachment)?.minimumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
 
-        // Blocks that re-apply their own line height keep the exemption.
         config.blockquote.lineHeight = 20
         let quoted = render("> with $x$ math", plugins: [mathStubPlugin])
         let formula = (quoted.string as NSString).range(of: "\u{FFFC}").location

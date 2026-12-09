@@ -17,8 +17,14 @@ enum ListType: Int {
 
 package struct BlockStyle {
     package var font: UIFont
+    /// The block's font at the default text size.
+    var standardFont: UIFont
     package var color: UIColor
     var headingLevel: Int
+
+    var fonts: BlockFonts {
+        BlockFonts(font: font, standardFont: standardFont)
+    }
 }
 
 enum MarkdownAttribute {
@@ -87,13 +93,18 @@ package final class RenderContext {
     package var rendersPluginBlock: Bool { pluginBlockMargins != nil }
 
     func setBlockStyle(
-        font: UIFont,
+        fonts: BlockFonts,
         color: UIColor,
         blockType: BlockType = .paragraph,
         headingLevel: Int = 0
     ) {
         currentBlockType = blockType
-        currentBlockStyle = BlockStyle(font: font, color: color, headingLevel: headingLevel)
+        currentBlockStyle = BlockStyle(
+            font: fonts.font,
+            standardFont: fonts.standardFont,
+            color: color,
+            headingLevel: headingLevel
+        )
     }
 
     func enterBlockquote(admonition: AdmonitionType?) {

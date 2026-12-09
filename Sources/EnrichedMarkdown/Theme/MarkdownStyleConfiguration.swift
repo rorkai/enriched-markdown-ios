@@ -37,6 +37,9 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
     package var userInterfaceStyle: UIUserInterfaceStyle = .unspecified
     package var accessibilityContrast: UIAccessibilityContrast = .unspecified
     package var preferredContentSizeCategory: UIContentSizeCategory = .unspecified
+    /// The styles that the same theme resolves at the default text size, or nil if these are
+    /// those styles. A renderer reads how an element's font grows from them.
+    package var standardSize: StandardSizeStyles?
 
     /// The traits this configuration was resolved for, built from the plain
     /// values above, for content that resolves a dynamic color ahead of
@@ -133,14 +136,17 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
     }
 
     public func headingStyle(for level: Int) -> ElementStyle {
+        self[keyPath: Self.headingStylePath(for: level)]
+    }
+
+    static func headingStylePath(for level: Int) -> KeyPath<MarkdownStyleConfiguration, ElementStyle> {
         switch level {
-        case 1: return heading1
-        case 2: return heading2
-        case 3: return heading3
-        case 4: return heading4
-        case 5: return heading5
-        case 6: return heading6
-        default: return heading1
+        case 2: return \.heading2
+        case 3: return \.heading3
+        case 4: return \.heading4
+        case 5: return \.heading5
+        case 6: return \.heading6
+        default: return \.heading1
         }
     }
 
@@ -162,4 +168,22 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
         }
     }
 
+}
+
+/// The styles that one theme resolves at the default text size, beside the styles it resolves at
+/// another size. The renderer takes an element's default-size font and line height from
+/// `standard`. If the element's font or line height no longer matches `resolved`, a later change
+/// replaced it, and the renderer uses the current one.
+package final class StandardSizeStyles: Equatable, Sendable {
+    package let standard: MarkdownStyleConfiguration
+    package let resolved: MarkdownStyleConfiguration
+
+    init(standard: MarkdownStyleConfiguration, resolved: MarkdownStyleConfiguration) {
+        self.standard = standard
+        self.resolved = resolved
+    }
+
+    package static func == (lhs: StandardSizeStyles, rhs: StandardSizeStyles) -> Bool {
+        lhs === rhs || (lhs.standard == rhs.standard && lhs.resolved == rhs.resolved)
+    }
 }

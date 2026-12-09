@@ -5,6 +5,15 @@ import UIKit
 final class TableRenderer: NodeRenderer {
     private let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var lineHeight = config.themeLineHeight(of: \.table, whenUnset: 20, includesLeading: false)
+    private lazy var cellFonts = config.blockFonts {
+        Self.cellFont(isHeader: false, style: TableAttachmentStyle(config: $0), config: $0)
+    }
+    private lazy var headerFonts = config.blockFonts {
+        Self.cellFont(isHeader: true, style: TableAttachmentStyle(config: $0), config: $0)
+    }
+    private lazy var cellLayout = lineHeight?.layout(for: cellFonts)
+    private lazy var headerLayout = lineHeight?.layout(for: headerFonts)
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -73,19 +82,17 @@ final class TableRenderer: NodeRenderer {
     ) -> NSAttributedString {
         let cellOutput = NSMutableAttributedString()
         let cellContext = RenderContext()
-        cellContext.setBlockStyle(
-            font: cellFont(isHeader: isHeader, style: style),
-            color: isHeader ? style.headerTextColor : style.textColor
-        )
+        let fonts = isHeader ? headerFonts : cellFonts
+        cellContext.setBlockStyle(fonts: fonts, color: isHeader ? style.headerTextColor : style.textColor)
         factory.renderChildren(of: cellNode, into: cellOutput, context: cellContext)
         trimTrailingWhitespace(in: cellOutput)
-        applyParagraphStyle(align: cellNode.attribute("align"), style: style, to: cellOutput)
+        applyParagraphStyle(align: cellNode.attribute("align"), lineHeight: isHeader ? headerLayout : cellLayout, to: cellOutput)
         BaselineShiftRenderer.applyShifts(to: cellOutput, context: cellContext, config: config)
         factory.applyWritingDirection(to: cellOutput)
         return cellOutput
     }
 
-    private func cellFont(isHeader: Bool, style: TableAttachmentStyle) -> UIFont {
+    private static func cellFont(isHeader: Bool, style: TableAttachmentStyle, config: MarkdownStyleConfiguration) -> UIFont {
         let base = style.font
             ?? (config.paragraph.font ?? config.bodyFont).withSize(style.fontSize)
         guard isHeader else { return base }
@@ -98,25 +105,14 @@ final class TableRenderer: NodeRenderer {
 
     private func applyParagraphStyle(
         align: String?,
-        style: TableAttachmentStyle,
+        lineHeight: LineHeightLayout?,
         to cellOutput: NSMutableAttributedString
     ) {
         guard cellOutput.length > 0 else { return }
         let paragraphStyle = NSMutableParagraphStyle()
-        if style.lineHeight > 0 {
-            let themeLineHeight = ThemeLineHeight(
-                style.lineHeight,
-                styleFont: config.table.font,
-                textStyle: config.table.textStyle,
-                contentSizeCategory: config.preferredContentSizeCategory
-            )
-            let lineHeight = ParagraphStyleHelpers.scaledLineHeight(
-                themeLineHeight,
-                of: cellOutput,
-                in: NSRange(location: 0, length: cellOutput.length)
-            )
-            paragraphStyle.minimumLineHeight = lineHeight
-            paragraphStyle.maximumLineHeight = lineHeight
+        if let lineHeight {
+            paragraphStyle.lineHeightMultiple = lineHeight.multiple
+            paragraphStyle.minimumLineHeight = lineHeight.minimum
         }
         switch align {
         case "center": paragraphStyle.alignment = .center

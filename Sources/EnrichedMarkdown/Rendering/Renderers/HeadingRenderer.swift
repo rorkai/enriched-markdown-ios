@@ -11,11 +11,12 @@ final class HeadingRenderer: NodeRenderer {
 
     func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
         let level = headingLevel(from: node)
-        let headingStyle = config.headingStyle(for: level)
+        let path = MarkdownStyleConfiguration.headingStylePath(for: level)
+        let headingStyle = config[keyPath: path]
 
-        let font = headingStyle.font ?? defaultFont(for: level)
+        let fonts = config.blockFonts { $0[keyPath: path].font ?? Self.defaultFont(for: level) }
         let color = headingStyle.foregroundColor ?? UIColor.label
-        context.setBlockStyle(font: font, color: color, blockType: .heading, headingLevel: level)
+        context.setBlockStyle(fonts: fonts, color: color, blockType: .heading, headingLevel: level)
 
         let start = output.length
         let marginTop = headingStyle.marginTop ?? 0
@@ -43,8 +44,8 @@ final class HeadingRenderer: NodeRenderer {
 
         let range = NSRange(location: start, length: output.length - start)
 
-        if let lineHeight = ThemeLineHeight(headingStyle, in: config) {
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, lineHeight: lineHeight)
+        if let layout = config.themeLineHeight(of: path)?.layout(for: fonts) {
+            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, layout: layout)
         }
 
         if let alignment = headingStyle.textAlignment {
@@ -76,7 +77,7 @@ final class HeadingRenderer: NodeRenderer {
         return max(1, min(level, 6))
     }
 
-    private func defaultFont(for level: Int) -> UIFont {
+    private static func defaultFont(for level: Int) -> UIFont {
         UIFont.systemFont(ofSize: Self.defaultPointSize(for: level), weight: .regular)
     }
 
