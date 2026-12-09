@@ -34,24 +34,30 @@ final class CodeBlockRenderer: NodeRenderer {
             code.removeLast()
         }
         let language = node.attribute("language").flatMap { $0.isEmpty ? nil : $0 }
-        let attributedCode = CodeBlockAttachment.attributedCode(code, style: style)
+        let styledCode = CodeBlockAttachment.attributedCode(code, style: style)
         if let language {
-            let range = NSRange(location: 0, length: attributedCode.length)
+            let range = NSRange(location: 0, length: styledCode.length)
             for plugin in plugins {
-                plugin.styleCodeBlock(in: attributedCode, range: range, language: language, config: config)
+                plugin.styleCodeBlock(in: styledCode, range: range, language: language, config: config)
             }
         }
         var lineHeights = PendingLineHeights()
         if let layout = style.lineLayout {
-            lineHeights.recordCode(layout, in: NSRange(location: 0, length: attributedCode.length))
+            lineHeights.recordCode(layout, in: NSRange(location: 0, length: styledCode.length))
         }
-        lineHeights.resolve(in: attributedCode)
-        let layout = CodeBlockAttachmentLayout.compute(attributedCode: attributedCode, style: style)
+        lineHeights.resolve(in: styledCode)
+        let attributedCode = NSAttributedString(attributedString: styledCode)
+        let number = context.scrollableCodeBlockCount
+        let previous = number < context.previousCodeBlocks.count ? context.previousCodeBlocks[number] : nil
+        context.scrollableCodeBlockCount += 1
+        let lines = CodeBlockLines(attributedCode: attributedCode, previous: previous)
+        let layout = CodeBlockAttachmentLayout.compute(codeSize: lines.size, style: style)
         let attachment = CodeBlockAttachment(
             code: code,
             language: language,
             fenceCharacter: node.attribute("fenceChar") ?? "`",
             attributedCode: attributedCode,
+            lines: lines,
             style: style,
             layout: layout
         )

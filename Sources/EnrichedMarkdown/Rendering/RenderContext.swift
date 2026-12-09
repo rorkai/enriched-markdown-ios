@@ -85,6 +85,11 @@ package final class RenderContext {
     /// Set while rendering the synthetic paragraph around a bare root-level
     /// plugin block node (see `MarkdownRenderPlugin.rootBlockNodeTypes`).
     var pluginBlockMargins: BlockMargins?
+    /// The code blocks of the previous render, in order. The nth scrollable code block of this
+    /// render takes what did not change from the nth of these.
+    var previousCodeBlocks: [CodeBlockLines] = []
+    /// How many scrollable code blocks this render has made.
+    var scrollableCodeBlockCount = 0
     package var rendersPluginBlock: Bool { pluginBlockMargins != nil }
     /// Where the text of each node appended with `append(_:attributes:of:to:)` came from.
     private(set) var sourceMap = SourceMap()

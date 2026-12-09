@@ -3,6 +3,7 @@ import UIKit
 final class AttributedRenderer {
     private let config: MarkdownStyleConfiguration
     private let factory: RendererFactory
+    private let codeBlockLayout: MarkdownCodeBlockLayout
     /// Root-level plugin block node types and the margins each declares.
     private let rootBlockMargins: [NodeType: BlockMargins]
 
@@ -15,6 +16,7 @@ final class AttributedRenderer {
         codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
     ) {
         self.config = config
+        self.codeBlockLayout = codeBlockLayout
         self.factory = RendererFactory(
             config: config,
             imageRequestHeaders: imageRequestHeaders,
@@ -30,8 +32,13 @@ final class AttributedRenderer {
         }
     }
 
-    func renderRoot(_ root: MarkdownASTNode) -> RenderedMarkdown {
+    /// - Parameter previous: The text that the previous render of the same document made. The
+    ///   render reads its code blocks and keeps no reference to it.
+    func renderRoot(_ root: MarkdownASTNode, previous: NSAttributedString? = nil) -> RenderedMarkdown {
         let context = RenderContext()
+        if codeBlockLayout == .scrollable, let previous {
+            context.previousCodeBlocks = CodeBlockAttachment.lines(in: previous)
+        }
         let output = NSMutableAttributedString()
 
         let paragraphColor = config.paragraph.foregroundColor ?? UIColor.label
