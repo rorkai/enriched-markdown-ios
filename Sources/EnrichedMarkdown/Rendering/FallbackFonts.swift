@@ -150,11 +150,12 @@ enum FallbackFonts {
         }
     }
 
-    /// Sets the attributes of `original` back over each character of `fixed` that a text
-    /// presentation selector follows, with the selector, if the font that `original` asks for has
-    /// a glyph for the character. `fixAttributes(in:)` gives such a character a font that has the
-    /// selector too, although the selector paints nothing and Core Text draws the character in
-    /// the asked font. `fixed` is a copy of `original` from `location` on.
+    /// Sets the fonts of `original` back over each character of `fixed` that a text presentation
+    /// selector follows, with the selector, if the font that `original` asks for has a glyph for
+    /// the character. `fixAttributes(in:)` gives such a character a font that has the selector
+    /// too, although the selector paints nothing and Core Text draws the character in the asked
+    /// font. Other attributes stay as they are, so a link on the selector keeps it. `fixed` is a
+    /// copy of `original` from `location` on.
     private static func keepTextPresentation(in fixed: CFMutableAttributedString, from original: CFAttributedString, at location: Int) {
         guard let string = CFAttributedStringGetString(fixed) else { return }
         let length = CFStringGetLength(string)
@@ -172,8 +173,19 @@ enum FallbackFonts {
             let covers = characters.withUnsafeBufferPointer { buffer in
                 CTFontGetGlyphsForCharacters(askedFont, buffer.baseAddress! + base, &glyphs, index - base)
             }
-            if covers {
-                CFAttributedStringSetAttributes(fixed, CFRange(location: base, length: index + 1 - base), asked, true)
+            guard covers else { continue }
+            var offset = base
+            while offset <= index {
+                var run = CFRange()
+                let font = CFAttributedStringGetAttribute(original, location + offset, fontKey, &run)
+                let end = min(run.location + run.length - location, index + 1)
+                let range = CFRange(location: offset, length: end - offset)
+                if let font {
+                    CFAttributedStringSetAttribute(fixed, range, fontKey, font)
+                } else {
+                    CFAttributedStringRemoveAttribute(fixed, range, fontKey)
+                }
+                offset = end
             }
         }
     }

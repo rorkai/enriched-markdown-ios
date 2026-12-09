@@ -553,6 +553,18 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
+    /// Keeping the snowman's font copied all of its attributes over the selector after it, so a
+    /// link that held only the selector lost it.
+    func testATextSelectorInALinkKeepsTheLink() throws {
+        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17) }
+        let config = resolve([.default, flush, menlo], at: .large)
+        let text = MarkdownRenderer.render("\u{2603}[\u{FE0E}](https://example.com)\u{2764}\u{FE0F}", config: config)
+        let selector = (text.string as NSString).range(of: "\u{FE0E}", options: .literal).location
+
+        XCTAssertNotNil(text.attribute(.link, at: selector, effectiveRange: nil))
+        XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontName, "Menlo-Regular")
+    }
+
     /// Menlo covers a bare arrow, so the scan skipped an arrow with an emoji presentation
     /// selector, which Core Text draws in Apple Color Emoji. Four such lines in 17 pt Menlo then
     /// sat 19.79 pt apart in TextKit 2 and painted over each other.
