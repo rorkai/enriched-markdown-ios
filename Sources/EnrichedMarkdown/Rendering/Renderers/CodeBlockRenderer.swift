@@ -5,23 +5,17 @@ final class CodeBlockRenderer: NodeRenderer {
     private let config: MarkdownStyleConfiguration
     private let plugins: [any MarkdownRenderPlugin]
     private let layout: MarkdownCodeBlockLayout
-    /// The blocks of the previous render, in the order of its code blocks. The nth code block
-    /// of this render takes what did not change from the nth of these.
-    private let previousBlocks: [CodeBlockLines]
-    private var scrollableBlockCount = 0
 
     init(
         factory: RendererFactory,
         config: MarkdownStyleConfiguration,
         plugins: [any MarkdownRenderPlugin],
-        layout: MarkdownCodeBlockLayout = .wrapping,
-        previous: NSAttributedString? = nil
+        layout: MarkdownCodeBlockLayout = .wrapping
     ) {
         self.factory = factory
         self.config = config
         self.plugins = plugins
         self.layout = layout
-        previousBlocks = layout == .scrollable ? previous.map(CodeBlockAttachment.lines(in:)) ?? [] : []
     }
 
     func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
@@ -29,11 +23,11 @@ final class CodeBlockRenderer: NodeRenderer {
         case .wrapping:
             renderWrapping(node: node, into: output, context: context)
         case .scrollable:
-            renderScrollable(node: node, into: output)
+            renderScrollable(node: node, into: output, context: context)
         }
     }
 
-    private func renderScrollable(node: MarkdownASTNode, into output: NSMutableAttributedString) {
+    private func renderScrollable(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
         let style = CodeBlockAttachmentStyle(config: config)
         var code = node.flattenedText()
         while code.hasSuffix("\n") {
@@ -48,8 +42,9 @@ final class CodeBlockRenderer: NodeRenderer {
             }
         }
         let attributedCode = NSAttributedString(attributedString: styledCode)
-        let previous = scrollableBlockCount < previousBlocks.count ? previousBlocks[scrollableBlockCount] : nil
-        scrollableBlockCount += 1
+        let number = context.scrollableCodeBlockCount
+        let previous = number < context.previousCodeBlocks.count ? context.previousCodeBlocks[number] : nil
+        context.scrollableCodeBlockCount += 1
         let lines = CodeBlockLines(attributedCode: attributedCode, previous: previous)
         let layout = CodeBlockAttachmentLayout.compute(codeSize: lines.size, style: style)
         let attachment = CodeBlockAttachment(

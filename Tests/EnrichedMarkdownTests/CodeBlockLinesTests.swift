@@ -73,6 +73,7 @@ final class CodeBlockLinesTests: XCTestCase {
             let lines = CodeBlockLines(attributedCode: text)
             let tile = CGRect(x: 0, y: 0, width: 390, height: 40)
             let painted = lines.paintedArea(from: tile.minY, to: tile.maxY)
+            XCTAssertEqual(lines.draw(painted.lines, in: context, rect: tile, traitCollection: .current), 0)
             return fastest {
                 for _ in 0..<10 {
                     lines.draw(painted.lines, in: context, rect: tile, traitCollection: .current)
@@ -138,14 +139,45 @@ final class CodeBlockLinesTests: XCTestCase {
     }
 
     /// Each render of streamed code used to shape every line of the block again, though only
-    /// its end changed.
+    /// its end changed. The line before the new one gains a line break, and it used to be
+    /// shaped again for that.
     func testARenderAfterMoreCodeStreamsInShapesOnlyTheLinesThatChanged() throws {
         let lines = ["let x = 1", String(repeating: "a", count: 1200), "\u{05D0} = 2\u{2028}\u{05D1} = 3", "let y = 4"]
         let first = render(lines.joined(separator: "\n"))
         let streamed = render((lines + ["let z = 5"]).joined(separator: "\n"), after: first.text)
         let fresh = render((lines + ["let z = 5"]).joined(separator: "\n"))
         XCTAssertEqual(fresh.block.shapedLineCount, 6)
-        XCTAssertEqual(streamed.block.shapedLineCount, 2)
+        XCTAssertEqual(streamed.block.shapedLineCount, 1)
+        XCTAssertEqual(streamed.block.size, fresh.block.size)
+        XCTAssertEqual(try image(of: streamed.block), try image(of: fresh.block))
+    }
+
+    /// A line inserted near the top used to shape every line below it again, because those
+    /// lines moved.
+    func testALineInsertedAboveOthersShapesOnlyItself() throws {
+        let lines = (0..<30).map { "let value\($0) = \($0)" } + [
+            String(repeating: "b", count: 1200),
+            "\u{05D0} = 2\u{2028}\u{05D1} = 3",
+            "let last = 1"
+        ]
+        let first = render(lines.joined(separator: "\n"))
+        let insertedCode = (["let inserted = 0"] + lines).joined(separator: "\n")
+        let inserted = render(insertedCode, after: first.text)
+        let fresh = render(insertedCode)
+        XCTAssertEqual(inserted.block.shapedLineCount, 1)
+        XCTAssertEqual(inserted.block.size, fresh.block.size)
+        XCTAssertEqual(try image(of: inserted.block), try image(of: fresh.block))
+    }
+
+    /// Lines joined by line separators form one paragraph, and a line appended to them used to
+    /// shape all of them again.
+    func testALineAppendedAfterALineSeparatorShapesOnlyItself() throws {
+        let lines = (0..<12).map { $0.isMultiple(of: 3) ? String(repeating: "c\($0)", count: 600) : "let value\($0) = \($0)" }
+        let first = render(lines.joined(separator: "\u{2028}"))
+        let streamedCode = (lines + ["let last = 1"]).joined(separator: "\u{2028}")
+        let streamed = render(streamedCode, after: first.text)
+        let fresh = render(streamedCode)
+        XCTAssertEqual(streamed.block.shapedLineCount, 1)
         XCTAssertEqual(streamed.block.size, fresh.block.size)
         XCTAssertEqual(try image(of: streamed.block), try image(of: fresh.block))
     }
@@ -181,6 +213,44 @@ final class CodeBlockLinesTests: XCTestCase {
             }
             return highlights
         }
+    }
+
+    /// Each copy of a long line kept glyphs of its own, so 128 copies of a 16,384-character
+    /// line kept 16 MiB of glyphs instead of 0.15 MiB.
+    func testIdenticalLongLinesShareTheirGlyphs() {
+        let line = String(repeating: "let value = 1; ", count: 100)
+        let lines = CodeBlockLines(attributedCode: code(Array(repeating: line, count: 8).joined(separator: "\n")))
+
+        XCTAssertEqual(lines.count, 8)
+        XCTAssertEqual(lines.shapedLineCount, 1)
+    }
+
+    /// A streamed render kept the render before it alive through the renderer that read it, so
+    /// a long stream kept every text and code block it made.
+    func testAStreamedRenderKeepsNoEarlierRenderAlive() {
+        let earlier = NSHashTable<AnyObject>.weakObjects()
+        var last: NSAttributedString?
+        autoreleasepool {
+            var previous: NSAttributedString?
+            for count in 1...20 {
+                let code = (0..<count).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+                let rendered = render(code, after: previous)
+                if let previous {
+                    earlier.add(previous)
+                    previous.enumerateAttribute(.attachment, in: NSRange(location: 0, length: previous.length)) { value, _, _ in
+                        if let attachment = value as? CodeBlockAttachment {
+                            earlier.add(attachment)
+                            earlier.add(attachment.lines)
+                        }
+                    }
+                }
+                previous = rendered.text
+            }
+            last = previous
+        }
+
+        XCTAssertNotNil(last)
+        XCTAssertEqual(earlier.allObjects.count, 0)
     }
 
     /// Renders `code` as a highlighted code block, after the render in `previous` if there is one.

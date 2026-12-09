@@ -47,10 +47,9 @@ public enum MarkdownRenderer {
             plugins: plugins,
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
-            codeBlockLayout: codeBlockLayout,
-            previous: previous
+            codeBlockLayout: codeBlockLayout
         )
-        return renderer.renderRoot(annotated)
+        return renderer.renderRoot(annotated, previous: previous)
     }
 
     /// `options` after every plugin's adjustments — what the document is

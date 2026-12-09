@@ -12,69 +12,119 @@ struct CodeBlockLineMeasure {
     /// null when no glyph paints.
     let ink: CGRect
 
-    /// Measures the ink of a glyph exactly only where it can reach past the start or the end of
-    /// the line, which the bounding box of its font tells. Above and below the baseline, the
-    /// ink reaches as far as each run's font box from its highest and lowest glyph.
-    init(_ line: CTLine, boxes: CodeBlockGlyphBoxes) {
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let typographic = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let trailing = CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-        let visibleEnd = typographic - trailing
-        var above = ascent
-        var below = descent
-        var minX: CGFloat = 0
-        var maxX = visibleEnd
-        var isPainted = visibleEnd > 0
-        var lastFont: CTFont?
-        var box = CGRect.zero
+    init(width: CGFloat, fontHeight: CGFloat, ink: CGRect) {
+        self.width = width
+        self.fontHeight = fontHeight
+        self.ink = ink
+    }
+
+    /// Measures the ink of a glyph exactly only where it can reach past the ink found so far or
+    /// past the end of the line, which the bounding box of its font tells. The ink starts at the
+    /// first glyph that paints, so indentation adds none. Above and below the baseline, the ink
+    /// reaches as far as each run's font box from its highest and lowest glyph.
+    ///
+    /// If the line has right-to-left text or a font that `text` does not ask for, the ink starts
+    /// at the line's start. Core Text reports the glyph boxes of some substituted fonts, such as
+    /// PingFang, at twice their size, so their left edge can sit right of the first painted pixel.
+    ///
+    /// - Parameter text: The text that Core Text shaped `line` from.
+    init(_ line: CTLine, text: NSAttributedString, cache: CodeBlockShapingCache) {
+        var ink = Ink(line, text: text, cache: cache)
         let runs = CTLineGetGlyphRuns(line)
         for runIndex in 0..<CFArrayGetCount(runs) {
             let run = unsafeBitCast(CFArrayGetValueAtIndex(runs, runIndex), to: CTRun.self)
             let count = CTRunGetGlyphCount(run)
-            guard count > 0, let font = Self.font(of: run) else { continue }
-            if font !== lastFont {
-                box = boxes.box(of: font)
-                lastFont = font
-            }
-            let glyphs = CTRunGetGlyphsPtr(run)
+            guard count > 0, let font = cache.style(of: run).font else { continue }
             Self.withPositions(of: run, count: count) { positions in
-                var lowest: CGFloat = 0
-                var highest: CGFloat = 0
-                for index in 0..<count {
-                    let position = positions[index]
-                    lowest = min(lowest, position.y)
-                    highest = max(highest, position.y)
-                    guard position.x + box.minX < 0 || position.x + box.maxX > visibleEnd else { continue }
-                    var glyph: CGGlyph = 0
-                    if let glyphs {
-                        glyph = glyphs[index]
-                    } else {
-                        CTRunGetGlyphs(run, CFRange(location: index, length: 1), &glyph)
-                    }
-                    let rect = boxes.box(of: glyph, in: font)
-                    guard !rect.isEmpty else { continue }
-                    minX = min(minX, position.x + rect.minX)
-                    maxX = max(maxX, position.x + rect.maxX)
-                    isPainted = true
-                }
-                above = max(above, highest + box.maxY)
-                below = max(below, -(lowest + box.minY))
+                ink.add(run, font: font, glyphs: CTRunGetGlyphsPtr(run), positions: positions, count: count)
             }
         }
-        width = trailing > 0 ? max(visibleEnd, min(maxX, typographic)) : typographic
-        fontHeight = ascent + descent + leading
-        ink = isPainted ? CGRect(x: minX, y: -above, width: maxX - minX, height: above + below) : .null
+        self = ink.measure
     }
 
-    /// The font that sets the run. A line has a run for each change of attributes, so this reads
-    /// the attributes through Core Foundation without bridging them.
-    static func font(of run: CTRun) -> CTFont? {
-        let key = Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
-        guard let value = CFDictionaryGetValue(CTRunGetAttributes(run), key) else { return nil }
-        let font = Unmanaged<CFTypeRef>.fromOpaque(value).takeUnretainedValue()
-        return CFGetTypeID(font) == CTFontGetTypeID() ? unsafeBitCast(font, to: CTFont.self) : nil
+    /// The ink of a line, gathered one run at a time.
+    struct Ink {
+        private let cache: CodeBlockShapingCache
+        private let text: NSAttributedString
+        private let typographic: CGFloat
+        private let trailing: CGFloat
+        private let visibleEnd: CGFloat
+        private let fontHeight: CGFloat
+        private var above: CGFloat
+        private var below: CGFloat
+        /// The left edge of the ink. It is infinity until the line meets a glyph that paints, or
+        /// right-to-left text, or a substituted font.
+        private var minX = CGFloat.infinity
+        private var maxX: CGFloat
+        private var isPainted: Bool
+        private var lastFont: CTFont?
+        private var box = CGRect.zero
+
+        init(_ line: CTLine, text: NSAttributedString, cache: CodeBlockShapingCache) {
+            self.cache = cache
+            self.text = text
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            typographic = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+            trailing = CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+            visibleEnd = typographic - trailing
+            fontHeight = ascent + descent + leading
+            above = ascent
+            below = descent
+            maxX = visibleEnd
+            isPainted = visibleEnd > 0
+        }
+
+        mutating func add(_ run: CTRun, font: CTFont, glyphs: UnsafePointer<CGGlyph>?, positions: UnsafePointer<CGPoint>, count: Int) {
+            if font !== lastFont {
+                box = cache.box(of: font)
+                lastFont = font
+                if minX > 0, !asks(for: font, in: run) {
+                    minX = 0
+                }
+            }
+            if minX > 0, CTRunGetStatus(run).contains(.rightToLeft) {
+                minX = 0
+            }
+            var lowest: CGFloat = 0
+            var highest: CGFloat = 0
+            for index in 0..<count {
+                let position = positions[index]
+                lowest = min(lowest, position.y)
+                highest = max(highest, position.y)
+                guard position.x + box.minX < minX || position.x + box.maxX > visibleEnd else { continue }
+                var glyph: CGGlyph = 0
+                if let glyphs {
+                    glyph = glyphs[index]
+                } else {
+                    CTRunGetGlyphs(run, CFRange(location: index, length: 1), &glyph)
+                }
+                let rect = cache.box(of: glyph, in: font)
+                guard !rect.isEmpty else { continue }
+                minX = min(minX, position.x + rect.minX)
+                maxX = max(maxX, position.x + rect.maxX)
+                isPainted = true
+            }
+            above = max(above, highest + box.maxY)
+            below = max(below, -(lowest + box.minY))
+        }
+
+        /// Whether `text` sets the run in `font`. Core Text passes the font object of the
+        /// attributes on to the run unless it substitutes another font, so a substituted font is
+        /// never the font that `text` asks for elsewhere, and one run of each font tells.
+        private func asks(for font: CTFont, in run: CTRun) -> Bool {
+            let location = CTRunGetStringRange(run).location
+            return CFAttributedStringGetAttribute(text as CFAttributedString, location, kCTFontAttributeName, nil) === font
+        }
+
+        var measure: CodeBlockLineMeasure {
+            CodeBlockLineMeasure(
+                width: trailing > 0 ? max(visibleEnd, min(maxX, typographic)) : typographic,
+                fontHeight: fontHeight,
+                ink: isPainted ? CGRect(x: min(minX, visibleEnd), y: -above, width: maxX - min(minX, visibleEnd), height: above + below) : .null
+            )
+        }
     }
 
     @inline(__always)
@@ -89,16 +139,56 @@ struct CodeBlockLineMeasure {
     }
 }
 
-/// The bounding boxes of the fonts and glyphs that one render meets. Lines of code start and
-/// end with the same few glyphs, so Core Text measures each of them only once.
-final class CodeBlockGlyphBoxes {
+/// What one render learns about the fonts, glyphs and runs of its code. Lines of code start and
+/// end with the same few glyphs, and highlighted code repeats a few sets of attributes in many
+/// runs, so each of them is looked up only once.
+final class CodeBlockShapingCache {
     private struct Font {
         let font: CTFont
         let box: CGRect
         var glyphs: [CGGlyph: CGRect] = [:]
     }
 
+    /// The font and color of runs with the same attributes. Runs of one attribute run of the text
+    /// share its dictionary. The entry keeps the dictionary alive, so no other dictionary can take
+    /// its address while the cache lives.
+    private struct Style {
+        let attributes: CFDictionary
+        let font: CTFont?
+        let color: UIColor?
+    }
+
     private var fonts: [ObjectIdentifier: Font] = [:]
+    private var styles: [ObjectIdentifier: Style] = [:]
+    private var lastStyle: Style?
+
+    /// The font and foreground color of `run`.
+    func style(of run: CTRun) -> (font: CTFont?, color: UIColor?) {
+        let attributes = CTRunGetAttributes(run)
+        if let last = lastStyle, last.attributes === attributes {
+            return (last.font, last.color)
+        }
+        let style = styles[ObjectIdentifier(attributes)] ?? {
+            let style = Style(attributes: attributes, font: Self.font(in: attributes), color: Self.color(in: attributes))
+            styles[ObjectIdentifier(attributes)] = style
+            return style
+        }()
+        lastStyle = style
+        return (style.font, style.color)
+    }
+
+    private static func font(in attributes: CFDictionary) -> CTFont? {
+        let key = Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
+        guard let value = CFDictionaryGetValue(attributes, key) else { return nil }
+        let font = Unmanaged<CFTypeRef>.fromOpaque(value).takeUnretainedValue()
+        return CFGetTypeID(font) == CTFontGetTypeID() ? unsafeBitCast(font, to: CTFont.self) : nil
+    }
+
+    private static func color(in attributes: CFDictionary) -> UIColor? {
+        let key = Unmanaged.passUnretained(NSAttributedString.Key.foregroundColor.rawValue as CFString).toOpaque()
+        guard let value = CFDictionaryGetValue(attributes, key) else { return nil }
+        return Unmanaged<AnyObject>.fromOpaque(value).takeUnretainedValue() as? UIColor
+    }
 
     func box(of font: CTFont) -> CGRect {
         let key = ObjectIdentifier(font)
@@ -170,7 +260,7 @@ final class CodeBlockShapedText {
     /// before the next one is shaped, so a long paragraph never holds all its lines at once.
     ///
     /// - Parameter lines: The lines of `source`, which follow from its line breaks.
-    init(shaping source: NSAttributedString, lines ranges: [NSRange], boxes: CodeBlockGlyphBoxes) {
+    init(shaping source: NSAttributedString, lines ranges: [NSRange], cache: CodeBlockShapingCache) {
         let typesetter = Self.typesetter(for: source)
         var builder = Builder(expectedGlyphs: source.length)
         var measures: [CodeBlockLineMeasure?] = []
@@ -188,8 +278,7 @@ final class CodeBlockShapedText {
                 continue
             }
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length))
-            measures.append(CodeBlockLineMeasure(line, boxes: boxes))
-            builder.add(line)
+            measures.append(builder.add(line, text: source, cache: cache))
             isOrdered.append(Self.isOrdered(builder.parts[first...]))
         }
         lineParts.append(UInt32(builder.parts.count))
@@ -278,64 +367,85 @@ final class CodeBlockShapedText {
             parts.reserveCapacity(expectedGlyphs / CodeBlockShapedText.partLength + 1)
         }
 
-        mutating func add(_ line: CTLine) {
+        /// Adds the glyphs of `line` and returns its measure, read in the same pass over its runs.
+        mutating func add(_ line: CTLine, text: NSAttributedString, cache: CodeBlockShapingCache) -> CodeBlockLineMeasure {
+            var ink = CodeBlockLineMeasure.Ink(line, text: text, cache: cache)
             let runs = CTLineGetGlyphRuns(line)
             for runIndex in 0..<CFArrayGetCount(runs) {
                 let run = unsafeBitCast(CFArrayGetValueAtIndex(runs, runIndex), to: CTRun.self)
                 let count = CTRunGetGlyphCount(run)
-                guard count > 0, let font = CodeBlockLineMeasure.font(of: run) else { continue }
+                let style = cache.style(of: run)
+                guard count > 0, let font = style.font else { continue }
                 let fontIndex = index(of: font)
-                let colorIndex = Self.color(of: run).map { index(of: $0) } ?? .max
-                withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: count) { runGlyphs in
-                    withUnsafeTemporaryAllocation(of: CGSize.self, capacity: count) { advances in
-                        CTRunGetGlyphs(run, CFRange(location: 0, length: 0), runGlyphs.baseAddress!)
-                        CTRunGetAdvances(run, CFRange(location: 0, length: 0), advances.baseAddress!)
+                let colorIndex = style.color.map { index(of: $0) } ?? .max
+                Self.withGlyphs(of: run, count: count) { runGlyphs in
+                    Self.withAdvances(of: run, count: count) { advances in
                         CodeBlockLineMeasure.withPositions(of: run, count: count) { positions in
-                            add(glyphs: runGlyphs, advances: advances, positions: positions, font: fontIndex, color: colorIndex)
+                            ink.add(run, font: font, glyphs: runGlyphs, positions: positions, count: count)
+                            add(glyphs: runGlyphs, advances: advances, positions: positions, count: count, font: fontIndex, color: colorIndex)
                         }
                     }
                 }
             }
+            return ink.measure
+        }
+
+        private static func withGlyphs<Result>(of run: CTRun, count: Int, _ body: (UnsafePointer<CGGlyph>) -> Result) -> Result {
+            if let glyphs = CTRunGetGlyphsPtr(run) {
+                return body(glyphs)
+            }
+            return withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: count) { glyphs in
+                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), glyphs.baseAddress!)
+                return body(glyphs.baseAddress!)
+            }
+        }
+
+        private static func withAdvances<Result>(of run: CTRun, count: Int, _ body: (UnsafePointer<CGSize>) -> Result) -> Result {
+            if let advances = CTRunGetAdvancesPtr(run) {
+                return body(advances)
+            }
+            return withUnsafeTemporaryAllocation(of: CGSize.self, capacity: count) { advances in
+                CTRunGetAdvances(run, CFRange(location: 0, length: 0), advances.baseAddress!)
+                return body(advances.baseAddress!)
+            }
         }
 
         private mutating func add(
-            glyphs runGlyphs: UnsafeMutableBufferPointer<CGGlyph>,
-            advances: UnsafeMutableBufferPointer<CGSize>,
+            glyphs runGlyphs: UnsafePointer<CGGlyph>,
+            advances: UnsafePointer<CGSize>,
             positions: UnsafePointer<CGPoint>,
+            count: Int,
             font: UInt32,
             color: UInt32
         ) {
-            let count = runGlyphs.count
             var first = 0
             while first < count {
                 let end = min(first + CodeBlockShapedText.partLength, count)
                 var origin = CGFloat.infinity
                 var reach = -CGFloat.infinity
+                var hasRise = false
                 for index in first..<end {
                     origin = min(origin, positions[index].x)
                     reach = max(reach, positions[index].x + advances[index].width)
+                    hasRise = hasRise || positions[index].y != 0
                 }
                 parts.append(Part(originX: origin, width: Float(reach - origin), start: UInt32(glyphs.count), font: font, color: color))
+                let keepsRises = hasRise || !rises.isEmpty
+                if hasRise, rises.isEmpty {
+                    rises.reserveCapacity(max(expectedGlyphs, glyphs.count + end - first))
+                    rises.append(contentsOf: repeatElement(0, count: glyphs.count))
+                }
+                glyphs.append(contentsOf: UnsafeBufferPointer(start: runGlyphs + first, count: end - first))
                 for index in first..<end {
-                    glyphs.append(runGlyphs[index])
                     offsets.append(Float(positions[index].x - origin))
-                    let rise = Float(positions[index].y)
-                    guard rise != 0 || !rises.isEmpty else { continue }
-                    if rises.isEmpty {
-                        rises.reserveCapacity(max(expectedGlyphs, glyphs.count))
-                        rises.append(contentsOf: repeatElement(0, count: glyphs.count - 1))
+                }
+                if keepsRises {
+                    for index in first..<end {
+                        rises.append(Float(positions[index].y))
                     }
-                    rises.append(rise)
                 }
                 first = end
             }
-        }
-
-        /// The run's foreground color, read through Core Foundation like its font.
-        private static func color(of run: CTRun) -> UIColor? {
-            let key = Unmanaged.passUnretained(NSAttributedString.Key.foregroundColor.rawValue as CFString).toOpaque()
-            guard let value = CFDictionaryGetValue(CTRunGetAttributes(run), key) else { return nil }
-            return Unmanaged<AnyObject>.fromOpaque(value).takeUnretainedValue() as? UIColor
         }
 
         private mutating func index(of font: CTFont) -> UInt32 {

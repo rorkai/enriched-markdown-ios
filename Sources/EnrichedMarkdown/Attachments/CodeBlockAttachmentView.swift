@@ -190,6 +190,9 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         if let window {
             visible = visible.intersection(scrollView.convert(window.bounds, from: window))
         }
+        if let enclosingScrollView {
+            visible = visible.intersection(scrollView.convert(enclosingScrollView.bounds, from: enclosingScrollView))
+        }
         visible = visible.intersection(content)
         guard !visible.isEmpty else {
             codeView.releaseShapedLines()

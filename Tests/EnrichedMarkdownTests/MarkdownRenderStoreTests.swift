@@ -123,7 +123,7 @@ final class MarkdownRenderStoreTests: XCTestCase {
         inputs.markdown = "```\n" + (lines + ["let more = 1"]).joined(separator: "\n") + "\n```"
         render(store, inputs)
 
-        XCTAssertEqual(CodeBlockAttachment.lines(in: store.attributedText).first?.shapedLineCount, 2)
+        XCTAssertEqual(CodeBlockAttachment.lines(in: store.attributedText).first?.shapedLineCount, 1)
     }
 
     // MARK: - Helpers

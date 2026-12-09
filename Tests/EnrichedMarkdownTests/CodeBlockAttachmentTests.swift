@@ -463,6 +463,19 @@ final class CodeBlockAttachmentTests: XCTestCase {
         }
     }
 
+    /// The tile of indented code starts at its first glyph, so the indentation costs no memory.
+    func testTheTileOfIndentedCodeStartsAtItsFirstGlyph() throws {
+        let indentation = String(repeating: " ", count: 24)
+        let rendered = render("~~~\n\(indentation)let a = 1\n\(indentation)let b = 2\n~~~")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let view = try XCTUnwrap(laidOutTextView(showing: rendered).firstSubview(of: CodeBlockAttachmentView.self))
+        let scrollView = try XCTUnwrap(view.firstSubview(of: UIScrollView.self))
+        let codeView = try XCTUnwrap(view.firstSubview(of: CodeBlockContentView.self))
+        let indentationWidth = NSAttributedString(string: indentation, attributes: [.font: attachment.style.font]).size().width
+        XCTAssertGreaterThan(codeView.frame.minX, expectedCodeOrigin(of: attachment).x + indentationWidth - 2)
+        assertPaneShowsTheText(of: attachment, in: scrollView)
+    }
+
     func testWideLineBelowTheTileLeavesItNarrow() throws {
         let narrow = try XCTUnwrap(attachments(in: render("~~~\n1\n~~~")).first).layout.codeSize.width
         let lines = Array(repeating: "1", count: 199) + [String(repeating: "W", count: 160)]
@@ -1022,8 +1035,33 @@ final class CodeBlockAttachmentTests: XCTestCase {
         for (index, line) in first {
             XCTAssertTrue(codeView.shapedLines[index]?.line === line.line, "line \(index)")
         }
+        XCTAssertTrue(codeView.paintedLines.contains(1))
+        var shaped = codeView.shapedLines
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: Int(codeView.bounds.width), height: Int(codeView.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let traits = codeView.traitCollection
+        XCTAssertEqual(codeView.lines.draw(codeView.paintedLines, in: context, rect: codeView.bounds, traitCollection: traits, reusing: &shaped), 0)
 
         textView.removeFromSuperview()
+        XCTAssertTrue(codeView.shapedLines.isEmpty)
+    }
+
+    /// If the enclosing scroll view had scrolled a block out of sight, the
+    /// block kept its tile's lines while the window still covered it.
+    func testATileLetsItsLinesGoWhenTheEnclosingScrollViewHidesIt() throws {
+        let code = (0..<12).map { "let c\($0) = \($0)" }.joined(separator: "\n")
+        let after = Array(repeating: "A paragraph after the block.", count: 40).joined(separator: "\n\n")
+        let (textView, scrollView) = scrolledTextView(showing: render("```\n\(code)\n```\n\n\(after)"))
+        scrollView.frame.size.height = 160
+        let codeView = try XCTUnwrap(textView.firstSubview(of: CodeBlockContentView.self))
+        codeView.layer.displayIfNeeded()
+        XCTAssertFalse(codeView.shapedLines.isEmpty)
+
+        let block = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        let blockBottom = scrollView.convert(block.bounds, from: block).maxY
+        scrollView.contentOffset.y = blockBottom + 10
         XCTAssertTrue(codeView.shapedLines.isEmpty)
     }
 

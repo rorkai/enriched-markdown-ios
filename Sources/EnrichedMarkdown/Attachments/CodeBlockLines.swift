@@ -13,10 +13,12 @@ import UIKit
 /// the view that draws the tile keeps those lines, for its next draw.
 ///
 /// Code that streams in renders its block again after every few characters. When a render
-/// passes the block that the previous render made, the new block takes from it each paragraph
-/// that has the same range, characters and attributes, with its measurements and any glyphs it
-/// keeps, and shapes only the other paragraphs. Shaping reads nothing but the characters and
-/// their attributes, and the lines never wrap, so such a paragraph sets exactly as before.
+/// passes the block that the previous render made, the new block takes from it each line with
+/// the same characters and attributes, with its measurements and any glyphs it keeps, and
+/// shapes only the other lines. A paragraph with right-to-left text has to match as a whole.
+/// Lines match only before the first change and after the last one, so lines that an insert
+/// moves still match. Shaping reads nothing but the characters and their attributes, and the
+/// lines never wrap, so such a line sets exactly as before.
 ///
 /// Nothing in a block changes after it renders, and it keeps no Core Text layout object, so a
 /// block made on the render queue draws on the main thread, and the next render reads it on
@@ -34,8 +36,8 @@ final class CodeBlockLines {
     /// previous render's block.
     let shapedLineCount: Int
 
-    private struct Metrics {
-        let location: Int
+    struct Metrics {
+        var location: Int
         let length: Int
         let height: CGFloat
         /// The baseline's distance from the line's top.
@@ -46,9 +48,17 @@ final class CodeBlockLines {
         var ink = CGRect.null
         /// How far the line's glyphs can paint outside it, and at least the line's height.
         var overhang: CGFloat
+        /// The ascent, descent and leading of the fonts that set the line, added up.
+        var fontHeight: CGFloat = 0
+
+        /// The measure the line was placed with, or nil for an empty line.
+        var measure: CodeBlockLineMeasure? {
+            guard length > 0 else { return nil }
+            return CodeBlockLineMeasure(width: width, fontHeight: fontHeight, ink: ink.offsetBy(dx: 0, dy: -baseline))
+        }
     }
 
-    private struct Paragraph {
+    struct Paragraph {
         /// The paragraph's characters with its terminator.
         let range: NSRange
         /// The length of the paragraph without its terminator.
@@ -60,7 +70,7 @@ final class CodeBlockLines {
     }
 
     /// Where a line starts and ends in the code, without and with the break that ends it.
-    private struct LineBreak {
+    struct LineBreak {
         let location: Int
         let length: Int
         let end: Int
@@ -69,27 +79,26 @@ final class CodeBlockLines {
     /// Line breaks inside a paragraph. TextKit 2 ends a line at each of them
     /// but keeps one bidirectional context across them.
     private static let lineBreaks = CharacterSet(charactersIn: "\u{2028}\u{0085}\u{000C}")
-    private static let colorFromContext = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
 
-    private let code: NSAttributedString
-    private let paragraphs: [Paragraph]
-    private let metrics: [Metrics]
+    let code: NSAttributedString
+    let paragraphs: [Paragraph]
+    let metrics: [Metrics]
     /// The top of each line, then the bottom of the last one.
-    private let tops: [CGFloat]
+    let tops: [CGFloat]
     /// The glyphs that lines keep, each shaped from one paragraph or one long line.
-    private let shapedTexts: [CodeBlockShapedText]
+    let shapedTexts: [CodeBlockShapedText]
     /// For each line that keeps its glyphs, its index in `shapedTexts` and its line there, or
     /// nothing at all when no line keeps them.
-    private let shapedLines: [(text: Int32, line: Int32)]
+    let shapedLines: [(text: Int32, line: Int32)]
     /// How far a glyph can paint outside its own line.
-    private let overhang: CGFloat
+    let overhang: CGFloat
 
     /// Pass the code after highlighting, because a color change can split a ligature and change
     /// the width. The block keeps an immutable copy of the code, which is the code itself if it
     /// is already immutable.
     ///
     /// - Parameter previous: The block that the previous render of the same code block made.
-    ///   The new block takes each paragraph that `previous` set the same way.
+    ///   The new block takes each line that `previous` set the same way.
     init(attributedCode: NSAttributedString, previous: CodeBlockLines? = nil) {
         let code = attributedCode.copy() as? NSAttributedString ?? NSAttributedString(attributedString: attributedCode)
         self.code = code
@@ -97,91 +106,33 @@ final class CodeBlockLines {
         var units = [unichar](repeating: 0, count: string.length)
         string.getCharacters(&units, range: NSRange(location: 0, length: string.length))
         let (paragraphs, breaks) = Self.lines(of: string, units: units)
-        let matches = previous.map { Self.matches(in: $0, for: paragraphs, of: code, units: units) } ?? []
+        let matches = previous.map { Self.matches(in: $0, for: paragraphs, breaks, of: code, units: units) } ?? []
 
-        var metrics: [Metrics] = []
-        metrics.reserveCapacity(breaks.count)
-        var measures = [CodeBlockLineMeasure?](repeating: nil, count: breaks.count)
-        var shapedTexts: [CodeBlockShapedText] = []
-        var shapedLines: [(text: Int32, line: Int32)] = []
-        var shapedLineCount = 0
-        func keep(_ text: CodeBlockShapedText, line: Int, as index: Int) {
-            if shapedLines.isEmpty {
-                shapedLines = Array(repeating: (-1, -1), count: breaks.count)
-            }
-            if shapedTexts.last !== text {
-                shapedTexts.append(text)
-            }
-            shapedLines[index] = (Int32(shapedTexts.count - 1), Int32(line))
-        }
-        let boxes = CodeBlockGlyphBoxes()
-        var span: [Int] = []
-        func measureSpan() {
-            guard let first = span.first, let last = span.last else { return }
-            let start = breaks[first].location
-            let range = NSRange(location: start, length: breaks[last].location + breaks[last].length - start)
-            autoreleasepool {
-                let text = range.length == code.length ? code : code.attributedSubstring(from: range)
-                let typesetter = CodeBlockShapedText.typesetter(for: text)
-                for index in span {
-                    let line = CTTypesetterCreateLine(typesetter, CFRange(location: breaks[index].location - start, length: breaks[index].length))
-                    measures[index] = CodeBlockLineMeasure(line, boxes: boxes)
-                }
-            }
-            shapedLineCount += span.count
-            span.removeAll()
-        }
-        func shape(_ range: NSRange, lines numbers: Range<Int>) {
-            let ranges = numbers.map { NSRange(location: breaks[$0].location - range.location, length: breaks[$0].length) }
-            let text = autoreleasepool {
-                CodeBlockShapedText(shaping: code.attributedSubstring(from: range), lines: ranges, boxes: boxes)
-            }
-            for (line, index) in numbers.enumerated() {
-                measures[index] = text.measures[line]
-                keep(text, line: line, as: index)
-            }
-            shapedLineCount += ranges.count { $0.length > 0 }
-        }
-
-        for (number, paragraph) in paragraphs.enumerated() {
-            if let previous, number < matches.count, matches[number] >= 0 {
-                measureSpan()
-                let match = previous.paragraphs[matches[number]]
-                for (line, index) in paragraph.lines.enumerated() {
-                    let source = match.lines.lowerBound + line
-                    metrics.append(previous.metrics[source])
-                    if !previous.shapedLines.isEmpty, previous.shapedLines[source].text >= 0 {
-                        let kept = previous.shapedLines[source]
-                        keep(previous.shapedTexts[Int(kept.text)], line: Int(kept.line), as: index)
-                    }
-                }
+        var build = Build(code: code, breaks: breaks)
+        for paragraph in paragraphs {
+            if !paragraph.isLeftToRight, matches.isEmpty || matches[paragraph.lines.lowerBound] == nil {
+                build.addParagraph(paragraph)
                 continue
             }
-            metrics.append(contentsOf: paragraph.lines.map { Self.metrics(of: breaks[$0], in: code) })
-            if paragraph.isLeftToRight {
-                for index in paragraph.lines where breaks[index].length > 0 {
-                    guard breaks[index].length > Self.longLineLength else {
-                        span.append(index)
-                        continue
-                    }
-                    measureSpan()
-                    shape(NSRange(location: breaks[index].location, length: breaks[index].length), lines: index..<index + 1)
+            for index in paragraph.lines {
+                if let previous, !matches.isEmpty, let match = matches[index] {
+                    build.take(match, from: previous, as: index)
+                } else {
+                    build.addLine(index)
                 }
-            } else {
-                measureSpan()
-                shape(NSRange(location: paragraph.range.location, length: paragraph.contentLength), lines: paragraph.lines)
             }
         }
-        measureSpan()
+        build.measureSpan()
 
-        let tops = Self.place(&metrics, measures: measures)
+        var metrics = build.metrics
+        let tops = Self.place(&metrics, measures: build.measures)
         self.paragraphs = paragraphs
         self.metrics = metrics
         self.tops = tops
-        self.shapedTexts = shapedTexts
-        self.shapedLines = shapedLines
+        shapedTexts = build.shapedTexts
+        shapedLines = build.shapedLines
         overhang = metrics.lazy.map(\.overhang).max() ?? 0
-        self.shapedLineCount = shapedLineCount
+        shapedLineCount = build.shapedLineCount
         size = CGSize(width: metrics.lazy.map(\.width).max() ?? 0, height: tops[tops.count - 1])
     }
 
@@ -203,6 +154,7 @@ final class CodeBlockLines {
                 metrics[index].width = measure.width
                 metrics[index].ink = ink
                 metrics[index].overhang = max(line.height, measure.fontHeight, ink.isNull ? 0 : max(-ink.minY, ink.maxY - line.height))
+                metrics[index].fontHeight = measure.fontHeight
             }
             tops.append(tops[index] + metrics[index].height)
         }
@@ -226,121 +178,6 @@ final class CodeBlockLines {
             index += 1
         }
         return (lines, painted.isNull ? painted : painted.insetBy(dx: -1, dy: -1))
-    }
-
-    /// A short line that a tile shaped, with the x where each of its glyph runs starts, so a
-    /// tile draws only the runs that reach into it.
-    struct ShapedLine {
-        let line: CTLine
-        let runs: [CTRun]
-        /// The x of each run's first glyph, in increasing order, or empty when the runs are
-        /// not in that order.
-        let starts: [CGFloat]
-
-        init(_ line: CTLine) {
-            self.line = line
-            let array = CTLineGetGlyphRuns(line)
-            var runs: [CTRun] = []
-            var starts: [CGFloat] = []
-            runs.reserveCapacity(CFArrayGetCount(array))
-            starts.reserveCapacity(CFArrayGetCount(array))
-            var isOrdered = true
-            for index in 0..<CFArrayGetCount(array) {
-                let run = unsafeBitCast(CFArrayGetValueAtIndex(array, index), to: CTRun.self)
-                var start = starts.last ?? 0
-                if CTRunGetGlyphCount(run) > 0 {
-                    var position = CGPoint.zero
-                    CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
-                    start = position.x
-                }
-                if let last = starts.last, start < last {
-                    isOrdered = false
-                }
-                runs.append(run)
-                starts.append(start)
-            }
-            self.runs = runs
-            self.starts = isOrdered ? starts : []
-        }
-
-        /// The runs that can paint between `minX` and `maxX`.
-        func runs(from minX: CGFloat, to maxX: CGFloat) -> ArraySlice<CTRun> {
-            guard !starts.isEmpty else { return runs[...] }
-            var low = 0
-            var high = starts.count
-            while low < high {
-                let middle = (low + high) / 2
-                if starts[middle] <= minX {
-                    low = middle + 1
-                } else {
-                    high = middle
-                }
-            }
-            let first = max(low - 1, 0)
-            var end = first
-            while end < starts.count, starts[end] <= maxX {
-                end += 1
-            }
-            return runs[first..<max(end, first)]
-        }
-    }
-
-    /// Short lines that a tile shaped, by line number, for the tile's next draw. A tile that moves
-    /// keeps most of its lines, and only the view that draws the tile holds these.
-    typealias ShapedLines = [Int: ShapedLine]
-
-    func draw(_ lines: [Int], in context: CGContext, rect: CGRect, traitCollection: UITraitCollection) {
-        var shaped = ShapedLines()
-        draw(lines, in: context, rect: rect, traitCollection: traitCollection, reusing: &shaped)
-    }
-
-    /// Draws the lines in a context whose origin is the code's top left,
-    /// skipping the glyphs that fall outside `rect`. A line that keeps its
-    /// glyphs draws them. Any other line is shaped whole again unless
-    /// `shaped` has it from the last draw, and afterwards `shaped` holds the
-    /// short lines that this draw used.
-    func draw(_ lines: [Int], in context: CGContext, rect: CGRect, traitCollection: UITraitCollection, reusing shaped: inout ShapedLines) {
-        var colors: [ObjectIdentifier: (color: UIColor, resolved: CGColor)] = [:]
-        func fill(_ color: UIColor?) -> CGColor {
-            let color = color ?? .label
-            if let known = colors[ObjectIdentifier(color)] {
-                return known.resolved
-            }
-            let resolved = color.resolvedColor(with: traitCollection).cgColor
-            colors[ObjectIdentifier(color)] = (color, resolved)
-            return resolved
-        }
-        let minX = rect.minX - overhang
-        let maxX = rect.maxX + overhang
-        var drawn = ShapedLines()
-        context.saveGState()
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for index in lines {
-            let line = metrics[index]
-            guard line.length > 0, line.ink.maxX >= minX, line.ink.minX <= maxX else { continue }
-            let baseline = tops[index] + line.baseline
-            if !shapedLines.isEmpty, shapedLines[index].text >= 0 {
-                let kept = shapedLines[index]
-                shapedTexts[Int(kept.text)].draw(line: Int(kept.line), in: context, baseline: baseline, from: minX, to: maxX, fill: fill)
-                continue
-            }
-            let shapedLine = shaped[index] ?? autoreleasepool {
-                ShapedLine(CTTypesetterCreateLine(
-                    CodeBlockShapedText.typesetter(for: Self.shapingText(of: code, in: NSRange(location: line.location, length: line.length))),
-                    CFRange(location: 0, length: 0)
-                ))
-            }
-            drawn[index] = shapedLine
-            for run in shapedLine.runs(from: minX, to: maxX) {
-                guard let glyphs = Self.glyphs(of: run, from: minX, to: maxX) else { continue }
-                let color = (CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.foregroundColor.rawValue] as? UIColor
-                context.setFillColor(fill(color))
-                context.textPosition = CGPoint(x: 0, y: baseline)
-                CTRunDraw(run, context, glyphs)
-            }
-        }
-        context.restoreGState()
-        shaped = drawn
     }
 
     /// Splits the code into paragraphs and lines. A paragraph separator at the
@@ -389,80 +226,6 @@ final class CodeBlockLines {
         return (paragraphs, lines)
     }
 
-    /// For each paragraph of the new code, the index of the paragraph of `previous` that has
-    /// the same range, characters and attributes, or -1. An empty paragraph measures the
-    /// character before it, so it never matches.
-    ///
-    /// Attributes are compared through Core Foundation, because bridging each run's
-    /// attributes to Swift takes longer than shaping the run.
-    private static func matches(
-        in previous: CodeBlockLines,
-        for paragraphs: [Paragraph],
-        of code: NSAttributedString,
-        units: [unichar]
-    ) -> [Int] {
-        let previousString = previous.code.string as NSString
-        guard previousString.length > 0, !paragraphs.isEmpty else { return [] }
-        var previousUnits = [unichar](repeating: 0, count: previousString.length)
-        previousString.getCharacters(&previousUnits, range: NSRange(location: 0, length: previousString.length))
-        var runs = AttributeRuns(code)
-        var previousRuns = AttributeRuns(previous.code)
-        var matches = [Int](repeating: -1, count: paragraphs.count)
-        var candidate = 0
-        for (number, paragraph) in paragraphs.enumerated() where paragraph.range.length > 0 {
-            while candidate < previous.paragraphs.count, previous.paragraphs[candidate].range.location < paragraph.range.location {
-                candidate += 1
-            }
-            guard candidate < previous.paragraphs.count else { break }
-            let other = previous.paragraphs[candidate]
-            guard other.range == paragraph.range,
-                  other.contentLength == paragraph.contentLength,
-                  other.lines.count == paragraph.lines.count
-            else { continue }
-            let range = paragraph.range
-            let sameUnits = units.withUnsafeBufferPointer { units in
-                previousUnits.withUnsafeBufferPointer { previousUnits in
-                    let size = range.length * MemoryLayout<unichar>.size
-                    return memcmp(units.baseAddress! + range.location, previousUnits.baseAddress! + range.location, size) == 0
-                }
-            }
-            guard sameUnits else { continue }
-            var location = range.location
-            var sameAttributes = true
-            while sameAttributes, location < NSMaxRange(range) {
-                let (attributes, end) = runs.attributes(at: location)
-                let (previousAttributes, previousEnd) = previousRuns.attributes(at: location)
-                sameAttributes = attributes === previousAttributes || CFEqual(attributes, previousAttributes)
-                location = min(end, previousEnd)
-            }
-            if sameAttributes {
-                matches[number] = candidate
-            }
-        }
-        return matches
-    }
-
-    /// Reads the attribute runs of a text in increasing order, one run at a time.
-    private struct AttributeRuns {
-        private let text: CFAttributedString
-        private var run = CFRange(location: 0, length: 0)
-        private var attributes: CFDictionary?
-
-        init(_ text: NSAttributedString) {
-            self.text = text as CFAttributedString
-        }
-
-        /// The attributes at `location`, and the end of their run.
-        mutating func attributes(at location: Int) -> (CFDictionary, Int) {
-            if let attributes, location >= run.location, location < run.location + run.length {
-                return (attributes, run.location + run.length)
-            }
-            let found = CFAttributedStringGetAttributes(text, location, &run)!
-            attributes = found
-            return (found, run.location + run.length)
-        }
-    }
-
     private func firstLine(endingBelow limit: CGFloat) -> Int {
         var low = 0
         var high = metrics.count
@@ -493,14 +256,6 @@ final class CodeBlockLines {
         }
     }
 
-    /// The code as Core Text sets it. The color comes from the context, so a
-    /// dynamic color follows the view's appearance.
-    private static func shapingText(of code: NSAttributedString, in range: NSRange) -> NSAttributedString {
-        let text = NSMutableAttributedString(attributedString: code.attributedSubstring(from: range))
-        text.addAttribute(colorFromContext, value: true, range: NSRange(location: 0, length: text.length))
-        return text
-    }
-
     /// TextKit 2 sizes a line from the fonts the text asks for, not the fonts
     /// that substitute for missing glyphs. It clamps the ascent plus the
     /// descent to the paragraph's line height limits, keeps the descent at the
@@ -528,43 +283,119 @@ final class CodeBlockLines {
         }
         return (height + leading, height - descent)
     }
+}
 
-    /// The glyphs of a run that may paint between `minX` and `maxX`, or nil if
-    /// none can. Only long left-to-right runs are cut, because their glyph
-    /// positions grow with the glyph index.
-    private static func glyphs(of run: CTRun, from minX: CGFloat, to maxX: CGFloat) -> CFRange? {
-        let all = CFRange(location: 0, length: 0)
-        let count = CTRunGetGlyphCount(run)
-        guard count > 0 else { return nil }
-        let status = CTRunGetStatus(run)
-        if status.contains(.rightToLeft) || status.contains(.nonMonotonic) {
-            return all
+private extension CodeBlockLines {
+    /// The lines of a block while it is built, with the glyphs that they keep.
+    struct Build {
+        let code: NSAttributedString
+        let breaks: [LineBreak]
+        private(set) var metrics: [Metrics] = []
+        private(set) var measures: [CodeBlockLineMeasure?]
+        private(set) var shapedTexts: [CodeBlockShapedText] = []
+        private(set) var shapedLines: [(text: Int32, line: Int32)] = []
+        private(set) var shapedLineCount = 0
+        private var textIndices: [ObjectIdentifier: Int32] = [:]
+        private var shapedBySource: [NSAttributedString: CodeBlockShapedText] = [:]
+        /// Short lines in a row. One typesetter measures them together.
+        private var span: [Int] = []
+        private let cache = CodeBlockShapingCache()
+
+        init(code: NSAttributedString, breaks: [LineBreak]) {
+            self.code = code
+            self.breaks = breaks
+            metrics.reserveCapacity(breaks.count)
+            measures = Array(repeating: nil, count: breaks.count)
         }
-        var first = CGPoint.zero
-        CTRunGetPositions(run, CFRange(location: 0, length: 1), &first)
-        let width = CGFloat(CTRunGetTypographicBounds(run, all, nil, nil, nil))
-        if first.x >= maxX || first.x + width <= minX {
-            return nil
+
+        /// Adds a line of a left-to-right paragraph. A short line waits to be measured with the
+        /// short lines after it. A long line is shaped at once and keeps its glyphs.
+        mutating func addLine(_ index: Int) {
+            let line = breaks[index]
+            metrics.append(CodeBlockLines.metrics(of: line, in: code))
+            guard line.length > 0 else { return }
+            guard line.length > CodeBlockLines.longLineLength else {
+                span.append(index)
+                return
+            }
+            measureSpan()
+            shape(NSRange(location: line.location, length: line.length), lines: index..<index + 1)
         }
-        if count < 64 || (first.x >= minX && first.x + width <= maxX) {
-            return all
+
+        /// Adds a paragraph with right-to-left text, shaped whole.
+        mutating func addParagraph(_ paragraph: Paragraph) {
+            metrics.append(contentsOf: paragraph.lines.map { CodeBlockLines.metrics(of: breaks[$0], in: code) })
+            measureSpan()
+            shape(NSRange(location: paragraph.range.location, length: paragraph.contentLength), lines: paragraph.lines)
         }
-        guard let positions = CTRunGetPositionsPtr(run) else { return all }
-        func firstGlyph(atOrAfter position: CGFloat) -> Int {
-            var low = 0
-            var high = count
-            while low < high {
-                let middle = (low + high) / 2
-                if positions[middle].x < position {
-                    low = middle + 1
-                } else {
-                    high = middle
+
+        /// Adds line `index` as `previous` set it.
+        mutating func take(_ match: Match, from previous: CodeBlockLines, as index: Int) {
+            measureSpan()
+            let source = previous.metrics[match.line]
+            if match.includesBreak {
+                var line = source
+                line.location = breaks[index].location
+                metrics.append(line)
+            } else {
+                metrics.append(CodeBlockLines.metrics(of: breaks[index], in: code))
+                measures[index] = source.measure
+            }
+            if !previous.shapedLines.isEmpty, previous.shapedLines[match.line].text >= 0 {
+                let kept = previous.shapedLines[match.line]
+                keep(previous.shapedTexts[Int(kept.text)], line: Int(kept.line), as: index)
+            }
+        }
+
+        /// Measures the short lines that wait, with one typesetter over all of them.
+        mutating func measureSpan() {
+            guard let first = span.first, let last = span.last else { return }
+            let start = breaks[first].location
+            let range = NSRange(location: start, length: breaks[last].location + breaks[last].length - start)
+            autoreleasepool {
+                let text = range.length == code.length ? code : code.attributedSubstring(from: range)
+                let typesetter = CodeBlockShapedText.typesetter(for: text)
+                for index in span {
+                    let line = CTTypesetterCreateLine(typesetter, CFRange(location: breaks[index].location - start, length: breaks[index].length))
+                    measures[index] = CodeBlockLineMeasure(line, text: text, cache: cache)
                 }
             }
-            return low
+            shapedLineCount += span.count
+            span.removeAll()
         }
-        let start = max(firstGlyph(atOrAfter: minX) - 1, 0)
-        let end = firstGlyph(atOrAfter: maxX)
-        return end > start ? CFRange(location: start, length: end - start) : nil
+
+        /// Shapes `range` and keeps the glyphs of its lines. Lines with the same characters and
+        /// attributes share one copy of their glyphs.
+        private mutating func shape(_ range: NSRange, lines numbers: Range<Int>) {
+            let source = code.attributedSubstring(from: range)
+            let text: CodeBlockShapedText
+            if let known = shapedBySource[source] {
+                text = known
+            } else {
+                let ranges = numbers.map { NSRange(location: breaks[$0].location - range.location, length: breaks[$0].length) }
+                text = autoreleasepool {
+                    CodeBlockShapedText(shaping: source, lines: ranges, cache: cache)
+                }
+                shapedBySource[source] = text
+                shapedLineCount += ranges.count { $0.length > 0 }
+            }
+            for (line, index) in numbers.enumerated() {
+                measures[index] = text.measures[line]
+                keep(text, line: line, as: index)
+            }
+        }
+
+        private mutating func keep(_ text: CodeBlockShapedText, line: Int, as index: Int) {
+            if shapedLines.isEmpty {
+                shapedLines = Array(repeating: (-1, -1), count: breaks.count)
+            }
+            let textIndex = textIndices[ObjectIdentifier(text)] ?? {
+                shapedTexts.append(text)
+                let textIndex = Int32(shapedTexts.count - 1)
+                textIndices[ObjectIdentifier(text)] = textIndex
+                return textIndex
+            }()
+            shapedLines[index] = (textIndex, Int32(line))
+        }
     }
 }

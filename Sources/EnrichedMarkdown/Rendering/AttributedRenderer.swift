@@ -3,6 +3,7 @@ import UIKit
 final class AttributedRenderer {
     private let config: MarkdownStyleConfiguration
     private let factory: RendererFactory
+    private let codeBlockLayout: MarkdownCodeBlockLayout
     /// Root-level plugin block node types and the margins each declares.
     private let rootBlockMargins: [NodeType: BlockMargins]
 
@@ -12,18 +13,17 @@ final class AttributedRenderer {
         plugins: [any MarkdownRenderPlugin] = [],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
-        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
-        previous: NSAttributedString? = nil
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
     ) {
         self.config = config
+        self.codeBlockLayout = codeBlockLayout
         self.factory = RendererFactory(
             config: config,
             imageRequestHeaders: imageRequestHeaders,
             plugins: plugins,
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
-            codeBlockLayout: codeBlockLayout,
-            previous: previous
+            codeBlockLayout: codeBlockLayout
         )
         self.rootBlockMargins = plugins.reduce(into: [:]) { margins, plugin in
             for type in plugin.rootBlockNodeTypes where margins[type] == nil {
@@ -32,8 +32,13 @@ final class AttributedRenderer {
         }
     }
 
-    func renderRoot(_ root: MarkdownASTNode) -> NSMutableAttributedString {
+    /// - Parameter previous: The text that the previous render of the same document made. The
+    ///   render reads its code blocks and keeps no reference to it.
+    func renderRoot(_ root: MarkdownASTNode, previous: NSAttributedString? = nil) -> NSMutableAttributedString {
         let context = RenderContext()
+        if codeBlockLayout == .scrollable, let previous {
+            context.previousCodeBlocks = CodeBlockAttachment.lines(in: previous)
+        }
         let output = NSMutableAttributedString()
 
         let paragraphFont = config.paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)
