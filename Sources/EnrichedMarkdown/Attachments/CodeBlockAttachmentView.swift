@@ -504,16 +504,21 @@ final class CodeBlockTextLayout {
         }
     }
 
-    /// Whether a run of the line paints in a font other than the one the text
-    /// asks for. TextKit 2 can draw another glyph there than Core Text
-    /// measures, as the iOS 26.1 simulator did for `你` in Menlo on 2026-12-08.
-    /// Asking TextKit where each such run sits is slow on a long line, so the
-    /// whole line up to its trailing whitespace counts as painted instead.
+    /// Whether a run of the line paints in a font that substitutes for the code's
+    /// own. Core Text picks such a font for characters the code's fonts lack, or
+    /// the renderer wrote it into the text, where it shows as a proportional font
+    /// among monospaced ones. TextKit 2 can draw another glyph there than Core
+    /// Text measures, as the iOS 26.1 simulator did for `你` in Menlo on
+    /// 2026-12-08. Asking TextKit where each such run sits is slow on a long
+    /// line, so the whole line up to its trailing whitespace counts as painted
+    /// instead.
     private static func paintsInAnotherFont(_ line: CTLine, in paragraph: NSAttributedString) -> Bool {
         (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
-            let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont
+            guard let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont,
+                  !CTRunGetImageBounds(run, nil, CFRange()).isEmpty
+            else { return false }
             let requested = paragraph.attribute(.font, at: CTRunGetStringRange(run).location, effectiveRange: nil) as? UIFont
-            return font?.fontName != requested?.fontName && !CTRunGetImageBounds(run, nil, CFRange()).isEmpty
+            return font.fontName != requested?.fontName || !CTFontGetSymbolicTraits(font).contains(.traitMonoSpace)
         }
     }
 }

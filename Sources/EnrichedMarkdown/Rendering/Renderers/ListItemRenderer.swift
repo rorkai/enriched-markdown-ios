@@ -1,8 +1,9 @@
 import UIKit
 
 final class ListItemRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var lineHeight = config.themeLineHeight(of: \.list)?.layout(for: config.listFonts)
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -32,7 +33,6 @@ final class ListItemRenderer: NodeRenderer {
         let marginLeading = config.list.marginLeading ?? 24
         let blockquoteIndent = CGFloat(context.blockquoteDepth) * blockquoteLevelSpacing()
         let totalIndent = blockquoteIndent + baseMarkerWidth + gapWidth + (CGFloat(nestingLevel) * marginLeading)
-        let lineHeight = config.list.lineHeight ?? 0
 
         let metadata: [NSAttributedString.Key: Any] = [
             MarkdownAttribute.listDepth: nestingLevel,
@@ -46,7 +46,7 @@ final class ListItemRenderer: NodeRenderer {
             nestingLevel: nestingLevel,
             metadata: metadata,
             totalIndent: totalIndent,
-            lineHeight: lineHeight
+            context: context
         )
 
         if let taskIndex {
@@ -136,7 +136,7 @@ final class ListItemRenderer: NodeRenderer {
         nestingLevel: Int,
         metadata: [NSAttributedString.Key: Any],
         totalIndent: CGFloat,
-        lineHeight: CGFloat
+        context: RenderContext
     ) {
         let string = output.string as NSString
         var location = itemRange.location
@@ -160,17 +160,20 @@ final class ListItemRenderer: NodeRenderer {
             style.firstLineHeadIndent = totalIndent
             style.headIndent = totalIndent
 
-            if lineHeight > 0 {
-                style.minimumLineHeight = lineHeight
-                style.maximumLineHeight = lineHeight
+            let existing = output.attributes(at: applyRange.location, effectiveRange: nil)
+            let keepsItsOwnLineHeight = ParagraphStyleHelpers.keepsItsOwnLineHeight(existing)
+            if keepsItsOwnLineHeight, let own = existing[.paragraphStyle] as? NSParagraphStyle {
+                style.lineSpacing = own.lineSpacing
+                style.lineHeightMultiple = own.lineHeightMultiple
+                style.minimumLineHeight = own.minimumLineHeight
+                style.maximumLineHeight = own.maximumLineHeight
             }
 
             var attributes = metadata
             attributes[.paragraphStyle] = style
             output.addAttributes(attributes, range: applyRange)
-
-            if lineHeight > 0 {
-                ParagraphStyleHelpers.applyBaselineOffset(to: output, range: applyRange)
+            if !keepsItsOwnLineHeight, let lineHeight {
+                context.setLineHeight(lineHeight, ofParagraphsIn: applyRange, of: output)
             }
         }
     }

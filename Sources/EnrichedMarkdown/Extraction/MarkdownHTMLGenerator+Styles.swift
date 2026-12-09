@@ -53,7 +53,7 @@ extension MarkdownHTMLGenerator {
         let headingMarginBottoms: [Int]
 
         init(config: MarkdownStyleConfiguration) {
-            let bodySize = Int(UIFont.preferredFont(forTextStyle: .body).pointSize)
+            let bodySize = Int(config.bodyFont.pointSize)
 
             paragraphColor = cssColor(config.paragraph.foregroundColor)
             paragraphFontSize = config.paragraph.font.map { Int($0.pointSize) } ?? bodySize
@@ -89,7 +89,7 @@ extension MarkdownHTMLGenerator {
             admonitionBackgrounds = config.blockquote.admonitions.compactMapValues { style in
                 style.backgroundColor.map(cssColor)
             }
-            let blockquoteFont = config.blockquote.font ?? UIFont.preferredFont(forTextStyle: .body)
+            let blockquoteFont = config.blockquote.font ?? config.bodyFont
             admonitionIconSize = Int(AdmonitionHeader.iconSize(for: blockquoteFont))
             admonitionIconGap = Int(AdmonitionHeader.iconGap(for: blockquoteFont))
             admonitionHeaderMargin = Int(AdmonitionHeader.bodyGap(for: blockquoteFont))

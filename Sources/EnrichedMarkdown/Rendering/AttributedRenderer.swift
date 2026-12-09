@@ -34,9 +34,8 @@ final class AttributedRenderer {
         let context = RenderContext()
         let output = NSMutableAttributedString()
 
-        let paragraphFont = config.paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)
         let paragraphColor = config.paragraph.foregroundColor ?? UIColor.label
-        context.setBlockStyle(font: paragraphFont, color: paragraphColor)
+        context.setBlockStyle(fonts: config.paragraphFonts, color: paragraphColor)
 
         for child in root.children {
             // A synthetic paragraph gives bare plugin block nodes their
@@ -54,6 +53,7 @@ final class AttributedRenderer {
         context.clearBlockStyle()
         TrailingSpacing.strip(from: output, codeBlockPadding: config.codeBlock.padding ?? 0, context: context)
         BaselineShiftRenderer.applyShifts(to: output, context: context, config: config)
+        context.resolveLineHeights(in: output)
         SpoilerConcealment.conceal(output, in: NSRange(location: 0, length: output.length))
         factory.applyWritingDirection(to: output)
         return RenderedMarkdown(text: output, sourceMap: context.sourceMap)

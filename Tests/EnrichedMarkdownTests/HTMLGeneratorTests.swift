@@ -22,6 +22,15 @@ final class HTMLGeneratorTests: XCTestCase {
         )
     }
 
+    func testASpanThatTheRendererSplitsCopiesAsOneElement() {
+        let output = html(
+            for: "^two words^ and **bold \u{1F389} \u{4E2D}\u{6587} text**",
+            options: MarkdownParsingOptions(superscript: true)
+        )
+        XCTAssertEqual(output.components(separatedBy: "<sup>").count, 2, output)
+        XCTAssertEqual(output.components(separatedBy: "<strong").count, 2, output)
+    }
+
     func testEmptyRangeYieldsEmptyDocument() {
         XCTAssertEqual(
             MarkdownHTMLGenerator.generateHTML(

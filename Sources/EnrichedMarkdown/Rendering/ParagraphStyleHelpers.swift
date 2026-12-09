@@ -1,4 +1,3 @@
-import CoreText
 import UIKit
 
 enum ParagraphStyleHelpers {
@@ -60,69 +59,24 @@ enum ParagraphStyleHelpers {
         output.addAttribute(.paragraphStyle, value: style, range: range)
     }
 
-    /// A range holding a plugin attachment (typeset math) keeps only the
-    /// minimum line height, so taller-than-text content is not clipped.
-    static func applyLineHeight(
-        to output: NSMutableAttributedString,
-        range: NSRange,
-        lineHeight: CGFloat
-    ) {
-        guard lineHeight > 0, range.length > 0 else { return }
-
-        let roundedLineHeight = ceil(lineHeight)
-        let style = getOrCreateParagraphStyle(in: output, at: range.location)
-        style.lineSpacing = 0
-        style.minimumLineHeight = roundedLineHeight
-        style.maximumLineHeight = containsPluginAttachment(output, in: range) ? 0 : roundedLineHeight
-        output.addAttribute(.paragraphStyle, value: style, range: range)
-    }
-
-    private static func containsPluginAttachment(_ output: NSAttributedString, in range: NSRange) -> Bool {
-        var found = false
-        output.enumerateAttribute(.attachment, in: range, options: []) { value, _, stop in
-            if value is any MarkdownPluginAttachment {
-                found = true
-                stop.pointee = true
-            }
+    /// Whether a quote or a list around the paragraph whose first character has `attributes`
+    /// leaves its line height as the paragraph's own renderer set it. Headings, code, tables,
+    /// rules and the spacer lines of a block keep their own, and the quote or the list only
+    /// moves them with its indentation. A spacer line has a fixed height and no multiple.
+    static func keepsItsOwnLineHeight(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
+        if attributes[MarkdownAttribute.headingLevel] != nil
+            || MarkdownAttributeValue.boolValue(from: attributes[MarkdownAttribute.codeBlock]) {
+            return true
         }
-        return found
-    }
-
-    static func applyBaselineOffset(
-        to output: NSMutableAttributedString,
-        range: NSRange
-    ) {
-        guard range.length > 0 else { return }
-
-        var maximumLineHeight: CGFloat = 0
-        output.enumerateAttribute(.paragraphStyle, in: range) { value, _, _ in
-            guard let paragraphStyle = value as? NSParagraphStyle else { return }
-            maximumLineHeight = max(paragraphStyle.maximumLineHeight, maximumLineHeight)
+        if let style = attributes[.paragraphStyle] as? NSParagraphStyle, style.maximumLineHeight > 0, style.lineHeightMultiple == 0 {
+            return true
         }
-        guard maximumLineHeight > 0 else { return }
-
-        output.enumerateAttribute(.font, in: range) { value, subrange, _ in
-            guard let font = value as? UIFont else { return }
-            guard output.attribute(.baselineOffset, at: subrange.location, effectiveRange: nil) == nil else {
-                return
-            }
-
-            let naturalHeight = typographicLineHeight(for: font)
-            guard naturalHeight > 0, maximumLineHeight >= naturalHeight else { return }
-
-            let leading = maximumLineHeight - naturalHeight
-            let baselineOffset = ceil(leading / 2)
-            output.addAttribute(.baselineOffset, value: baselineOffset, range: subrange)
+        switch attributes[.attachment] {
+        case is CodeBlockAttachment, is TableAttachment, is ThematicBreakAttachment:
+            return true
+        default:
+            return false
         }
-    }
-
-    static func applyBlockLineHeight(
-        to output: NSMutableAttributedString,
-        range: NSRange,
-        lineHeight: CGFloat
-    ) {
-        applyLineHeight(to: output, range: range, lineHeight: lineHeight)
-        applyBaselineOffset(to: output, range: range)
     }
 
     static func applyTextAlignment(
@@ -195,11 +149,5 @@ enum ParagraphStyleHelpers {
         let spacer = NSMutableAttributedString(attributedString: newline)
         spacer.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: 1))
         output.append(spacer)
-    }
-
-    /// Natural line height: `(-ascent) + descent`, consistent across platforms.
-    private static func typographicLineHeight(for font: UIFont) -> CGFloat {
-        let ctFont = font as CTFont
-        return CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont)
     }
 }

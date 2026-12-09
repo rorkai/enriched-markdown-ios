@@ -17,8 +17,14 @@ enum ListType: Int {
 
 package struct BlockStyle {
     package var font: UIFont
+    /// The block's font at the default text size.
+    var standardFont: UIFont
     package var color: UIColor
     var headingLevel: Int
+
+    var fonts: BlockFonts {
+        BlockFonts(font: font, standardFont: standardFont)
+    }
 }
 
 enum MarkdownAttribute {
@@ -82,6 +88,7 @@ package final class RenderContext {
     package var rendersPluginBlock: Bool { pluginBlockMargins != nil }
     /// Where the text of each node appended with `append(_:attributes:of:to:)` came from.
     private(set) var sourceMap = SourceMap()
+    private var lineHeights = PendingLineHeights()
 
     /// Appends `string` to `output` as the text that `node` rendered, and records where it came from.
     package func append(
@@ -105,22 +112,47 @@ package final class RenderContext {
     func insert(_ string: NSAttributedString, into output: NSMutableAttributedString, at location: Int) {
         output.insert(string, at: location)
         sourceMap.insertCharacters(string.length, at: location)
+        lineHeights.insertCharacters(string.length, at: location)
     }
 
     /// Deletes the end of `output` from `location` on, and cuts the recorded runs there.
     func deleteCharacters(of output: NSMutableAttributedString, from location: Int) {
         output.deleteCharacters(in: NSRange(location: location, length: output.length - location))
         sourceMap.removeCharacters(from: location)
+        lineHeights.removeCharacters(from: location)
+    }
+
+    /// Sets the paragraphs of `range` in `output` to take their line height from `layout` once
+    /// `resolveLineHeights(in:)` runs. A later call for the same paragraphs replaces this one.
+    func setLineHeight(_ layout: LineHeightLayout, ofParagraphsIn range: NSRange, of output: NSMutableAttributedString) {
+        lineHeights.record(layout, forParagraphsIn: range, of: output.mutableString)
+    }
+
+    /// Sets every line of the code in `range` to one height from `layout` once
+    /// `resolveLineHeights(in:)` runs.
+    func setCodeLineHeight(_ layout: LineHeightLayout, in range: NSRange) {
+        lineHeights.recordCode(layout, in: range)
+    }
+
+    /// Sets the line heights that the rendered blocks asked for, from the fonts that `output`
+    /// holds. Call it once, after the last change to the fonts and baseline offsets of `output`.
+    func resolveLineHeights(in output: NSMutableAttributedString) {
+        lineHeights.resolve(in: output)
     }
 
     func setBlockStyle(
-        font: UIFont,
+        fonts: BlockFonts,
         color: UIColor,
         blockType: BlockType = .paragraph,
         headingLevel: Int = 0
     ) {
         currentBlockType = blockType
-        currentBlockStyle = BlockStyle(font: font, color: color, headingLevel: headingLevel)
+        currentBlockStyle = BlockStyle(
+            font: fonts.font,
+            standardFont: fonts.standardFont,
+            color: color,
+            headingLevel: headingLevel
+        )
     }
 
     func enterBlockquote(admonition: AdmonitionType?) {

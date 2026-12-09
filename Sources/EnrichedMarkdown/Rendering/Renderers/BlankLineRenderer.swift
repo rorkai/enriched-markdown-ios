@@ -7,6 +7,8 @@ import UIKit
 // configure.
 final class BlankLineRenderer: NodeRenderer {
     private let config: MarkdownStyleConfiguration
+    private lazy var fonts = config.paragraphFonts
+    private lazy var lineHeight = config.themeLineHeight(of: \.paragraph)?.layout(for: fonts)
 
     init(config: MarkdownStyleConfiguration) {
         self.config = config
@@ -19,14 +21,13 @@ final class BlankLineRenderer: NodeRenderer {
         ParagraphStyleHelpers.ensureStartingOnNewLine(in: output)
 
         let paragraph = config.paragraph
-        let font = paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)
 
         let start = output.length
-        output.append(NSAttributedString(string: String(repeating: "\n", count: count), attributes: [.font: font]))
+        output.append(NSAttributedString(string: String(repeating: "\n", count: count), attributes: [.font: fonts.font]))
         let range = NSRange(location: start, length: output.length - start)
 
-        if let lineHeight = paragraph.lineHeight {
-            ParagraphStyleHelpers.applyBlockLineHeight(to: output, range: range, lineHeight: lineHeight)
+        if let lineHeight {
+            context.setLineHeight(lineHeight, ofParagraphsIn: range, of: output)
         }
         if let alignment = paragraph.textAlignment {
             ParagraphStyleHelpers.applyTextAlignment(to: output, range: range, alignment: alignment)

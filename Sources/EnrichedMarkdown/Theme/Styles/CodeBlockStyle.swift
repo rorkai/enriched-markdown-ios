@@ -1,12 +1,20 @@
 import UIKit
 
 public struct CodeBlockStyle: Equatable, Sendable {
-    public var font: UIFont?
+    public var font: UIFont? {
+        didSet { fontAtDefaultSize = nil }
+    }
     public var foregroundColor: UIColor?
     public var backgroundColor: UIColor?
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
+    /// The distance from one baseline to the next at the default text size. The renderer keeps
+    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
     public var lineHeight: CGFloat?
+    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
+    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
+    /// the value as it is.
+    public var scalesLineHeightWithFont = true
     public var padding: CGFloat?
     public var borderColor: UIColor?
     public var cornerRadius: CGFloat?
@@ -15,6 +23,8 @@ public struct CodeBlockStyle: Equatable, Sendable {
     public var textAlignment: NSTextAlignment?
     /// The scrollable panel's label and copy button; nil derives them from `foregroundColor`.
     public var headerForegroundColor: UIColor?
+
+    package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
 
     public init(
         font: UIFont? = nil,
@@ -45,12 +55,11 @@ public struct CodeBlockStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: CodeBlockStyle) {
-        font = other.font ?? font
+        mergeScaledText(from: other)
         foregroundColor = other.foregroundColor ?? foregroundColor
         backgroundColor = other.backgroundColor ?? backgroundColor
         marginTop = other.marginTop ?? marginTop
         marginBottom = other.marginBottom ?? marginBottom
-        lineHeight = other.lineHeight ?? lineHeight
         padding = other.padding ?? padding
         borderColor = other.borderColor ?? borderColor
         cornerRadius = other.cornerRadius ?? cornerRadius

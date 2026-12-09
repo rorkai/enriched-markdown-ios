@@ -3,17 +3,15 @@ import UIKit
 /// Renders superscript (`^text^`) and subscript (`~text~`) spans by shrinking
 /// the font and shifting the baseline relative to the surrounding text size.
 ///
-/// The tree walk only marks the affected ranges; `applyShifts(to:config:)`
-/// performs the actual font scaling and baseline offsets after block
-/// processing, so the shift stacks on top of the line-height centering offset
-/// that `ParagraphStyleHelpers` gives the surrounding text (that pass skips
-/// runs which already carry a baseline offset).
+/// The tree walk only marks the affected ranges. `applyShifts(to:context:config:)` scales the
+/// fonts and shifts the baselines once the whole string is built, so each shift starts from the
+/// final font of its run. Strong text, for example, sets its bold font after its children render.
 final class BaselineShiftRenderer: NodeRenderer {
     static let defaultFontScale: CGFloat = 0.75
     static let defaultSuperscriptBaselineOffsetScale: CGFloat = 0.35
     static let defaultSubscriptBaselineOffsetScale: CGFloat = 0.20
 
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let attributeKey: NSAttributedString.Key
 
     init(factory: RendererFactory, attributeKey: NSAttributedString.Key) {
@@ -58,6 +56,10 @@ final class BaselineShiftRenderer: NodeRenderer {
         )
     }
 
+    /// Spaces in a span shrink with it but keep their baseline. A line that wraps inside a
+    /// raised span then still holds a glyph at the baseline. TextKit 2 shortens a line by up to
+    /// its descent when every glyph on it is raised, so such lines were closer together than in
+    /// TextKit 1 (iOS 26.5, 2026-12-09).
     private static func applyShift(
         to output: NSMutableAttributedString,
         key: NSAttributedString.Key,
@@ -78,6 +80,18 @@ final class BaselineShiftRenderer: NodeRenderer {
                 value: currentOffset + font.pointSize * baselineOffsetScale,
                 range: range
             )
+            guard baselineOffsetScale > 0 else { return }
+            var location = range.location
+            while location < NSMaxRange(range) {
+                let space = output.mutableString.rangeOfCharacter(
+                    from: .whitespaces,
+                    options: [],
+                    range: NSRange(location: location, length: NSMaxRange(range) - location)
+                )
+                guard space.location != NSNotFound else { break }
+                output.addAttribute(.baselineOffset, value: currentOffset, range: space)
+                location = NSMaxRange(space)
+            }
         }
     }
 }

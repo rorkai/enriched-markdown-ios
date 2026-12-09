@@ -83,7 +83,7 @@ enum MarkdownExtractor {
         var result = ""
         var state = ExtractionState()
 
-        sourceMap.enumerateRuns(of: attributedText, in: clamped) { attrs, attrRange, _, _ in
+        sourceMap.enumerateMarkdownRuns(of: attributedText, in: clamped) { attrs, attrRange in
             let text = (attributedText.string as NSString).substring(with: attrRange)
             guard !text.isEmpty else { return }
             appendRun(
@@ -105,7 +105,7 @@ enum MarkdownExtractor {
     /// any block handling.
     static func inlineMarkdown(for text: NSAttributedString, sourceMap: SourceMap) -> String {
         var result = ""
-        sourceMap.enumerateRuns(of: text, in: NSRange(location: 0, length: text.length)) { attrs, range, _, _ in
+        sourceMap.enumerateMarkdownRuns(of: text, in: NSRange(location: 0, length: text.length)) { attrs, range in
             let run = (text.string as NSString).substring(with: range)
                 .replacingOccurrences(of: "\u{2028}", with: " ")
             result += applyInlineFormatting(run, traits: InlineTraits(attrs: attrs))
@@ -127,6 +127,49 @@ enum MarkdownExtractor {
             }
         }
         return urls
+    }
+}
+
+extension SourceMap {
+    /// Calls `body` for each part that `enumerateRuns(of:in:textStart:using:)` reports in
+    /// `range`, after joining neighbouring parts of one node that differ only in font and
+    /// baseline offset.
+    ///
+    /// The renderer splits the text of one node into several runs when it writes the fonts that
+    /// Core Text substitutes for missing glyphs, and when it keeps a raised span's spaces on the
+    /// baseline. Copying each run on its own would repeat the span's delimiters around every
+    /// piece.
+    func enumerateMarkdownRuns(
+        of text: NSAttributedString,
+        in range: NSRange,
+        textStart: Int = 0,
+        using body: ([NSAttributedString.Key: Any], NSRange) -> Void
+    ) {
+        var pendingAttributes: [NSAttributedString.Key: Any] = [:]
+        var pendingFormatting = NSDictionary()
+        var pendingSource: Run?
+        var pendingRange = NSRange(location: range.location, length: 0)
+        enumerateRuns(of: text, in: range, textStart: textStart) { attributes, part, source, _ in
+            var formatting = attributes
+            formatting[.font] = nil
+            formatting[.baselineOffset] = nil
+            let comparable = formatting as NSDictionary
+            if pendingRange.length > 0, NSMaxRange(pendingRange) == part.location, pendingSource == source,
+               pendingFormatting.isEqual(comparable) {
+                pendingRange.length += part.length
+                return
+            }
+            if pendingRange.length > 0 {
+                body(pendingAttributes, pendingRange)
+            }
+            pendingAttributes = attributes
+            pendingFormatting = comparable
+            pendingSource = source
+            pendingRange = part
+        }
+        if pendingRange.length > 0 {
+            body(pendingAttributes, pendingRange)
+        }
     }
 }
 

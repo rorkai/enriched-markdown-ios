@@ -37,6 +37,9 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
     package var userInterfaceStyle: UIUserInterfaceStyle = .unspecified
     package var accessibilityContrast: UIAccessibilityContrast = .unspecified
     package var preferredContentSizeCategory: UIContentSizeCategory = .unspecified
+    /// Whether the styles keep the fonts and line heights that the theme gave at the default
+    /// text size, because the configuration resolved at another size.
+    package var hasDefaultSizeRecords = false
 
     /// The traits this configuration was resolved for, built from the plain
     /// values above, for content that resolves a dynamic color ahead of
@@ -130,18 +133,28 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
         taskList.merge(other.taskList)
         table.merge(other.table)
         pluginStyles.merge(other.pluginStyles)
+        hasDefaultSizeRecords = hasDefaultSizeRecords || other.hasDefaultSizeRecords
     }
 
     public func headingStyle(for level: Int) -> ElementStyle {
+        self[keyPath: Self.headingStylePath(for: level)]
+    }
+
+    static func headingStylePath(for level: Int) -> KeyPath<MarkdownStyleConfiguration, ElementStyle> {
         switch level {
-        case 1: return heading1
-        case 2: return heading2
-        case 3: return heading3
-        case 4: return heading4
-        case 5: return heading5
-        case 6: return heading6
-        default: return heading1
+        case 2: return \.heading2
+        case 3: return \.heading3
+        case 4: return \.heading4
+        case 5: return \.heading5
+        case 6: return \.heading6
+        default: return \.heading1
         }
+    }
+
+    /// The body font at the text size the styles were resolved for. Text that the theme gives
+    /// no font draws in it, so its size matches the line heights the renderer scales.
+    package var bodyFont: UIFont {
+        UIFont.preferredFont(forTextStyle: .body, at: preferredContentSizeCategory)
     }
 
     public mutating func setHeadingStyle(_ style: ElementStyle, for level: Int) {

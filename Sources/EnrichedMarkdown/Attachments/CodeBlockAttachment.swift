@@ -2,14 +2,15 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct CodeBlockAttachmentStyle: Equatable {
-    var font: UIFont = .monospacedSystemFont(ofSize: 14, weight: .regular)
+    var font = Self.defaultFont
     var textColor: UIColor = .label
     var backgroundColor: UIColor
     var borderColor: UIColor
     var borderWidth: CGFloat
     var cornerRadius: CGFloat
     var padding: CGFloat
-    var lineHeight: CGFloat = 0
+    /// How the theme sets the lines, or nil to leave them to the font.
+    var lineLayout: LineHeightLayout?
     var marginTop: CGFloat = 0
     var marginBottom: CGFloat = 0
     var headerForegroundColor: UIColor?
@@ -30,10 +31,19 @@ struct CodeBlockAttachmentStyle: Equatable {
         let style = config.codeBlock
         if let value = style.font { font = value }
         if let value = style.foregroundColor { textColor = value }
-        if let value = style.lineHeight { lineHeight = value }
+        lineLayout = config.codeBlockLayout
         if let value = style.marginTop { marginTop = value }
         if let value = style.marginBottom { marginBottom = value }
         headerForegroundColor = style.headerForegroundColor
+    }
+
+    /// The theme's height for a line of the block's font, or 0 if the theme gives none.
+    var lineHeight: CGFloat {
+        lineLayout?.minimum ?? 0
+    }
+
+    static var defaultFont: UIFont {
+        .monospacedSystemFont(ofSize: 14, weight: .regular)
     }
 
     var headerFont: UIFont {
@@ -59,8 +69,6 @@ struct CodeBlockAttachmentLayout: Equatable {
     var headerCenterY: CGFloat { (headerHeight + contentInset / 2) / 2 }
     var totalHeight: CGFloat { headerHeight + contentInset * 2 + codeSize.height }
 
-    /// Measured: a themed line height's baseline offset shortens TextKit 2 fragments.
-    ///
     /// Pass the code after highlighting. A color change can split a ligature
     /// and change the width.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
@@ -166,18 +174,10 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         paragraphStyle.baseWritingDirection = .leftToRight
         paragraphStyle.lineBreakMode = .byClipping
 
-        let output = NSMutableAttributedString(string: code, attributes: [
+        return NSMutableAttributedString(string: code, attributes: [
             .font: style.font,
             .foregroundColor: style.textColor,
             .paragraphStyle: paragraphStyle
         ])
-        if style.lineHeight > 0 {
-            ParagraphStyleHelpers.applyBlockLineHeight(
-                to: output,
-                range: NSRange(location: 0, length: output.length),
-                lineHeight: style.lineHeight
-            )
-        }
-        return output
     }
 }

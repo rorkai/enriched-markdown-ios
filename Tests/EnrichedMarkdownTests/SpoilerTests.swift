@@ -142,7 +142,9 @@ final class SpoilerTests: XCTestCase {
         let text = try XCTUnwrap(segments.first).concealedText
         XCTAssertEqual(text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, config.paragraph.foregroundColor)
         let style = try XCTUnwrap(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
-        XCTAssertEqual(style.minimumLineHeight, try XCTUnwrap(config.paragraph.lineHeight))
+        let rendered = try XCTUnwrap(textView.attributedText.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertGreaterThan(rendered.minimumLineHeight, 0)
+        XCTAssertEqual(style.minimumLineHeight, rendered.minimumLineHeight)
         XCTAssertEqual(style.lineBreakMode, .byClipping)
     }
 

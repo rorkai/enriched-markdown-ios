@@ -3,8 +3,17 @@ import UIKit
 /// Renders a GFM table as a view-provider attachment; cell content goes
 /// through the regular renderer factory.
 final class TableRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var lineHeight = config.themeLineHeight(of: \.table, whenUnset: 20, includesLeading: false)
+    private lazy var cellFonts = config.blockFonts {
+        Self.cellFont(isHeader: false, style: TableAttachmentStyle(config: $0), config: $0)
+    }
+    private lazy var headerFonts = config.blockFonts {
+        Self.cellFont(isHeader: true, style: TableAttachmentStyle(config: $0), config: $0)
+    }
+    private lazy var cellLayout = lineHeight?.layout(for: cellFonts)
+    private lazy var headerLayout = lineHeight?.layout(for: headerFonts)
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -77,21 +86,25 @@ final class TableRenderer: NodeRenderer {
     ) -> RenderedMarkdown {
         let cellOutput = NSMutableAttributedString()
         let cellContext = RenderContext()
-        cellContext.setBlockStyle(
-            font: cellFont(isHeader: isHeader, style: style),
-            color: isHeader ? style.headerTextColor : style.textColor
-        )
+        let fonts = isHeader ? headerFonts : cellFonts
+        cellContext.setBlockStyle(fonts: fonts, color: isHeader ? style.headerTextColor : style.textColor)
         factory.renderChildren(of: cellNode, into: cellOutput, context: cellContext)
         trimTrailingWhitespace(in: cellOutput, context: cellContext)
-        applyParagraphStyle(align: cellNode.attribute("align"), style: style, to: cellOutput)
+        applyParagraphStyle(
+            align: cellNode.attribute("align"),
+            lineHeight: isHeader ? headerLayout : cellLayout,
+            to: cellOutput,
+            context: cellContext
+        )
         BaselineShiftRenderer.applyShifts(to: cellOutput, context: cellContext, config: config)
+        cellContext.resolveLineHeights(in: cellOutput)
         factory.applyWritingDirection(to: cellOutput)
         return RenderedMarkdown(text: cellOutput, sourceMap: cellContext.sourceMap)
     }
 
-    private func cellFont(isHeader: Bool, style: TableAttachmentStyle) -> UIFont {
+    private static func cellFont(isHeader: Bool, style: TableAttachmentStyle, config: MarkdownStyleConfiguration) -> UIFont {
         let base = style.font
-            ?? (config.paragraph.font ?? UIFont.preferredFont(forTextStyle: .body)).withSize(style.fontSize)
+            ?? (config.paragraph.font ?? config.bodyFont).withSize(style.fontSize)
         guard isHeader else { return base }
         let headerBase = style.headerFont ?? base
         guard let boldDescriptor = headerBase.fontDescriptor.withSymbolicTraits(.traitBold) else {
@@ -102,25 +115,22 @@ final class TableRenderer: NodeRenderer {
 
     private func applyParagraphStyle(
         align: String?,
-        style: TableAttachmentStyle,
-        to cellOutput: NSMutableAttributedString
+        lineHeight: LineHeightLayout?,
+        to cellOutput: NSMutableAttributedString,
+        context: RenderContext
     ) {
         guard cellOutput.length > 0 else { return }
         let paragraphStyle = NSMutableParagraphStyle()
-        if style.lineHeight > 0 {
-            paragraphStyle.minimumLineHeight = style.lineHeight
-            paragraphStyle.maximumLineHeight = style.lineHeight
-        }
+        let range = NSRange(location: 0, length: cellOutput.length)
         switch align {
         case "center": paragraphStyle.alignment = .center
         case "right": paragraphStyle.alignment = .right
         default: break
         }
-        cellOutput.addAttribute(
-            .paragraphStyle,
-            value: paragraphStyle,
-            range: NSRange(location: 0, length: cellOutput.length)
-        )
+        cellOutput.addAttribute(.paragraphStyle, value: paragraphStyle, range: range)
+        if let lineHeight {
+            context.setLineHeight(lineHeight, ofParagraphsIn: range, of: cellOutput)
+        }
     }
 
     private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString, context: RenderContext) {

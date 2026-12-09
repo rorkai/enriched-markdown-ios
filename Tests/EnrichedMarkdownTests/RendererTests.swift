@@ -233,12 +233,12 @@ final class RendererTests: XCTestCase {
         let result = MarkdownRenderer.render("Hello world", config: config)
 
         let style = result.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        XCTAssertEqual(style?.minimumLineHeight, 26)
-        XCTAssertEqual(style?.maximumLineHeight, 26)
-
-        let baselineOffset = result.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? CGFloat
-        XCTAssertNotNil(baselineOffset)
-        XCTAssertGreaterThan(baselineOffset ?? 0, 0)
+        let body = config.bodyFont
+        let lineBox = 24.713 - body.leading
+        XCTAssertEqual(style?.lineHeightMultiple ?? 0, 1, accuracy: 0.0001)
+        XCTAssertEqual(style?.minimumLineHeight ?? 0, lineBox, accuracy: 0.001)
+        XCTAssertEqual(style?.maximumLineHeight ?? -1, 0)
+        XCTAssertNil(result.attribute(.baselineOffset, at: 0, effectiveRange: nil))
     }
 
     func testHeadingUsesLargerFontThanBody() {

@@ -113,6 +113,10 @@ public extension MarkdownThemeElement {
         return copy
     }
 
+    /// Sets the distance from one baseline to the next at the default text size.
+    ///
+    /// The renderer keeps the distance as a multiple of the height of the element's font, so the
+    /// lines grow with the font under Dynamic Type. A line that holds a taller font grows to fit it.
     func lineHeight(_ value: CGFloat) -> Self {
         var copy = self
         copy.lineHeight = value
@@ -169,7 +173,10 @@ public extension MarkdownThemeElement {
         }
         if let marginTop { style.marginTop = marginTop }
         if let marginBottom { style.marginBottom = marginBottom }
-        if let lineHeight { style.lineHeight = lineHeight }
+        if let lineHeight {
+            style.lineHeight = lineHeight
+            style.scalesLineHeightWithFont = true
+        }
     }
 }
 

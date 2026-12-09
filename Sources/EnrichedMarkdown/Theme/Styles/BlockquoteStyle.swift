@@ -1,17 +1,27 @@
 import UIKit
 
 public struct BlockquoteStyle: Equatable, Sendable {
-    public var font: UIFont?
+    public var font: UIFont? {
+        didSet { fontAtDefaultSize = nil }
+    }
     public var foregroundColor: UIColor?
     public var backgroundColor: UIColor?
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
+    /// The distance from one baseline to the next at the default text size. The renderer keeps
+    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
     public var lineHeight: CGFloat?
+    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
+    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
+    /// the value as it is.
+    public var scalesLineHeightWithFont = true
     public var borderColor: UIColor?
     public var borderWidth: CGFloat?
     public var gapWidth: CGFloat?
     /// Per-type colors for `> [!NOTE]`-style alerts (`MarkdownParsingOptions(admonitions: true)`).
     public var admonitions: [AdmonitionType: AdmonitionStyle]
+
+    package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
 
     public init(
         font: UIFont? = nil,
@@ -38,12 +48,11 @@ public struct BlockquoteStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: BlockquoteStyle) {
-        font = other.font ?? font
+        mergeScaledText(from: other)
         foregroundColor = other.foregroundColor ?? foregroundColor
         backgroundColor = other.backgroundColor ?? backgroundColor
         marginTop = other.marginTop ?? marginTop
         marginBottom = other.marginBottom ?? marginBottom
-        lineHeight = other.lineHeight ?? lineHeight
         borderColor = other.borderColor ?? borderColor
         borderWidth = other.borderWidth ?? borderWidth
         gapWidth = other.gapWidth ?? gapWidth

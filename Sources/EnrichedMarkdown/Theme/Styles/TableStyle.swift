@@ -18,10 +18,20 @@ public enum TableAlignment: String, Equatable, Sendable {
 }
 
 public struct TableStyle: Equatable, Sendable {
-    public var font: UIFont?
+    public var font: UIFont? {
+        didSet { fontAtDefaultSize = nil }
+    }
     public var foregroundColor: UIColor?
+    /// The distance from one baseline to the next at the default text size. The renderer keeps
+    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
     public var lineHeight: CGFloat?
-    public var headerFont: UIFont?
+    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
+    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
+    /// the value as it is.
+    public var scalesLineHeightWithFont = true
+    public var headerFont: UIFont? {
+        didSet { headerFontAtDefaultSize = nil }
+    }
     public var headerTextColor: UIColor?
     public var headerBackgroundColor: UIColor?
     public var rowEvenBackgroundColor: UIColor?
@@ -34,6 +44,10 @@ public struct TableStyle: Equatable, Sendable {
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
     public var alignment: TableAlignment?
+
+    package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
+    /// The header font that the theme gave at the default text size, kept like `fontAtDefaultSize`.
+    package var headerFontAtDefaultSize: DefaultSizeValue<UIFont>?
 
     public init(
         font: UIFont? = nil,
@@ -72,10 +86,12 @@ public struct TableStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: TableStyle) {
-        font = other.font ?? font
+        mergeScaledText(from: other)
         foregroundColor = other.foregroundColor ?? foregroundColor
-        lineHeight = other.lineHeight ?? lineHeight
-        headerFont = other.headerFont ?? headerFont
+        if let headerFont = other.headerFont {
+            self.headerFont = headerFont
+            headerFontAtDefaultSize = other.headerFontAtDefaultSize
+        }
         headerTextColor = other.headerTextColor ?? headerTextColor
         headerBackgroundColor = other.headerBackgroundColor ?? headerBackgroundColor
         rowEvenBackgroundColor = other.rowEvenBackgroundColor ?? rowEvenBackgroundColor

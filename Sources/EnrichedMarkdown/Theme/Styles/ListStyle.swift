@@ -1,17 +1,27 @@
 import UIKit
 
 public struct ListStyle: Equatable, Sendable {
-    public var font: UIFont?
+    public var font: UIFont? {
+        didSet { fontAtDefaultSize = nil }
+    }
     public var foregroundColor: UIColor?
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
+    /// The distance from one baseline to the next at the default text size. The renderer keeps
+    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
     public var lineHeight: CGFloat?
+    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
+    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
+    /// the value as it is.
+    public var scalesLineHeightWithFont = true
     public var marginLeading: CGFloat?
     public var gapWidth: CGFloat?
     public var bulletColor: UIColor?
     public var bulletSize: CGFloat?
     public var markerMinWidth: CGFloat?
     public var markerColor: UIColor?
+
+    package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
 
     public init(
         font: UIFont? = nil,
@@ -40,11 +50,10 @@ public struct ListStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: ListStyle) {
-        font = other.font ?? font
+        mergeScaledText(from: other)
         foregroundColor = other.foregroundColor ?? foregroundColor
         marginTop = other.marginTop ?? marginTop
         marginBottom = other.marginBottom ?? marginBottom
-        lineHeight = other.lineHeight ?? lineHeight
         marginLeading = other.marginLeading ?? marginLeading
         gapWidth = other.gapWidth ?? gapWidth
         bulletColor = other.bulletColor ?? bulletColor
