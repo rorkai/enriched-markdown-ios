@@ -277,28 +277,25 @@ enum FallbackFonts {
     /// Emoji reaches up to 0.03 pt past the system font at some sizes.
     private static let tolerance: CGFloat = 0.05
 
-    /// Writes into `text` the substitute fonts that reach past their run's font. It fixes the text
-    /// from the first run that needs one to the last, in one call, because each call to
+    /// Writes into `text` the substitute fonts that reach past their run's font. Only the
+    /// characters that take such a substitute change, so other text keeps the fonts it asked for
+    /// even if it also lacks glyphs. Neighbouring characters are fixed in one call unless a
+    /// character with a fitting substitute lies between them, because each call to
     /// `fixAttributes(in:)` costs about as much as fixing a few hundred characters.
     static func write(into text: NSMutableAttributedString) {
         let whole = NSRange(location: 0, length: text.length)
         guard whole.length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return }
         var substitutes = Substitutes(string: string)
-        var start = NSNotFound
-        var end = 0
         withUnsafeTemporaryAllocation(of: UniChar.self, capacity: chunkLength) { characters in
             withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: chunkLength) { glyphs in
                 text.enumerateAttribute(.font, in: whole, options: .longestEffectiveRangeNotRequired) { value, range, _ in
                     guard let font = value as? UIFont else { return }
-                    if substitutes.reachPast(font, in: range, characters: characters.baseAddress!, glyphs: glyphs.baseAddress!) {
-                        start = min(start, range.location)
-                        end = NSMaxRange(range)
-                    }
+                    substitutes.scan(font, in: range, characters: characters.baseAddress!, glyphs: glyphs.baseAddress!)
                 }
             }
         }
-        if start != NSNotFound {
-            text.fixAttributes(in: NSRange(location: start, length: end - start))
+        for range in substitutes.rangesThatReachPast {
+            text.fixAttributes(in: range)
         }
     }
 
@@ -312,6 +309,9 @@ enum FallbackFonts {
     /// each. Core Text takes about as long to look up a character as the rest of the scan takes
     /// for it, and a text repeats few distinct characters.
     private struct Coverage {
+        /// How many characters one call to Core Text looks up at most when it meets a character
+        /// that it has not looked up yet.
+        private static let batchLength = 64
         let font: CTFont
         private var known = [UInt64](repeating: 0, count: 1_024)
         private var covered = [UInt64](repeating: 0, count: 1_024)
@@ -334,15 +334,30 @@ enum FallbackFonts {
                 let word = Int(character >> 6)
                 let bit = UInt64(1) << UInt64(character & 63)
                 if known[word] & bit == 0 {
-                    known[word] |= bit
-                    if CTFontGetGlyphsForCharacters(font, characters + index, glyphs, 1) {
-                        covered[word] |= bit
-                    }
+                    lookUp(characters + index, count: count - index, glyphs: glyphs)
                 }
                 guard covered[word] & bit != 0 else { return false }
                 index += 1
             }
             return true
+        }
+
+        /// Looks up the characters at `characters` up to the first surrogate, at most
+        /// ``batchLength`` of them, in one call to Core Text.
+        private mutating func lookUp(_ characters: UnsafeMutablePointer<UniChar>, count: Int, glyphs: UnsafeMutablePointer<CGGlyph>) {
+            var length = 0
+            while length < min(count, Self.batchLength), !(0xD800...0xDFFF).contains(characters[length]) {
+                length += 1
+            }
+            CTFontGetGlyphsForCharacters(font, characters, glyphs, length)
+            for index in 0..<length {
+                let word = Int(characters[index] >> 6)
+                let bit = UInt64(1) << UInt64(characters[index] & 63)
+                known[word] |= bit
+                if glyphs[index] != 0 {
+                    covered[word] |= bit
+                }
+            }
         }
     }
 
@@ -350,21 +365,29 @@ enum FallbackFonts {
     /// reaches past the font it stands in for.
     private struct Substitutes {
         let string: CFString
-        private var known: [SubstituteKey: (font: CTFont, reachesPast: Bool)] = [:]
+        /// The characters that take a substitute reaching past their font, in order. A range
+        /// grows over the characters after it unless one of them takes a fitting substitute.
+        private(set) var rangesThatReachPast: [NSRange] = []
+        /// The end of the last characters that took a fitting substitute.
+        private var fittingEnd = 0
+        /// For each character and run font, the substitute's index in `coverages` and whether it
+        /// reaches past the run font. Japanese switches between two substitutes every few
+        /// characters, and hashing the substitute font at each switch took most of the scan.
+        private var known: [SubstituteKey: (coverage: Int, reachesPast: Bool)] = [:]
         private var coverages: [Coverage] = []
-        private var coverageIndices: [ObjectIdentifier: Int] = [:]
+        private var coverageIndices: [CTFont: Int] = [:]
 
         init(string: CFString) {
             self.string = string
         }
 
-        /// Whether a character in `range` takes a substitute for `font` that reaches past it.
-        mutating func reachPast(
+        /// Finds the characters in `range` that take a substitute for `font`.
+        mutating func scan(
             _ font: UIFont,
             in range: NSRange,
             characters: UnsafeMutablePointer<UniChar>,
             glyphs: UnsafeMutablePointer<CGGlyph>
-        ) -> Bool {
+        ) {
             var location = range.location
             let end = NSMaxRange(range)
             while location < end {
@@ -373,26 +396,24 @@ enum FallbackFonts {
                 if count < end - location, count > 1, isHighSurrogate(characters[count - 1]) {
                     count -= 1
                 }
-                if reachPast(font, at: location, characters: characters, count: count, glyphs: glyphs) {
-                    return true
-                }
+                scan(font, at: location, characters: characters, count: count, glyphs: glyphs)
                 location += count
             }
-            return false
         }
 
-        /// Whether a character of the chunk at `location` takes a substitute that reaches past
-        /// `font`. Every font covers ASCII, so only the other characters are looked up, a word at
-        /// a time unless the word holds a character that the font lacks. Once a substitute covers
-        /// the rest of a word, Core Text keeps it for the rest, as TextKit does.
-        private mutating func reachPast(
+        /// Finds the characters of the chunk at `location` that take a substitute for `font`.
+        /// Every font covers ASCII, so only the other characters are looked up, a word at a time
+        /// unless the word holds a character that the font lacks. Core Text keeps a substitute
+        /// for the characters after it that it covers, as TextKit does, so a substitute is looked
+        /// for again only at a character that the last one lacks.
+        private mutating func scan(
             _ font: UIFont,
             at location: Int,
             characters: UnsafeMutablePointer<UniChar>,
             count: Int,
             glyphs: UnsafeMutablePointer<CGGlyph>
-        ) -> Bool {
-            let coverage = coverageIndex(of: font)
+        ) {
+            let coverage = coverageIndex(of: font as CTFont)
             var start = 0
             while start < count {
                 guard characters[start] >= 0x80 else {
@@ -409,30 +430,49 @@ enum FallbackFonts {
                 }
                 var index = start
                 while index < end {
-                    let length = isHighSurrogate(characters[index]) && index + 1 < end ? 2 : 1
+                    var length = Self.length(at: index, of: characters, before: end)
                     guard paintsGlyph(characters[index]), !coverages[coverage].covers(characters + index, count: length, glyphs: glyphs) else {
                         index += length
                         continue
                     }
                     let substitute = substitute(for: font, at: location + index, characters: characters + index, length: length)
-                    if substitute.reachesPast {
-                        return true
-                    }
-                    if CTFontGetGlyphsForCharacters(substitute.font, characters + index, glyphs, end - index) {
-                        break
-                    }
+                    let first = index
                     index += length
+                    while index < end {
+                        length = Self.length(at: index, of: characters, before: end)
+                        guard !paintsGlyph(characters[index])
+                            || coverages[substitute.coverage].covers(characters + index, count: length, glyphs: glyphs)
+                        else { break }
+                        index += length
+                    }
+                    record(NSRange(location: location + first, length: index - first), reachesPast: substitute.reachesPast)
                 }
             }
-            return false
         }
 
-        private mutating func coverageIndex(of font: UIFont) -> Int {
-            if let index = coverageIndices[ObjectIdentifier(font)] {
+        private mutating func record(_ range: NSRange, reachesPast: Bool) {
+            guard reachesPast else {
+                fittingEnd = NSMaxRange(range)
+                return
+            }
+            if let last = rangesThatReachPast.last, fittingEnd <= NSMaxRange(last) {
+                rangesThatReachPast[rangesThatReachPast.count - 1].length = NSMaxRange(range) - last.location
+            } else {
+                rangesThatReachPast.append(range)
+            }
+        }
+
+        /// The length of the character at `index`, which is 2 for a surrogate pair.
+        private static func length(at index: Int, of characters: UnsafeMutablePointer<UniChar>, before end: Int) -> Int {
+            isHighSurrogate(characters[index]) && index + 1 < end ? 2 : 1
+        }
+
+        private mutating func coverageIndex(of font: CTFont) -> Int {
+            if let index = coverageIndices[font] {
                 return index
             }
-            coverages.append(Coverage(font: font as CTFont))
-            coverageIndices[ObjectIdentifier(font)] = coverages.count - 1
+            coverages.append(Coverage(font: font))
+            coverageIndices[font] = coverages.count - 1
             return coverages.count - 1
         }
 
@@ -441,7 +481,7 @@ enum FallbackFonts {
             at location: Int,
             characters: UnsafeMutablePointer<UniChar>,
             length: Int
-        ) -> (font: CTFont, reachesPast: Bool) {
+        ) -> (coverage: Int, reachesPast: Bool) {
             var character = UInt32(characters[0])
             if length == 2 {
                 character = 0x10000 + ((character - 0xD800) << 10) + (UInt32(characters[1]) - 0xDC00)
@@ -455,8 +495,9 @@ enum FallbackFonts {
             let reachesPast = CTFontGetAscent(substitute) > CTFontGetAscent(runFont) + tolerance
                 || CTFontGetDescent(substitute) > CTFontGetDescent(runFont) + tolerance
                 || max(CTFontGetLeading(substitute), 0) > max(CTFontGetLeading(runFont), 0) + tolerance
-            known[key] = (substitute, reachesPast)
-            return (substitute, reachesPast)
+            let found = (coverage: coverageIndex(of: substitute), reachesPast: reachesPast)
+            known[key] = found
+            return found
         }
     }
 

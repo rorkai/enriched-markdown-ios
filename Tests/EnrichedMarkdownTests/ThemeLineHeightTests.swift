@@ -467,6 +467,47 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
+    /// The substitutes were written into every character from the first Burmese paragraph to the
+    /// last, so a paragraph of Chinese, emoji and Hebrew between two Burmese ones lost its body
+    /// font to PingFang, Apple Color Emoji and SF Hebrew, and rich-text export grew by a third.
+    func testAParagraphBetweenBurmeseParagraphsKeepsItsFonts() throws {
+        let config = resolve([.default, flush], at: .large)
+        let middle = "\u{4E2D} \u{1F338} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"
+        let burmese = Array(repeating: "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}", count: 3).joined(separator: " ")
+        let alone = MarkdownRenderer.render(middle, config: config)
+        let between = MarkdownRenderer.render("\(burmese)\n\n\(middle)\n\n\(burmese)", config: config)
+        let start = (between.string as NSString).range(of: middle).location
+        XCTAssertNotEqual(start, NSNotFound)
+        func fonts(of text: NSAttributedString, from location: Int) -> [UIFont?] {
+            (0..<(middle as NSString).length).map { text.attribute(.font, at: location + $0, effectiveRange: nil) as? UIFont }
+        }
+
+        XCTAssertEqual(fonts(of: between, from: start), fonts(of: alone, from: 0))
+        XCTAssertNotEqual(between.attribute(.font, at: 0, effectiveRange: nil) as? UIFont, config.bodyFont)
+    }
+
+    /// A substitute that lacked a character of a chunk was asked about the rest of the chunk at
+    /// each later character, so a paragraph of 4,030 Japanese characters took 28.55 ms to render
+    /// instead of 0.13 ms.
+    func testAParagraphOfJapaneseRendersAboutAsFastAsOneOfEnglish() {
+        let config = resolve([.default, flush], at: .large)
+        let sentence = "\u{4ECA}\u{65E5}\u{306F}\u{516C}\u{5712}\u{3092}\u{6563}\u{6B69}\u{3057}\u{307E}\u{3057}\u{305F}\u{3002}"
+            + "\u{685C}\u{304C}\u{54B2}\u{3044}\u{3066}\u{3044}\u{3066}\u{3001}"
+            + "\u{3068}\u{3066}\u{3082}\u{304D}\u{308C}\u{3044}\u{3067}\u{3057}\u{305F}\u{3002}"
+        let japanese = String(repeating: sentence, count: 130)
+        let english = String(String(repeating: "Today I took a walk in the park. ", count: 130).prefix((japanese as NSString).length))
+        func fastest(_ markdown: String) -> Double {
+            (0..<7).map { _ in
+                let start = CFAbsoluteTimeGetCurrent()
+                _ = MarkdownRenderer.render(markdown, config: config)
+                return CFAbsoluteTimeGetCurrent() - start
+            }.min() ?? 0
+        }
+
+        let ratio = fastest(japanese) / fastest(english)
+        XCTAssertLessThan(ratio, 4, "Japanese took \(ratio) times as long as English")
+    }
+
     func testRaisedAndLoweredTextPaintsInsideItsLines() throws {
         let options = MarkdownParsingOptions(superscript: true, subscript: true)
         let shifted = Array(repeating: "~g\u{0323}~ ^\u{1EAE}^ bC", count: 16).joined(separator: " ")
