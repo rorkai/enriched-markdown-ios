@@ -128,6 +128,64 @@ final class MarkdownTextViewTests: XCTestCase {
         }
     }
 
+    func testThemeLineHeightsGrowWithTheLargestAccessibilityTextSoLinesNeverOverlap() throws {
+        let theme = MarkdownTheme {
+            Paragraph()
+                .font(.body)
+                .lineHeight(22)
+            CodeBlock()
+                .font(.system(.footnote, design: .monospaced))
+                .lineHeight(17)
+        }
+        let standard = MarkdownStyleConfiguration.resolve(
+            layers: [.default, theme],
+            traitCollection: UITraitCollection(preferredContentSizeCategory: .large)
+        )
+        let config = MarkdownStyleConfiguration.resolve(
+            layers: [.default, theme],
+            traitCollection: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        )
+        XCTAssertEqual(standard.paragraph.lineHeight, 22)
+        XCTAssertEqual(standard.codeBlock.lineHeight, 17)
+        let body = try XCTUnwrap(config.paragraph.font)
+        let code = try XCTUnwrap(config.codeBlock.font)
+        let standardBody = try XCTUnwrap(standard.paragraph.font)
+        let standardCode = try XCTUnwrap(standard.codeBlock.font)
+        let bodyLineHeight = ceil(22 * body.pointSize / standardBody.pointSize)
+        let codeLineHeight = ceil(17 * code.pointSize / standardCode.pointSize)
+
+        let words = Array(repeating: "The line wraps here", count: 6).joined(separator: " ")
+        let rendered = MarkdownRenderer.render(
+            "\(words)\n\n```\nlet a = 1\nlet b = 2\nlet c = 3\n```",
+            config: config,
+            codeBlockLayout: .scrollable
+        )
+        let textView = MarkdownTextView()
+        textView.styleConfig = config
+        textView.frame = CGRect(x: 0, y: 0, width: 300, height: 10)
+        textView.setMarkdownAttributedText(rendered)
+        textView.frame.size.height = textView.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height
+
+        var pitches: [CGFloat] = []
+        try XCTUnwrap(textView.textLayoutManager).enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            let tops = fragment.textLineFragments.map { fragment.layoutFragmentFrame.minY + $0.typographicBounds.minY }
+            pitches += zip(tops.dropFirst(), tops).map { $0 - $1 }
+            return true
+        }
+        XCTAssertGreaterThan(pitches.count, 4)
+        for pitch in pitches {
+            XCTAssertEqual(pitch, bodyLineHeight, accuracy: 0.01)
+            XCTAssertGreaterThanOrEqual(pitch, body.lineHeight)
+        }
+
+        var attachment: CodeBlockAttachment?
+        rendered.enumerateAttribute(.attachment, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+            attachment = attachment ?? value as? CodeBlockAttachment
+        }
+        XCTAssertEqual(try XCTUnwrap(attachment).layout.codeSize.height, 3 * codeLineHeight, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(codeLineHeight, code.lineHeight)
+    }
+
     func testRepeatedMeasurementsAgree() {
         let textView = MarkdownTextView()
         textView.setMarkdownAttributedText(attributed("One line of text"))
