@@ -37,9 +37,9 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
     package var userInterfaceStyle: UIUserInterfaceStyle = .unspecified
     package var accessibilityContrast: UIAccessibilityContrast = .unspecified
     package var preferredContentSizeCategory: UIContentSizeCategory = .unspecified
-    /// The styles that the same theme resolves at the default text size, or nil if these are
-    /// those styles. A renderer reads how an element's font grows from them.
-    package var standardSize: StandardSizeStyles?
+    /// Whether the styles keep the fonts and line heights that the theme gave at the default
+    /// text size, because the configuration resolved at another size.
+    package var hasDefaultSizeRecords = false
 
     /// The traits this configuration was resolved for, built from the plain
     /// values above, for content that resolves a dynamic color ahead of
@@ -133,6 +133,7 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
         taskList.merge(other.taskList)
         table.merge(other.table)
         pluginStyles.merge(other.pluginStyles)
+        hasDefaultSizeRecords = hasDefaultSizeRecords || other.hasDefaultSizeRecords
     }
 
     public func headingStyle(for level: Int) -> ElementStyle {
@@ -168,22 +169,4 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
         }
     }
 
-}
-
-/// The styles that one theme resolves at the default text size, beside the styles it resolves at
-/// another size. The renderer takes an element's default-size font and line height from
-/// `standard`. If the element's font or line height no longer matches `resolved`, a later change
-/// replaced it, and the renderer uses the current one.
-package final class StandardSizeStyles: Equatable, Sendable {
-    package let standard: MarkdownStyleConfiguration
-    package let resolved: MarkdownStyleConfiguration
-
-    init(standard: MarkdownStyleConfiguration, resolved: MarkdownStyleConfiguration) {
-        self.standard = standard
-        self.resolved = resolved
-    }
-
-    package static func == (lhs: StandardSizeStyles, rhs: StandardSizeStyles) -> Bool {
-        lhs === rhs || (lhs.standard == rhs.standard && lhs.resolved == rhs.resolved)
-    }
 }

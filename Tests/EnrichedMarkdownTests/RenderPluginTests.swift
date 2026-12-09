@@ -40,6 +40,18 @@ private final class StubAttachmentRenderer: NodeRenderer {
     }
 }
 
+/// Emits a 94 pt square raster stub, as a plugin that typesets math into an image would.
+private final class TallStubAttachmentRenderer: NodeRenderer {
+    func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
+        let attachment = StubAttachment(markdown: "$stub$", isBlock: false, literalText: node.flattenedText(), delimiter: "$")
+        attachment.image = UIGraphicsImageRenderer(size: CGSize(width: 94, height: 94)).image { _ in }
+        attachment.bounds = CGRect(x: 0, y: 0, width: 94, height: 94)
+        var attributes = context.getTextAttributes()
+        attributes[.attachment] = attachment
+        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+    }
+}
+
 private final class MarkerTextRenderer: NodeRenderer {
     func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
         output.append(NSAttributedString(string: "[plugin]", attributes: context.getTextAttributes()))
@@ -277,7 +289,7 @@ final class RenderPluginTests: XCTestCase {
         let withAttachment = render("with $x$ math", plugins: [mathStubPlugin])
 
         let leading = max((plain.text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.leading ?? 0, 0)
-        XCTAssertEqual(paragraphStyle(in: plain.text)?.maximumLineHeight, 0)
+        XCTAssertEqual(paragraphStyle(in: plain.text)?.maximumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
         XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.maximumLineHeight, 0)
         XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.minimumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
 
@@ -286,6 +298,35 @@ final class RenderPluginTests: XCTestCase {
         let formula = (quoted.text.string as NSString).range(of: "\u{FFFC}").location
         let quotedStyle = quoted.text.attribute(.paragraphStyle, at: formula, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(quotedStyle?.maximumLineHeight, 0)
+    }
+
+    func testATextKit1LineKeepsTheHeightOfItsAttachmentUnderALineHeightBelowItsFont() throws {
+        config.paragraph.font = nil
+        config.paragraph.lineHeight = 20
+        let body = config.bodyFont
+        XCTAssertLessThan(20 - max(body.leading, 0), body.ascender - body.descender)
+        let plugin = StubPlugin(claimed: [.latexMathInline], makeRenderer: { TallStubAttachmentRenderer() })
+        let rendered = render("$a$ $b$ $c$", plugins: [plugin])
+
+        let storage = NSTextStorage(attributedString: rendered)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: 120, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        var heights: [CGFloat] = []
+        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { rect, _, _, glyphs, _ in
+            let range = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            if (rendered.string as NSString).substring(with: range).contains("\u{FFFC}") {
+                heights.append(rect.height)
+            }
+        }
+
+        XCTAssertEqual(heights.count, 3)
+        for height in heights {
+            XCTAssertGreaterThanOrEqual(height, 94)
+        }
     }
 
     private func paragraphStyle(in rendered: NSAttributedString) -> NSParagraphStyle? {

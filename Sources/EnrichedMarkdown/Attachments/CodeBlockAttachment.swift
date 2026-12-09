@@ -9,8 +9,8 @@ struct CodeBlockAttachmentStyle: Equatable {
     var borderWidth: CGFloat
     var cornerRadius: CGFloat
     var padding: CGFloat
-    /// The height of every line, or 0 to leave it to the font.
-    var lineHeight: CGFloat = 0
+    /// How the theme sets the lines, or nil to leave them to the font.
+    var lineLayout: LineHeightLayout?
     var marginTop: CGFloat = 0
     var marginBottom: CGFloat = 0
     var headerForegroundColor: UIColor?
@@ -31,10 +31,15 @@ struct CodeBlockAttachmentStyle: Equatable {
         let style = config.codeBlock
         if let value = style.font { font = value }
         if let value = style.foregroundColor { textColor = value }
-        lineHeight = config.codeBlockLineHeight ?? 0
+        lineLayout = config.codeBlockLayout
         if let value = style.marginTop { marginTop = value }
         if let value = style.marginBottom { marginBottom = value }
         headerForegroundColor = style.headerForegroundColor
+    }
+
+    /// The theme's height for a line of the block's font, or 0 if the theme gives none.
+    var lineHeight: CGFloat {
+        lineLayout?.minimum ?? 0
     }
 
     static var defaultFont: UIFont {
@@ -68,13 +73,24 @@ struct CodeBlockAttachmentLayout: Equatable {
     /// and change the width.
     static func compute(attributedCode: NSAttributedString, style: CodeBlockAttachmentStyle) -> CodeBlockAttachmentLayout {
         let size = typographicSize(of: attributedCode)
-        let height = attributedCode.length == 0 ? 0 : ceil(size.height)
+        let height = attributedCode.length == 0 ? 0 : ceil(size.height + lastLineOverhang(of: attributedCode))
         let contentInset = style.padding + style.borderWidth
         return CodeBlockAttachmentLayout(
             codeSize: CGSize(width: ceil(size.width), height: height),
             contentInset: contentInset,
             headerHeight: contentInset + ceil(style.headerFont.lineHeight)
         )
+    }
+
+    /// How far the glyphs of the last line reach below the line. TextKit 2 puts the descent of
+    /// the fonts that the code asks for at the bottom of a line, so a deeper font that Core Text
+    /// substitutes for missing glyphs reaches below it.
+    private static func lastLineOverhang(of code: NSAttributedString) -> CGFloat {
+        let string = CFAttributedStringGetString(code as CFAttributedString) as NSString
+        let lastBreak = string.rangeOfCharacter(from: .newlines, options: .backwards)
+        let start = lastBreak.location == NSNotFound ? 0 : NSMaxRange(lastBreak)
+        let fonts = ShapingFonts(of: code, in: NSRange(location: start, length: code.length - start), unsetFont: CodeBlockAttachmentStyle.defaultFont)
+        return max(fonts.descent - fonts.requestedDescent, 0)
     }
 
     /// Before iOS 27, `boundingRect` takes seconds on long code. From iOS 27
@@ -174,11 +190,9 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
             .foregroundColor: style.textColor,
             .paragraphStyle: paragraphStyle
         ])
-        ParagraphStyleHelpers.applyFixedLineHeight(
-            to: output,
-            range: NSRange(location: 0, length: output.length),
-            height: style.lineHeight
-        )
+        if let layout = style.lineLayout {
+            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: NSRange(location: 0, length: output.length), layout: layout)
+        }
         return output
     }
 }

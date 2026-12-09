@@ -4,7 +4,7 @@ import UIKit
 /// same quote with a tinted bar and a bold tinted title paragraph whose head
 /// indent reserves a column for the icon the decoration view draws.
 final class BlockquoteRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private lazy var fonts = config.blockFonts { $0.blockquote.font ?? $0.bodyFont }
     private lazy var lineHeight = config.themeLineHeight(of: \.blockquote)?.layout(for: fonts)
@@ -114,7 +114,8 @@ final class BlockquoteRenderer: NodeRenderer {
     /// Indents the quote's own paragraphs past the bars and applies the
     /// configured line height. List items position themselves (their indent
     /// already includes the quote offset) and nested quotes are already laid
-    /// out, so both are skipped.
+    /// out, so both are skipped. Headings and code in the quote keep their
+    /// own line height.
     private func applyParagraphLayout(to output: NSMutableAttributedString, range: NSRange, depth: Int) {
         let levelSpacing = (config.blockquote.borderWidth ?? 3) + (config.blockquote.gapWidth ?? 16)
         let indent = CGFloat(depth + 1) * levelSpacing
@@ -148,7 +149,7 @@ final class BlockquoteRenderer: NodeRenderer {
             style.tailIndent = 0
             output.addAttribute(.paragraphStyle, value: style, range: applyRange)
 
-            if let lineHeight {
+            if let lineHeight, !ParagraphStyleHelpers.keepsItsOwnLineHeight(attrs) {
                 ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, layout: lineHeight)
             }
         }
