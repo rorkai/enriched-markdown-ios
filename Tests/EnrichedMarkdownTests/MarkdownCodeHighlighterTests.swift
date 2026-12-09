@@ -210,7 +210,7 @@ final class MarkdownCodeHighlighterTests: XCTestCase {
             let controller = UIHostingController(rootView: harness(0))
             let root = host(controller)
             drainRenders(of: store)
-            XCTAssertEqual(calls.count, 1, "first render, synchronous: \(synchronous)")
+            XCTAssertEqual(calls.count, 2, "first render and the one Copy as Markdown reads, synchronous: \(synchronous)")
 
             var published = 0
             let cancellable = store.objectWillChange.sink { published += 1 }
@@ -224,7 +224,7 @@ final class MarkdownCodeHighlighterTests: XCTestCase {
             cancellable.cancel()
 
             XCTAssertEqual(published, 0, "renders after unrelated updates, synchronous: \(synchronous)")
-            XCTAssertEqual(calls.count, 1, "highlighter calls, synchronous: \(synchronous)")
+            XCTAssertEqual(calls.count, 2, "highlighter calls, synchronous: \(synchronous)")
         }
     }
 
@@ -268,6 +268,7 @@ final class MarkdownCodeHighlighterTests: XCTestCase {
         let drained = expectation(description: "main queue drained")
         DispatchQueue.main.async { drained.fulfill() }
         wait(for: [drained], timeout: 1)
+        store.coordinator.followUpQueue.sync {}
     }
 
     private func color(of substring: String, in text: NSAttributedString, offset: Int = 0) -> UIColor? {

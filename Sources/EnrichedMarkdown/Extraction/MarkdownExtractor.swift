@@ -16,18 +16,23 @@ enum MarkdownExtractor {
     /// the entire rendered document, a verbatim source slice when the
     /// selection maps cleanly onto source offsets, and reconstruction
     /// otherwise.
+    ///
+    /// Pass `sourceRanges` if `attributedText` was rendered without source ranges. The slice then
+    /// reads them from that render.
     static func markdown(
         for range: NSRange,
         in attributedText: NSAttributedString,
         sourceMarkdown: String?,
-        options: MarkdownParsingOptions = .commonMark
+        options: MarkdownParsingOptions = .commonMark,
+        sourceRanges: SourceRangeRender? = nil
     ) -> String? {
         guard let clamped = clampedRange(range, in: attributedText) else { return nil }
 
         if let sourceMarkdown, isFullSelection(clamped, in: attributedText) {
             return sourceMarkdown
         }
-        let text = mergingCodeBlockRuns(in: attributedText, within: clamped)
+        let ranged = sourceRanges?.addingSourceRanges(to: attributedText, around: clamped) ?? attributedText
+        let text = mergingCodeBlockRuns(in: ranged, within: clamped)
         if let sourceMarkdown,
            let slice = MarkdownSourceSlicer.slice(for: clamped, in: text, source: sourceMarkdown, options: options) {
             return slice

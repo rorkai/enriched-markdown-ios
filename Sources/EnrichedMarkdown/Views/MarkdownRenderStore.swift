@@ -7,6 +7,13 @@ import UIKit
 struct RenderedSource: Equatable {
     let markdown: String
     let options: MarkdownParsingOptions
+    /// The render of `markdown` with source ranges, which Copy as Markdown reads, because the shown
+    /// render has none.
+    var sourceRanges: SourceRangeRender?
+
+    static func == (lhs: RenderedSource, rhs: RenderedSource) -> Bool {
+        lhs.markdown == rhs.markdown && lhs.options == rhs.options && lhs.sourceRanges === rhs.sourceRanges
+    }
 }
 
 /// What a render depends on, as one value so a change to any of it
@@ -109,21 +116,16 @@ final class MarkdownRenderStore: ObservableObject {
         pendingInputs = inputs
 
         coordinator.scheduleRender {
-            MarkdownRenderer.render(
-                resolved,
-                config: inputs.config,
-                options: inputs.options,
-                imageRequestHeaders: inputs.imageRequestHeaders,
-                plugins: plugins,
-                writingDirection: inputs.writingDirection,
-                layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
-                codeBlockLayout: inputs.codeBlockLayout
-            )
+            Self.render(resolved, inputs, withSourceRanges: false)
         } apply: { [weak self] result in
             guard let self else { return }
             objectWillChange.send()
             attributedText = SpoilerInteraction.revealing(in: result, ordinals: revealedSpoilers) ?? result
-            source = RenderedSource(markdown: resolved, options: effectiveOptions)
+            source = RenderedSource(
+                markdown: resolved,
+                options: effectiveOptions,
+                sourceRanges: sourceRangeRender(of: resolved, inputs)
+            )
             renderedInputs = inputs
             pendingInputs = nil
         }
@@ -140,19 +142,11 @@ final class MarkdownRenderStore: ObservableObject {
         let plugins = inputs.plugins.values
 
         coordinator.invalidate()
-        attributedText = MarkdownRenderer.render(
-            inputs.markdown,
-            config: inputs.config,
-            options: inputs.options,
-            imageRequestHeaders: inputs.imageRequestHeaders,
-            plugins: plugins,
-            writingDirection: inputs.writingDirection,
-            layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
-            codeBlockLayout: inputs.codeBlockLayout
-        )
+        attributedText = Self.render(inputs.markdown, inputs, withSourceRanges: false)
         source = RenderedSource(
             markdown: inputs.markdown,
-            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
+            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins),
+            sourceRanges: sourceRangeRender(of: inputs.markdown, inputs)
         )
         renderedInputs = inputs
         pendingInputs = nil
@@ -190,8 +184,12 @@ final class MarkdownRenderStore: ObservableObject {
         if let markdown = currentMarkdown {
             let updatedSource = TaskListInteraction.togglingSource(markdown, index: index, checked: checked)
             currentMarkdown = updatedSource
-            if let options = source?.options {
-                source = RenderedSource(markdown: updatedSource, options: options)
+            if let options = source?.options, let inputs = renderedInputs {
+                source = RenderedSource(
+                    markdown: updatedSource,
+                    options: options,
+                    sourceRanges: sourceRangeRender(of: updatedSource, inputs)
+                )
             }
         }
         if let pending = pendingInputs {
@@ -203,6 +201,32 @@ final class MarkdownRenderStore: ObservableObject {
     func invalidate() {
         coordinator.invalidate()
         pendingInputs = nil
+    }
+
+    /// A render of `markdown` with source ranges, started off the main thread unless a render is
+    /// scheduled first.
+    private func sourceRangeRender(of markdown: String, _ inputs: MarkdownRenderInputs) -> SourceRangeRender {
+        let render = SourceRangeRender { Self.render(markdown, inputs, withSourceRanges: true) }
+        coordinator.scheduleFollowUp { render.renderIfNeeded() }
+        return render
+    }
+
+    private nonisolated static func render(
+        _ markdown: String,
+        _ inputs: MarkdownRenderInputs,
+        withSourceRanges: Bool
+    ) -> NSAttributedString {
+        MarkdownRenderer.render(
+            markdown,
+            config: inputs.config,
+            options: inputs.options,
+            imageRequestHeaders: inputs.imageRequestHeaders,
+            plugins: inputs.plugins.values,
+            writingDirection: inputs.writingDirection,
+            layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
+            codeBlockLayout: inputs.codeBlockLayout,
+            withSourceRanges: withSourceRanges
+        )
     }
 
     private func isBlank(_ markdown: String) -> Bool {

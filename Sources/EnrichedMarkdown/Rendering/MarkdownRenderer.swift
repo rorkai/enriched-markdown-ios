@@ -34,10 +34,11 @@ public enum MarkdownRenderer {
         plugins: [any MarkdownRenderPlugin],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
-        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
+        withSourceRanges: Bool = true
     ) -> NSAttributedString {
         let ast = Parser.shared.parseMarkdown(markdown, options: effectiveParsingOptions(options, plugins: plugins))
-        let annotated = SourceOffsetAnnotator.annotate(ast, source: markdown)
+        let annotated = withSourceRanges ? SourceOffsetAnnotator.annotate(ast, source: markdown) : ast
         let renderer = AttributedRenderer(
             config: config,
             imageRequestHeaders: imageRequestHeaders,

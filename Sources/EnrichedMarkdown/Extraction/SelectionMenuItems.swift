@@ -32,7 +32,8 @@ enum SelectionMenuItems {
                for: selectedRange,
                in: attributedText,
                sourceMarkdown: source?.markdown,
-               options: source?.options ?? .commonMark
+               options: source?.options ?? .commonMark,
+               sourceRanges: source?.sourceRanges
            ),
            !markdown.isEmpty {
             specs.append(
