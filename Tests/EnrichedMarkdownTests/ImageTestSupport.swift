@@ -12,10 +12,39 @@ final class DeferredImageDownloader: ImageDownloading {
         completions.append(completion)
     }
 
+    func load(
+        source: String,
+        headers: [String: String],
+        resolver: any MarkdownImageSourceResolver,
+        completion: @escaping (ImageLoadResult) -> Void
+    ) {
+        completions.append { completion(.image($0)) }
+    }
+
     func complete(with image: UIImage?) {
         let pending = completions
         completions = []
         pending.forEach { $0(image) }
+    }
+}
+
+/// Answers every source the same way and records which sources it was asked about.
+final class StubImageSourceResolver: MarkdownImageSourceResolver, @unchecked Sendable {
+    private let answer: MarkdownImageSource
+    private let lock = NSLock()
+    private var asked: [String] = []
+
+    init(_ answer: MarkdownImageSource) {
+        self.answer = answer
+    }
+
+    var askedSources: [String] {
+        lock.withLock { asked }
+    }
+
+    func imageSource(for source: String) async -> MarkdownImageSource {
+        lock.withLock { asked.append(source) }
+        return answer
     }
 }
 

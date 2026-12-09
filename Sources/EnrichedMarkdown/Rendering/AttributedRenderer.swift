@@ -10,6 +10,7 @@ final class AttributedRenderer {
     init(
         config: MarkdownStyleConfiguration,
         imageRequestHeaders: [String: String] = [:],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         plugins: [any MarkdownRenderPlugin] = [],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
@@ -20,6 +21,7 @@ final class AttributedRenderer {
         self.factory = RendererFactory(
             config: config,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: imageSourceResolver,
             plugins: plugins,
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,

@@ -3,10 +3,16 @@ import UIKit
 final class ImageRenderer: NodeRenderer {
     private let config: MarkdownStyleConfiguration
     private let requestHeaders: [String: String]
+    private let sourceResolver: (any MarkdownImageSourceResolver)?
 
-    init(config: MarkdownStyleConfiguration, requestHeaders: [String: String] = [:]) {
+    init(
+        config: MarkdownStyleConfiguration,
+        requestHeaders: [String: String] = [:],
+        sourceResolver: (any MarkdownImageSourceResolver)? = nil
+    ) {
         self.config = config
         self.requestHeaders = requestHeaders
+        self.sourceResolver = sourceResolver
     }
 
     func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
@@ -19,7 +25,8 @@ final class ImageRenderer: NodeRenderer {
             config: config,
             isInline: isInline,
             altText: altText,
-            requestHeaders: requestHeaders
+            requestHeaders: requestHeaders,
+            sourceResolver: sourceResolver
         )
 
         context.append("\u{FFFC}", attributes: [.attachment: attachment], of: node, to: output)

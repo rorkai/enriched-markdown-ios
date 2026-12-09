@@ -3,6 +3,7 @@ import UIKit
 final class RendererFactory {
     private let config: MarkdownStyleConfiguration
     private let imageRequestHeaders: [String: String]
+    private let imageSourceResolver: (any MarkdownImageSourceResolver)?
     private let plugins: [any MarkdownRenderPlugin]
     private let writingDirection: MarkdownWritingDirection
     private let layoutDirection: UIUserInterfaceLayoutDirection
@@ -13,6 +14,7 @@ final class RendererFactory {
     init(
         config: MarkdownStyleConfiguration,
         imageRequestHeaders: [String: String] = [:],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         plugins: [any MarkdownRenderPlugin] = [],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
@@ -20,6 +22,7 @@ final class RendererFactory {
     ) {
         self.config = config
         self.imageRequestHeaders = imageRequestHeaders
+        self.imageSourceResolver = imageSourceResolver
         self.plugins = plugins
         self.writingDirection = writingDirection
         self.layoutDirection = layoutDirection
@@ -99,7 +102,7 @@ final class RendererFactory {
         case .code:
             return CodeRenderer(factory: self, config: config)
         case .image:
-            return ImageRenderer(config: config, requestHeaders: imageRequestHeaders)
+            return ImageRenderer(config: config, requestHeaders: imageRequestHeaders, sourceResolver: imageSourceResolver)
         default:
             return nil
         }

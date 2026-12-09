@@ -1,0 +1,145 @@
+import UIKit
+import XCTest
+@testable import EnrichedMarkdown
+
+/// Answers every request with the same small PNG and records the URLs asked for.
+private final class StubImageProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var requested: [URL] = []
+    private static let body = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+        UIColor.red.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+    }
+
+    static var requestedURLs: [URL] {
+        lock.withLock { requested }
+    }
+
+    static func reset() {
+        lock.withLock { requested = [] }
+    }
+
+    override static func canInit(with request: URLRequest) -> Bool { true }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "image/png"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        Self.lock.withLock { Self.requested.append(url) }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .allowed)
+        client?.urlProtocol(self, didLoad: Self.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+final class ImageSourceResolverTests: XCTestCase {
+    private var resolvedCacheDirectory: URL!
+
+    override func setUp() {
+        super.setUp()
+        StubImageProtocol.reset()
+        resolvedCacheDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: resolvedCacheDirectory)
+        super.tearDown()
+    }
+
+    private func makeDownloader(sessionCache: URLCache = URLCache(memoryCapacity: 0, diskCapacity: 0)) -> ImageDownloader {
+        let resolvedCache = URLCache(memoryCapacity: 0, diskCapacity: 10 * 1024 * 1024, directory: resolvedCacheDirectory)
+        return ImageDownloader(
+            sessionCache: sessionCache,
+            resolvedCache: { resolvedCache },
+            protocolClasses: [StubImageProtocol.self]
+        )
+    }
+
+    private func load(
+        _ source: String,
+        with downloader: ImageDownloader,
+        resolver: any MarkdownImageSourceResolver
+    ) -> ImageLoadResult? {
+        let finished = expectation(description: "load finished")
+        var result: ImageLoadResult?
+        downloader.load(source: source, headers: [:], resolver: resolver) {
+            result = $0
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 5)
+        return result
+    }
+
+    private func forgetDecodedImage(of source: String) {
+        MarkdownImageAttachment.originalImageCache.removeObject(forKey: ImageCacheKey.requestKey(url: source, headers: [:]) as NSString)
+    }
+
+    func testNoticeAnswerShowsTheNoticeWithoutARequest() {
+        let source = "https://untrusted.example/\(#function).png"
+
+        let result = load(source, with: makeDownloader(), resolver: StubImageSourceResolver(.notice("Blocked")))
+
+        guard case .notice("Blocked") = result else { return XCTFail("Expected the notice, got \(String(describing: result))") }
+        XCTAssertEqual(StubImageProtocol.requestedURLs, [])
+    }
+
+    func testResolvedImageIsKeptUnderTheSourceForTheNextURL() throws {
+        let source = "https://api.example/media/\(#function).png"
+        let firstURL = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png?signature=1"))
+        let secondURL = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png?signature=2"))
+        let downloader = makeDownloader()
+
+        guard case .image(.some) = load(source, with: downloader, resolver: StubImageSourceResolver(.url(firstURL))) else {
+            return XCTFail("Expected the image from the first URL")
+        }
+        forgetDecodedImage(of: source)
+        let laterResolver = StubImageSourceResolver(.url(secondURL))
+        guard case .image(.some) = load(source, with: downloader, resolver: laterResolver) else {
+            return XCTFail("Expected the cached image")
+        }
+
+        XCTAssertEqual(StubImageProtocol.requestedURLs, [firstURL])
+        XCTAssertEqual(laterResolver.askedSources, [])
+    }
+
+    func testLoadsOfOneSourceShareOneAnswerAndOneRequest() throws {
+        let source = "https://api.example/media/\(#function).png"
+        let url = try XCTUnwrap(URL(string: "https://storage.example/\(#function).png"))
+        let resolver = StubImageSourceResolver(.url(url))
+        let downloader = makeDownloader()
+        let finished = expectation(description: "both loads finished")
+        finished.expectedFulfillmentCount = 2
+
+        for _ in 0..<2 {
+            downloader.load(source: source, headers: [:], resolver: resolver) { result in
+                if case .image(.some) = result { finished.fulfill() }
+            }
+        }
+        wait(for: [finished], timeout: 5)
+
+        XCTAssertEqual(resolver.askedSources, [source])
+        XCTAssertEqual(StubImageProtocol.requestedURLs, [url])
+    }
+
+    func testImageCachedWithoutAResolverStillWaitsForTheResolver() throws {
+        let source = "https://untrusted.example/\(#function).png"
+        let downloader = makeDownloader(sessionCache: URLCache(memoryCapacity: 10 * 1024 * 1024, diskCapacity: 0))
+        let downloaded = expectation(description: "downloaded without a resolver")
+        downloader.download(url: source, headers: [:]) { image in
+            XCTAssertNotNil(image)
+            downloaded.fulfill()
+        }
+        wait(for: [downloaded], timeout: 5)
+        forgetDecodedImage(of: source)
+
+        let result = load(source, with: downloader, resolver: StubImageSourceResolver(.notice("Blocked")))
+
+        guard case .notice("Blocked") = result else { return XCTFail("Expected the notice, got \(String(describing: result))") }
+    }
+}
