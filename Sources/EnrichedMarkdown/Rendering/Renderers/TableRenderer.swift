@@ -30,20 +30,21 @@ final class TableRenderer: NodeRenderer {
             _ = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: output.length,
-                marginTop: style.marginTop
+                marginTop: style.marginTop,
+                context: context
             )
         }
         let attachment = TableAttachment(model: model, style: style)
-        var attributes: [NSAttributedString.Key: Any] = [.attachment: attachment]
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: [.attachment: attachment], of: node, to: output)
         output.append(NSAttributedString(string: "\n"))
         ParagraphStyleHelpers.applyBlockSpacingAfter(to: output, marginBottom: style.marginBottom)
     }
 
     private func buildModel(from node: MarkdownASTNode, style: TableAttachmentStyle) -> TableModel {
         var rows: [[TableCellModel]] = []
+        var rowStarts: [Int?] = []
         var columnCount = 0
+        let recordsSourceSpans = !node.sourceSpans.isEmpty
         var columnAlignments: [String?] = []
 
         for section in node.children where section.type == .tableHead || section.type == .tableBody {
@@ -55,10 +56,12 @@ final class TableRenderer: NodeRenderer {
                     let isHeader = sectionIsHead || cellNode.type == .tableHeaderCell
                     let rendered = renderCell(cellNode, isHeader: isHeader, style: style)
                     cells.append(TableCellModel(
-                        attributedText: rendered,
-                        plainText: rendered.string,
-                        markdownText: MarkdownExtractor.inlineMarkdown(for: rendered),
-                        isHeader: isHeader
+                        attributedText: rendered.text,
+                        plainText: rendered.text.string,
+                        markdownText: MarkdownExtractor.inlineMarkdown(for: rendered.text, sourceMap: rendered.sourceMap),
+                        isHeader: isHeader,
+                        sourceMap: recordsSourceSpans ? rendered.sourceMap : SourceMap(),
+                        sourceStart: cellNode.sourceSpans.first?.sourceStart
                     ))
                     if sectionIsHead, columnAlignments.count < cells.count {
                         columnAlignments.append(cellNode.attribute("align"))
@@ -66,30 +69,37 @@ final class TableRenderer: NodeRenderer {
                 }
                 columnCount = max(columnCount, cells.count)
                 rows.append(cells)
+                rowStarts.append(rowNode.sourceSpans.first?.sourceStart)
             }
         }
 
         while columnAlignments.count < columnCount {
             columnAlignments.append(nil)
         }
-        return TableModel(rows: rows, columnCount: columnCount, columnAlignments: columnAlignments)
+        return TableModel(rows: rows, rowStarts: rowStarts, columnCount: columnCount, columnAlignments: columnAlignments)
     }
 
     private func renderCell(
         _ cellNode: MarkdownASTNode,
         isHeader: Bool,
         style: TableAttachmentStyle
-    ) -> NSAttributedString {
+    ) -> RenderedMarkdown {
         let cellOutput = NSMutableAttributedString()
         let cellContext = RenderContext()
         let fonts = isHeader ? headerFonts : cellFonts
         cellContext.setBlockStyle(fonts: fonts, color: isHeader ? style.headerTextColor : style.textColor)
         factory.renderChildren(of: cellNode, into: cellOutput, context: cellContext)
-        trimTrailingWhitespace(in: cellOutput)
-        applyParagraphStyle(align: cellNode.attribute("align"), lineHeight: isHeader ? headerLayout : cellLayout, to: cellOutput)
+        trimTrailingWhitespace(in: cellOutput, context: cellContext)
+        applyParagraphStyle(
+            align: cellNode.attribute("align"),
+            lineHeight: isHeader ? headerLayout : cellLayout,
+            to: cellOutput,
+            context: cellContext
+        )
         BaselineShiftRenderer.applyShifts(to: cellOutput, context: cellContext, config: config)
+        cellContext.resolveLineHeights(in: cellOutput)
         factory.applyWritingDirection(to: cellOutput)
-        return cellOutput
+        return RenderedMarkdown(text: cellOutput, sourceMap: cellContext.sourceMap)
     }
 
     private static func cellFont(isHeader: Bool, style: TableAttachmentStyle, config: MarkdownStyleConfiguration) -> UIFont {
@@ -106,27 +116,28 @@ final class TableRenderer: NodeRenderer {
     private func applyParagraphStyle(
         align: String?,
         lineHeight: LineHeightLayout?,
-        to cellOutput: NSMutableAttributedString
+        to cellOutput: NSMutableAttributedString,
+        context: RenderContext
     ) {
         guard cellOutput.length > 0 else { return }
         let paragraphStyle = NSMutableParagraphStyle()
         let range = NSRange(location: 0, length: cellOutput.length)
-        if let lineHeight {
-            ParagraphStyleHelpers.setLineHeight(of: paragraphStyle, as: lineHeight, for: cellOutput, in: range)
-        }
         switch align {
         case "center": paragraphStyle.alignment = .center
         case "right": paragraphStyle.alignment = .right
         default: break
         }
         cellOutput.addAttribute(.paragraphStyle, value: paragraphStyle, range: range)
+        if let lineHeight {
+            context.setLineHeight(lineHeight, ofParagraphsIn: range, of: cellOutput)
+        }
     }
 
-    private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString) {
+    private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString, context: RenderContext) {
         while cellOutput.length > 0,
               let scalar = Unicode.Scalar((cellOutput.string as NSString).character(at: cellOutput.length - 1)),
               CharacterSet.whitespacesAndNewlines.contains(scalar) {
-            cellOutput.deleteCharacters(in: NSRange(location: cellOutput.length - 1, length: 1))
+            context.deleteCharacters(of: cellOutput, from: cellOutput.length - 1)
         }
     }
 }

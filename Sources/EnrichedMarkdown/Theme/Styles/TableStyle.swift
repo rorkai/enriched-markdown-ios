@@ -22,13 +22,13 @@ public struct TableStyle: Equatable, Sendable {
         didSet { fontAtDefaultSize = nil }
     }
     public var foregroundColor: UIColor?
-    /// The distance from one baseline to the next. A value from the theme's `lineHeight(_:)`
-    /// holds at the default text size, and the lines grow with their font under Dynamic Type.
-    /// If theme code sets the value here directly, or you set it on a resolved configuration, it
-    /// holds at the text size that the configuration resolved for.
-    public var lineHeight: CGFloat? {
-        didSet { lineHeightAtDefaultSize = nil }
-    }
+    /// The distance from one baseline to the next at the default text size. The renderer keeps
+    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
+    public var lineHeight: CGFloat?
+    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
+    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
+    /// the value as it is.
+    public var scalesLineHeightWithFont = true
     public var headerFont: UIFont? {
         didSet { headerFontAtDefaultSize = nil }
     }
@@ -46,7 +46,6 @@ public struct TableStyle: Equatable, Sendable {
     public var alignment: TableAlignment?
 
     package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
-    package var lineHeightAtDefaultSize: DefaultSizeValue<CGFloat>?
     /// The header font that the theme gave at the default text size, kept like `fontAtDefaultSize`.
     package var headerFontAtDefaultSize: DefaultSizeValue<UIFont>?
 

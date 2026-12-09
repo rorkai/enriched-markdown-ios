@@ -31,22 +31,6 @@ package enum SourceOffsetAnnotator {
         return (start, end)
     }
 
-    /// The node's range as the `NSValue`-wrapped byte `NSRange` the renderer
-    /// puts on runs.
-    static func sourceRangeValue(of node: MarkdownASTNode) -> NSValue? {
-        sourceRange(of: node).map {
-            NSValue(range: NSRange(location: $0.start, length: $0.end - $0.start))
-        }
-    }
-
-    /// Adds the node's range to a run's attributes under
-    /// `MarkdownAttribute.sourceRange`, when annotated.
-    package static func tagSourceRange(in attributes: inout [NSAttributedString.Key: Any], of node: MarkdownASTNode) {
-        if let value = sourceRangeValue(of: node) {
-            attributes[MarkdownAttribute.sourceRange] = value
-        }
-    }
-
     // MARK: - Internals
 
     private struct Scanner {
@@ -70,10 +54,24 @@ package enum SourceOffsetAnnotator {
             return nil
         }
 
+        /// The cursor where the last search for a thematic break found none. The search depends
+        /// only on the cursor, so it finds none again until the cursor moves.
+        private var cursorWithoutThematicBreak: Int?
+
         /// The line of the next thematic break at or after the cursor,
         /// skipping only blank lines so the scan cannot jump over later
         /// nodes' content.
         mutating func matchThematicBreak() -> (start: Int, end: Int)? {
+            guard cursor != cursorWithoutThematicBreak else { return nil }
+            guard let range = thematicBreak() else {
+                cursorWithoutThematicBreak = cursor
+                return nil
+            }
+            cursor = range.end
+            return range
+        }
+
+        private func thematicBreak() -> (start: Int, end: Int)? {
             var lineStart = cursor
             if lineStart > 0, source[lineStart - 1] != UInt8(ascii: "\n") {
                 while lineStart < source.count, source[lineStart] != UInt8(ascii: "\n") {
@@ -88,7 +86,6 @@ package enum SourceOffsetAnnotator {
                     lineEnd += 1
                 }
                 if isThematicBreakLine(source[lineStart..<lineEnd]) {
-                    cursor = lineEnd
                     return (lineStart, lineEnd)
                 }
                 guard isBlankLine(source[lineStart..<lineEnd]) else { return nil }
@@ -275,11 +272,13 @@ package enum SourceOffsetAnnotator {
             attributes[sourceStartKey] = String(range.start)
             attributes[sourceEndKey] = String(range.end)
         }
-        return MarkdownASTNode(
+        var result = MarkdownASTNode(
             type: node.type,
             content: node.content,
             attributes: attributes,
             children: children
         )
+        result.sourceSpans = node.sourceSpans
+        return result
     }
 }

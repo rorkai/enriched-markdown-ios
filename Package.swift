@@ -99,10 +99,22 @@ let package = Package(
             dependencies: ["EnrichedMarkdown", "EnrichedMarkdownTreeSitter"],
             path: "Sources/EnrichedMarkdownSyntaxHighlighting"
         ),
+        // Logs md4c's callbacks as text for Md4cEventLogTests. scripts/md4c-event-logs.mjs builds
+        // the same file with clang to record the logs that the tests expect.
+        .target(
+            name: "Md4cEventLog",
+            dependencies: ["EnrichedMarkdownCore"],
+            path: "Tests/Md4cEventLog",
+            cSettings: [
+                .headerSearchPath("../../core/md4c"),
+                .define("MD4C_USE_UTF8", to: "1")
+            ]
+        ),
         .testTarget(
             name: "EnrichedMarkdownTests",
-            dependencies: ["EnrichedMarkdown"],
-            path: "Tests/EnrichedMarkdownTests"
+            dependencies: ["EnrichedMarkdown", "Md4cEventLog"],
+            path: "Tests/EnrichedMarkdownTests",
+            resources: [.copy("Fixtures/md4c-event-logs.json")]
         ),
         .testTarget(
             name: "EnrichedMarkdownLaTeXTests",

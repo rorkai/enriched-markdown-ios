@@ -7,12 +7,14 @@ import UIKit
 struct RenderedSource: Equatable {
     let markdown: String
     let options: MarkdownParsingOptions
+    /// Where each run of the rendered text came from in `markdown`.
+    var sourceMap = SourceMap()
 }
 
 /// What a render depends on, as one value so a change to any of it
 /// schedules exactly one re-render.
 struct MarkdownRenderInputs: Equatable {
-    var markdown: String
+    @ComparedByUTF8 var markdown: String
     var config: MarkdownStyleConfiguration
     var options: MarkdownParsingOptions = .commonMark
     var imageRequestHeaders: [String: String] = [:]
@@ -20,6 +22,18 @@ struct MarkdownRenderInputs: Equatable {
     var writingDirection: MarkdownWritingDirection = .firstStrong
     var layoutDirection: LayoutDirection = .leftToRight
     var codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+}
+
+/// A string that equals another only if their UTF-8 bytes match. Swift's `==`
+/// also matches canonically equivalent strings, such as U+1FEF and a backtick,
+/// which markdown parses differently.
+@propertyWrapper
+struct ComparedByUTF8: Equatable {
+    var wrappedValue: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.wrappedValue.hasSameUTF8(as: rhs.wrappedValue)
+    }
 }
 
 /// Plugins compare by type, and by value when they are `Equatable`, so
@@ -51,10 +65,10 @@ final class MarkdownRenderStore: ObservableObject {
     /// that schedule already moved the tracked source on.
     private var renderedInputs: MarkdownRenderInputs?
 
-    /// The inputs of the render in flight, or nil when none is. A checkbox
-    /// toggle drops that render so it cannot revert the toggle, and then
-    /// schedules these inputs again, so a newer style such as the other
-    /// appearance still lands.
+    /// The inputs of the render in flight, or nil when none is. If they hold
+    /// the markdown on screen, a checkbox toggle drops that render so it
+    /// cannot revert the toggle, and then schedules these inputs again, so a
+    /// newer style such as the other appearance still lands.
     private var pendingInputs: MarkdownRenderInputs?
 
     /// The caller's markdown as last scheduled. A schedule for the same base
@@ -81,6 +95,7 @@ final class MarkdownRenderStore: ObservableObject {
     func schedule(_ inputs: MarkdownRenderInputs) {
         let markdown = inputs.markdown
         if isBlank(markdown) {
+            coordinator.invalidate()
             objectWillChange.send()
             attributedText = NSAttributedString()
             source = nil
@@ -91,14 +106,15 @@ final class MarkdownRenderStore: ObservableObject {
             revealedSpoilers = []
             return
         }
-        if inputs == renderedInputs, markdown == baseMarkdown {
+        let keepsBase = markdown.hasSameUTF8(as: baseMarkdown)
+        if inputs == renderedInputs, keepsBase {
             // Drops a render for other inputs that this one has superseded.
             coordinator.invalidate()
             pendingInputs = nil
             return
         }
-        let resolved = markdown == baseMarkdown ? (currentMarkdown ?? markdown) : markdown
-        if markdown != baseMarkdown {
+        let resolved = keepsBase ? (currentMarkdown ?? markdown) : markdown
+        if !keepsBase {
             revealedSpoilers = []
         }
         baseMarkdown = markdown
@@ -124,8 +140,8 @@ final class MarkdownRenderStore: ObservableObject {
         } apply: { [weak self] result in
             guard let self else { return }
             objectWillChange.send()
-            attributedText = SpoilerInteraction.revealing(in: result, ordinals: revealedSpoilers) ?? result
-            source = RenderedSource(markdown: resolved, options: effectiveOptions)
+            attributedText = SpoilerInteraction.revealing(in: result.text, ordinals: revealedSpoilers) ?? result.text
+            source = RenderedSource(markdown: resolved, options: effectiveOptions, sourceMap: result.sourceMap)
             renderedInputs = inputs
             pendingInputs = nil
         }
@@ -142,7 +158,7 @@ final class MarkdownRenderStore: ObservableObject {
         let plugins = inputs.plugins.values
 
         coordinator.invalidate()
-        attributedText = MarkdownRenderer.render(
+        let rendered = MarkdownRenderer.render(
             inputs.markdown,
             config: inputs.config,
             options: inputs.options,
@@ -152,9 +168,11 @@ final class MarkdownRenderStore: ObservableObject {
             layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
             codeBlockLayout: inputs.codeBlockLayout
         )
+        attributedText = rendered.text
         source = RenderedSource(
             markdown: inputs.markdown,
-            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
+            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins),
+            sourceMap: rendered.sourceMap
         )
         renderedInputs = inputs
         pendingInputs = nil
@@ -174,10 +192,14 @@ final class MarkdownRenderStore: ObservableObject {
         revealedSpoilers.insert(ordinal)
     }
 
-    /// Flips one task item's checked state in place: rendered text and
-    /// tracked source, no re-parse. Drops any in-flight render so a stale
-    /// result can't revert the toggle, then schedules its inputs again over
-    /// the toggled source, so a style change it carried is not lost.
+    /// Sets one task item's checked state in the rendered text and its
+    /// source, without a re-parse. If the caller's markdown is still the one
+    /// on screen, the tapped checkbox also changes in `currentMarkdown`, which
+    /// differs from the shown source only in checkbox states, so the shown
+    /// offsets hold for it. A render in flight, such as a restyle, is then
+    /// dropped and scheduled again, so it cannot revert the tap and its style
+    /// still lands. Newer markdown from the caller renders as the caller
+    /// wrote it.
     func applyTaskListToggle(index: Int, checked: Bool, config: MarkdownStyleConfiguration) {
         guard let toggled = TaskListInteraction.togglingItem(
             in: attributedText,
@@ -186,17 +208,19 @@ final class MarkdownRenderStore: ObservableObject {
             config: config
         ) else { return }
 
-        coordinator.invalidate()
         objectWillChange.send()
         attributedText = toggled
-        if let markdown = currentMarkdown {
-            let updatedSource = TaskListInteraction.togglingSource(markdown, index: index, checked: checked)
-            currentMarkdown = updatedSource
-            if let options = source?.options {
-                source = RenderedSource(markdown: updatedSource, options: options)
-            }
-        }
+        guard let shown = source,
+              let markdown = TaskListInteraction.settingTask(index, checked: checked, in: shown.markdown, sourceMap: shown.sourceMap)
+        else { return }
+        source = RenderedSource(markdown: markdown, options: shown.options, sourceMap: shown.sourceMap)
+        guard let rendered = renderedInputs?.markdown, rendered.hasSameUTF8(as: baseMarkdown),
+              let current = currentMarkdown,
+              let updated = TaskListInteraction.settingTask(index, checked: checked, in: current, sourceMap: shown.sourceMap)
+        else { return }
+        currentMarkdown = updated
         if let pending = pendingInputs {
+            coordinator.invalidate()
             pendingInputs = nil
             schedule(pending)
         }
@@ -219,5 +243,13 @@ private extension UIUserInterfaceLayoutDirection {
         case .leftToRight: self = .leftToRight
         @unknown default: self = .leftToRight
         }
+    }
+}
+
+private extension String {
+    /// Whether this string has the same UTF-8 bytes as `other`, as `ComparedByUTF8` compares.
+    func hasSameUTF8(as other: String?) -> Bool {
+        guard let other else { return false }
+        return utf8.count == other.utf8.count && utf8.elementsEqual(other.utf8)
     }
 }

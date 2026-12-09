@@ -304,7 +304,7 @@ final class CodeBlockLinesTests: XCTestCase {
             plugins: [CodeHighlightingPlugin(highlighter: colors)],
             codeBlockLayout: .scrollable,
             previous: previous
-        )
+        ).text
         return (text, CodeBlockAttachment.lines(in: text)[0])
     }
 

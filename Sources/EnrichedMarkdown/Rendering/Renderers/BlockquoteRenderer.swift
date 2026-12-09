@@ -35,7 +35,7 @@ final class BlockquoteRenderer: NodeRenderer {
 
         guard output.length > start else { return }
 
-        applyStylingAndSpacing(to: output, start: start, end: output.length, levels: levels)
+        applyStylingAndSpacing(to: output, start: start, end: output.length, levels: levels, context: context)
     }
 
     private static func admonitionType(of node: MarkdownASTNode) -> AdmonitionType? {
@@ -59,7 +59,8 @@ final class BlockquoteRenderer: NodeRenderer {
         to output: NSMutableAttributedString,
         start: Int,
         end: Int,
-        levels: [AdmonitionType?]
+        levels: [AdmonitionType?],
+        context: RenderContext
     ) {
         let depth = levels.count - 1
         var contentStart = start
@@ -67,13 +68,14 @@ final class BlockquoteRenderer: NodeRenderer {
             contentStart += ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: start,
-                marginTop: config.blockquote.marginTop ?? 0
+                marginTop: config.blockquote.marginTop ?? 0,
+                context: context
             )
         }
 
         let range = NSRange(location: contentStart, length: end - start)
         applyBlockAttributes(to: output, range: range, levels: levels)
-        applyParagraphLayout(to: output, range: range, depth: depth)
+        applyParagraphLayout(to: output, range: range, depth: depth, context: context)
 
         if depth == 0, let marginBottom = config.blockquote.marginBottom, marginBottom > 0 {
             ParagraphStyleHelpers.applyBlockSpacingAfter(to: output, marginBottom: marginBottom)
@@ -114,7 +116,7 @@ final class BlockquoteRenderer: NodeRenderer {
     /// already includes the quote offset) and nested quotes are already laid
     /// out, so both are skipped. Headings and code in the quote keep their
     /// own line height.
-    private func applyParagraphLayout(to output: NSMutableAttributedString, range: NSRange, depth: Int) {
+    private func applyParagraphLayout(to output: NSMutableAttributedString, range: NSRange, depth: Int, context: RenderContext) {
         let levelSpacing = (config.blockquote.borderWidth ?? 3) + (config.blockquote.gapWidth ?? 16)
         let indent = CGFloat(depth + 1) * levelSpacing
         let string = output.string as NSString
@@ -148,7 +150,7 @@ final class BlockquoteRenderer: NodeRenderer {
             output.addAttribute(.paragraphStyle, value: style, range: applyRange)
 
             if let lineHeight, !ParagraphStyleHelpers.keepsItsOwnLineHeight(attrs) {
-                ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, layout: lineHeight)
+                context.setLineHeight(lineHeight, ofParagraphsIn: applyRange, of: output)
             }
         }
     }

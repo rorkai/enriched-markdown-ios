@@ -17,11 +17,7 @@ final class ListItemRenderer: NodeRenderer {
         let nestingLevel = currentDepth - 1
         let isTask = node.attribute("isTask") == "true"
         let isChecked = isTask && node.attribute("taskChecked") == "true"
-        // Claimed before rendering children so indices follow document order.
-        let taskIndex = context.taskItemIndex
-        if isTask {
-            context.taskItemIndex += 1
-        }
+        let taskIndex = isTask ? context.recordTaskItem(node) : nil
 
         let startLocation = output.length
         factory.renderChildren(of: node, into: output, context: context)
@@ -50,10 +46,10 @@ final class ListItemRenderer: NodeRenderer {
             nestingLevel: nestingLevel,
             metadata: metadata,
             totalIndent: totalIndent,
-            lineHeight: lineHeight
+            context: context
         )
 
-        if isTask {
+        if let taskIndex {
             applyTaskItemStyling(
                 to: output,
                 itemRange: itemRange,
@@ -140,7 +136,7 @@ final class ListItemRenderer: NodeRenderer {
         nestingLevel: Int,
         metadata: [NSAttributedString.Key: Any],
         totalIndent: CGFloat,
-        lineHeight: LineHeightLayout?
+        context: RenderContext
     ) {
         let string = output.string as NSString
         var location = itemRange.location
@@ -165,20 +161,20 @@ final class ListItemRenderer: NodeRenderer {
             style.headIndent = totalIndent
 
             let existing = output.attributes(at: applyRange.location, effectiveRange: nil)
-            if ParagraphStyleHelpers.keepsItsOwnLineHeight(existing) {
-                if let own = existing[.paragraphStyle] as? NSParagraphStyle {
-                    style.lineSpacing = own.lineSpacing
-                    style.lineHeightMultiple = own.lineHeightMultiple
-                    style.minimumLineHeight = own.minimumLineHeight
-                    style.maximumLineHeight = own.maximumLineHeight
-                }
-            } else if let lineHeight {
-                ParagraphStyleHelpers.setLineHeight(of: style, as: lineHeight, for: output, in: applyRange)
+            let keepsItsOwnLineHeight = ParagraphStyleHelpers.keepsItsOwnLineHeight(existing)
+            if keepsItsOwnLineHeight, let own = existing[.paragraphStyle] as? NSParagraphStyle {
+                style.lineSpacing = own.lineSpacing
+                style.lineHeightMultiple = own.lineHeightMultiple
+                style.minimumLineHeight = own.minimumLineHeight
+                style.maximumLineHeight = own.maximumLineHeight
             }
 
             var attributes = metadata
             attributes[.paragraphStyle] = style
             output.addAttributes(attributes, range: applyRange)
+            if !keepsItsOwnLineHeight, let lineHeight {
+                context.setLineHeight(lineHeight, ofParagraphsIn: applyRange, of: output)
+            }
         }
     }
 

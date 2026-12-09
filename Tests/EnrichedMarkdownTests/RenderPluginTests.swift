@@ -26,7 +26,7 @@ private final class StubAttachment: NSTextAttachment, MarkdownPluginAttachment {
 }
 
 /// Emits a stub attachment the way a real plugin renderer would: block-ness
-/// from the context, literal text from the node, and a source-range tag.
+/// from the context, literal text from the node, and a recorded source range.
 private final class StubAttachmentRenderer: NodeRenderer {
     func render(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
         var attributes = context.getTextAttributes()
@@ -36,8 +36,7 @@ private final class StubAttachmentRenderer: NodeRenderer {
             literalText: node.flattenedText(),
             delimiter: node.type == .latexMathDisplay ? "$$" : "$"
         )
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: attributes, of: node, to: output)
     }
 }
 
@@ -109,7 +108,7 @@ final class RenderPluginTests: XCTestCase {
         config = MarkdownStyleConfiguration.baseline()
     }
 
-    private func render(_ markdown: String, plugins: [any MarkdownRenderPlugin]) -> NSAttributedString {
+    private func render(_ markdown: String, plugins: [any MarkdownRenderPlugin]) -> RenderedMarkdown {
         MarkdownRenderer.render(
             markdown,
             config: config,
@@ -128,10 +127,12 @@ final class RenderPluginTests: XCTestCase {
         line: UInt = #line
     ) -> String? {
         let rendered = render(source, plugins: plugins)
-        let range = (rendered.string as NSString).range(of: substring)
+        let range = (rendered.text.string as NSString).range(of: substring)
         XCTAssertNotEqual(range.location, NSNotFound, "'\(substring)' not rendered", file: file, line: line)
         guard range.location != NSNotFound else { return nil }
-        return MarkdownExtractor.markdown(for: range, in: rendered, sourceMarkdown: source, options: effectiveParsingOptions)
+        return MarkdownExtractor.markdown(
+            for: range, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source, options: effectiveParsingOptions
+        )
     }
 
     private func stubAttachments(in rendered: NSAttributedString) -> [StubAttachment] {
@@ -149,35 +150,36 @@ final class RenderPluginTests: XCTestCase {
 
     func testWithoutPluginsDollarSignsStayLiteralText() {
         let rendered = render("a $x^2$ b", plugins: [])
-        XCTAssertTrue(rendered.string.contains("a $x^2$ b"))
+        XCTAssertTrue(rendered.text.string.contains("a $x^2$ b"))
     }
 
     func testPluginEnablesParsingAndClaimsNodes() {
         let rendered = render("a $x$ b", plugins: [mathStubPlugin])
 
-        XCTAssertEqual(stubAttachments(in: rendered).count, 1)
-        XCTAssertTrue(rendered.string.contains("\u{FFFC}"))
-        XCTAssertFalse(rendered.string.contains("$"))
+        XCTAssertEqual(stubAttachments(in: rendered.text).count, 1)
+        XCTAssertTrue(rendered.text.string.contains("\u{FFFC}"))
+        XCTAssertFalse(rendered.text.string.contains("$"))
     }
 
     func testPluginOverridesBuiltInRenderer() {
         let plugin = StubPlugin(claimed: [.code], makeRenderer: { MarkerTextRenderer() })
         let rendered = render("before `code` after", plugins: [plugin])
 
-        XCTAssertTrue(rendered.string.contains("[plugin]"))
-        XCTAssertFalse(rendered.string.contains("code"))
+        XCTAssertTrue(rendered.text.string.contains("[plugin]"))
+        XCTAssertFalse(rendered.text.string.contains("code"))
     }
 
     func testUnclaimedNodesUseBuiltIns() {
         let rendered = render("**bold** and $x$", plugins: [mathStubPlugin])
-        XCTAssertTrue(rendered.string.contains("bold"))
+        XCTAssertTrue(rendered.text.string.contains("bold"))
     }
 
     func testInlinePluginAttachmentExtraction() {
         let rendered = render("a $x$ b", plugins: [mathStubPlugin])
         let extracted = MarkdownExtractor.extractMarkdown(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length)
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length)
         )
         XCTAssertEqual(extracted?.trimmingCharacters(in: .whitespacesAndNewlines), "a $stub$ b")
     }
@@ -185,11 +187,12 @@ final class RenderPluginTests: XCTestCase {
     func testBlockPluginAttachmentExtractionWrapsBlankLines() {
         let rendered = render("before\n\n$$x$$\n\nafter", plugins: [mathStubPlugin])
 
-        XCTAssertEqual(stubAttachments(in: rendered).first?.isBlock, true)
+        XCTAssertEqual(stubAttachments(in: rendered.text).first?.isBlock, true)
 
         let extracted = MarkdownExtractor.extractMarkdown(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length)
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length)
         )
         XCTAssertEqual(
             extracted?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -219,10 +222,11 @@ final class RenderPluginTests: XCTestCase {
         let source = "before\n\n$$\nx\n$$\n\nafter"
         let rendered = render(source, plugins: [mathStubPlugin])
 
-        let afterLocation = (rendered.string as NSString).range(of: "after").location
+        let afterLocation = (rendered.text.string as NSString).range(of: "after").location
         let copied = MarkdownExtractor.markdown(
             for: NSRange(location: 0, length: afterLocation),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source,
             options: effectiveParsingOptions
         )
@@ -235,10 +239,11 @@ final class RenderPluginTests: XCTestCase {
         let source = "before\n\n$$\n  x\n    + y\n$$\n\nafter"
         let rendered = render(source, plugins: [mathStubPlugin])
 
-        let afterLocation = (rendered.string as NSString).range(of: "after").location
+        let afterLocation = (rendered.text.string as NSString).range(of: "after").location
         let copied = MarkdownExtractor.markdown(
             for: NSRange(location: 0, length: afterLocation),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source,
             options: effectiveParsingOptions
         )
@@ -255,8 +260,9 @@ final class RenderPluginTests: XCTestCase {
     func testInlinePluginReconstructionKeepsListPrefixAndMarkers() {
         let rendered = render("- **$x$** item", plugins: [mathStubPlugin])
         let extracted = MarkdownExtractor.extractMarkdown(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length)
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length)
         )
         XCTAssertEqual(extracted?.trimmingCharacters(in: .whitespacesAndNewlines), "- **$stub$** item")
     }
@@ -282,15 +288,15 @@ final class RenderPluginTests: XCTestCase {
         let plain = render("plain text", plugins: [mathStubPlugin])
         let withAttachment = render("with $x$ math", plugins: [mathStubPlugin])
 
-        let leading = max((plain.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.leading ?? 0, 0)
-        XCTAssertEqual(paragraphStyle(in: plain)?.maximumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
-        XCTAssertEqual(paragraphStyle(in: withAttachment)?.maximumLineHeight, 0)
-        XCTAssertEqual(paragraphStyle(in: withAttachment)?.minimumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
+        let leading = max((plain.text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.leading ?? 0, 0)
+        XCTAssertEqual(paragraphStyle(in: plain.text)?.maximumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
+        XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.maximumLineHeight, 0)
+        XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.minimumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
 
         config.blockquote.lineHeight = 20
         let quoted = render("> with $x$ math", plugins: [mathStubPlugin])
-        let formula = (quoted.string as NSString).range(of: "\u{FFFC}").location
-        let quotedStyle = quoted.attribute(.paragraphStyle, at: formula, effectiveRange: nil) as? NSParagraphStyle
+        let formula = (quoted.text.string as NSString).range(of: "\u{FFFC}").location
+        let quotedStyle = quoted.text.attribute(.paragraphStyle, at: formula, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(quotedStyle?.maximumLineHeight, 0)
     }
 
@@ -300,7 +306,7 @@ final class RenderPluginTests: XCTestCase {
         let body = config.bodyFont
         XCTAssertLessThan(20 - max(body.leading, 0), body.ascender - body.descender)
         let plugin = StubPlugin(claimed: [.latexMathInline], makeRenderer: { TallStubAttachmentRenderer() })
-        let rendered = render("$a$ $b$ $c$", plugins: [plugin])
+        let rendered = render("$a$ $b$ $c$", plugins: [plugin]).text
 
         let storage = NSTextStorage(attributedString: rendered)
         let manager = NSLayoutManager()
@@ -344,10 +350,10 @@ final class RenderPluginTests: XCTestCase {
         )
 
         XCTAssertEqual(recorder.calls, [.init(code: "print(1)\nprint(2)\n", language: "python")])
-        XCTAssertEqual(foregroundColor(of: "print(1)", in: rendered), CodeBlockStylingRecorder.tint)
-        XCTAssertNotEqual(foregroundColor(of: "plain", in: rendered), CodeBlockStylingRecorder.tint)
-        XCTAssertNotEqual(foregroundColor(of: "indented", in: rendered), CodeBlockStylingRecorder.tint)
-        XCTAssertEqual(foregroundColor(of: "Between", in: rendered), config.paragraph.foregroundColor)
+        XCTAssertEqual(foregroundColor(of: "print(1)", in: rendered.text), CodeBlockStylingRecorder.tint)
+        XCTAssertNotEqual(foregroundColor(of: "plain", in: rendered.text), CodeBlockStylingRecorder.tint)
+        XCTAssertNotEqual(foregroundColor(of: "indented", in: rendered.text), CodeBlockStylingRecorder.tint)
+        XCTAssertEqual(foregroundColor(of: "Between", in: rendered.text), config.paragraph.foregroundColor)
     }
 
     func testCodeBlockStylingReachesNestedBlocks() {

@@ -103,7 +103,7 @@ final class TableThemingTests: XCTestCase {
         XCTAssertEqual(centerStyle?.alignment, .center)
         XCTAssertEqual(rightStyle?.alignment, .right)
         XCTAssertEqual(centerStyle?.minimumLineHeight ?? 0, 20, accuracy: 0.0001)
-        XCTAssertEqual(centerStyle?.maximumLineHeight ?? 0, 20, accuracy: 0.0001)
+        XCTAssertEqual(centerStyle?.maximumLineHeight ?? -1, 0)
     }
 
     // Cells are assembled separately from the document string, so the
@@ -250,7 +250,7 @@ final class TableThemingTests: XCTestCase {
 
     func testLinkURLResolvesInsideLinkedCell() {
         guard let table = attachment(for: tableMarkdown) else { return XCTFail("no table") }
-        let gridView = TableGridView(model: table.model, layout: table.layout, style: table.style)
+        let gridView = TableGridView(attachment: table)
         gridView.frame = CGRect(x: 0, y: 0, width: table.layout.totalWidth, height: table.layout.totalHeight)
 
         // The link sits in row 1 (first body row), column 2.

@@ -19,6 +19,7 @@ enum MarkdownExtractor {
     static func markdown(
         for range: NSRange,
         in attributedText: NSAttributedString,
+        sourceMap: SourceMap,
         sourceMarkdown: String?,
         options: MarkdownParsingOptions = .commonMark
     ) -> String? {
@@ -29,16 +30,23 @@ enum MarkdownExtractor {
         }
         let text = mergingCodeBlockRuns(in: attributedText, within: clamped)
         if let sourceMarkdown,
-           let slice = MarkdownSourceSlicer.slice(for: clamped, in: text, source: sourceMarkdown, options: options) {
+           let slice = MarkdownSourceSlicer.slice(
+               for: clamped, in: text, sourceMap: sourceMap, source: sourceMarkdown, options: options
+           ) {
             return slice
         }
-        return reconstructMarkdown(from: text, in: clamped)
+        return reconstructMarkdown(from: text, sourceMap: sourceMap, in: clamped)
     }
 
     /// Best-effort markdown reconstruction for a partial selection.
-    static func extractMarkdown(from attributedText: NSAttributedString, in range: NSRange) -> String? {
+    static func extractMarkdown(
+        from attributedText: NSAttributedString,
+        sourceMap: SourceMap,
+        in range: NSRange
+    ) -> String? {
         guard let clamped = clampedRange(range, in: attributedText) else { return nil }
-        return reconstructMarkdown(from: mergingCodeBlockRuns(in: attributedText, within: clamped), in: clamped)
+        let text = mergingCodeBlockRuns(in: attributedText, within: clamped)
+        return reconstructMarkdown(from: text, sourceMap: sourceMap, in: clamped)
     }
 
     private static func mergingCodeBlockRuns(
@@ -67,11 +75,15 @@ enum MarkdownExtractor {
         return colors > 1
     }
 
-    private static func reconstructMarkdown(from attributedText: NSAttributedString, in clamped: NSRange) -> String? {
+    private static func reconstructMarkdown(
+        from attributedText: NSAttributedString,
+        sourceMap: SourceMap,
+        in clamped: NSRange
+    ) -> String? {
         var result = ""
         var state = ExtractionState()
 
-        attributedText.enumerateAttributes(in: clamped, options: []) { attrs, attrRange, _ in
+        sourceMap.enumerateMarkdownRuns(of: attributedText, in: clamped) { attrs, attrRange in
             let text = (attributedText.string as NSString).substring(with: attrRange)
             guard !text.isEmpty else { return }
             appendRun(
@@ -91,9 +103,9 @@ enum MarkdownExtractor {
     /// Inline markdown for a single-paragraph attributed string (table
     /// cells): reapplies the inline markers the renderers stripped, without
     /// any block handling.
-    static func inlineMarkdown(for text: NSAttributedString) -> String {
+    static func inlineMarkdown(for text: NSAttributedString, sourceMap: SourceMap) -> String {
         var result = ""
-        text.enumerateAttributes(in: NSRange(location: 0, length: text.length), options: []) { attrs, range, _ in
+        sourceMap.enumerateMarkdownRuns(of: text, in: NSRange(location: 0, length: text.length)) { attrs, range in
             let run = (text.string as NSString).substring(with: range)
                 .replacingOccurrences(of: "\u{2028}", with: " ")
             result += applyInlineFormatting(run, traits: InlineTraits(attrs: attrs))
@@ -115,6 +127,49 @@ enum MarkdownExtractor {
             }
         }
         return urls
+    }
+}
+
+extension SourceMap {
+    /// Calls `body` for each part that `enumerateRuns(of:in:textStart:using:)` reports in
+    /// `range`, after joining neighbouring parts of one node that differ only in font and
+    /// baseline offset.
+    ///
+    /// The renderer splits the text of one node into several runs when it writes the fonts that
+    /// Core Text substitutes for missing glyphs, and when it keeps a raised span's spaces on the
+    /// baseline. Copying each run on its own would repeat the span's delimiters around every
+    /// piece.
+    func enumerateMarkdownRuns(
+        of text: NSAttributedString,
+        in range: NSRange,
+        textStart: Int = 0,
+        using body: ([NSAttributedString.Key: Any], NSRange) -> Void
+    ) {
+        var pendingAttributes: [NSAttributedString.Key: Any] = [:]
+        var pendingFormatting = NSDictionary()
+        var pendingSource: Run?
+        var pendingRange = NSRange(location: range.location, length: 0)
+        enumerateRuns(of: text, in: range, textStart: textStart) { attributes, part, source, _ in
+            var formatting = attributes
+            formatting[.font] = nil
+            formatting[.baselineOffset] = nil
+            let comparable = formatting as NSDictionary
+            if pendingRange.length > 0, NSMaxRange(pendingRange) == part.location, pendingSource == source,
+               pendingFormatting.isEqual(comparable) {
+                pendingRange.length += part.length
+                return
+            }
+            if pendingRange.length > 0 {
+                body(pendingAttributes, pendingRange)
+            }
+            pendingAttributes = attributes
+            pendingFormatting = comparable
+            pendingSource = source
+            pendingRange = part
+        }
+        if pendingRange.length > 0 {
+            body(pendingAttributes, pendingRange)
+        }
     }
 }
 

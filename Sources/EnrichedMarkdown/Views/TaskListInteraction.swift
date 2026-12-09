@@ -119,23 +119,18 @@ enum TaskListInteraction {
         return result
     }
 
-    /// The marker pattern matches the React Native package's, so source
-    /// indices line up with the renderer's document-order task indices.
-    private static let taskMarkerRegex = try? NSRegularExpression(
-        pattern: "^([ \\t]*[-*+][ \\t]+)\\[[ xX]\\]",
-        options: [.anchorsMatchLines]
-    )
-
-    /// Rewrites the `index`-th task marker in the markdown source.
-    static func togglingSource(_ markdown: String, index: Int, checked: Bool) -> String {
-        guard index >= 0, let regex = taskMarkerRegex else { return markdown }
-
-        let nsMarkdown = markdown as NSString
-        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: nsMarkdown.length))
-        guard index < matches.count else { return markdown }
-
-        let match = matches[index]
-        let prefix = nsMarkdown.substring(with: match.range(at: 1))
-        return nsMarkdown.replacingCharacters(in: match.range, with: "\(prefix)[\(checked ? "x" : " ")]")
+    /// `markdown` with the checkbox of task `index` set to `checked`, or `nil` if `sourceMap`, the
+    /// map of a render of `markdown`, has no offset for that task.
+    static func settingTask(_ index: Int, checked: Bool, in markdown: String, sourceMap: SourceMap) -> String? {
+        guard sourceMap.taskMarkOffsets.indices.contains(index), let offset = sourceMap.taskMarkOffsets[index],
+              (0..<markdown.utf8.count).contains(offset)
+        else { return nil }
+        let mark = markdown.utf8.index(markdown.utf8.startIndex, offsetBy: offset)
+        guard checkStates.contains(markdown.utf8[mark]) else { return nil }
+        var result = markdown
+        result.replaceSubrange(mark..<markdown.utf8.index(after: mark), with: checked ? "x" : " ")
+        return result
     }
+
+    private static let checkStates: Set<UInt8> = [UInt8(ascii: " "), UInt8(ascii: "x"), UInt8(ascii: "X")]
 }

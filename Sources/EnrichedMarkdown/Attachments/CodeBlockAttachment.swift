@@ -171,14 +171,10 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         paragraphStyle.baseWritingDirection = .leftToRight
         paragraphStyle.lineBreakMode = .byClipping
 
-        let output = NSMutableAttributedString(string: code, attributes: [
+        return NSMutableAttributedString(string: code, attributes: [
             .font: style.font,
             .foregroundColor: style.textColor,
             .paragraphStyle: paragraphStyle
         ])
-        if let layout = style.lineLayout {
-            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: NSRange(location: 0, length: output.length), layout: layout)
-        }
-        return output
     }
 }

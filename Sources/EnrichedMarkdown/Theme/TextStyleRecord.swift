@@ -8,17 +8,15 @@ package protocol TextStyleRecord {
     var marginTop: CGFloat? { get set }
     var marginBottom: CGFloat? { get set }
     var lineHeight: CGFloat? { get set }
+    var scalesLineHeightWithFont: Bool { get set }
     /// The font that the theme gave at the default text size. It is nil if the configuration
     /// resolved at that size or the font changed after it resolved.
     var fontAtDefaultSize: DefaultSizeValue<UIFont>? { get set }
-    /// The line height that the theme's `lineHeight(_:)` gave at the default text size. It is nil
-    /// if the line height holds at the size the configuration resolved for.
-    var lineHeightAtDefaultSize: DefaultSizeValue<CGFloat>? { get set }
 }
 
 extension TextStyleRecord {
-    /// Takes the font and line height that `other` sets, with what the theme gave them at the
-    /// default text size.
+    /// Takes the font and line height that `other` sets, with the font the theme gave at the
+    /// default text size and whether the line height scales.
     mutating func mergeScaledText(from other: Self) {
         if let font = other.font {
             self.font = font
@@ -26,18 +24,13 @@ extension TextStyleRecord {
         }
         if let lineHeight = other.lineHeight {
             self.lineHeight = lineHeight
-            lineHeightAtDefaultSize = other.lineHeightAtDefaultSize
+            scalesLineHeightWithFont = other.scalesLineHeightWithFont
         }
     }
 
-    /// Keeps the font and line height of `standard`, the same style resolved at the default text
-    /// size. A line height counts as one for the default size only if the theme's
-    /// `lineHeight(_:)` gave it at both sizes.
+    /// Keeps the font of `standard`, the same style resolved at the default text size.
     mutating func recordDefaultSize(from standard: Self) {
         fontAtDefaultSize = DefaultSizeValue(standard.font)
-        if lineHeightAtDefaultSize != nil {
-            lineHeightAtDefaultSize = standard.lineHeightAtDefaultSize
-        }
     }
 
     /// Sets the font back to the one the theme gave at the default text size, if the style keeps it.

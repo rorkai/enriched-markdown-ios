@@ -118,7 +118,7 @@ final class PluginStyleTests: XCTestCase {
             options: .commonMark,
             imageRequestHeaders: [:],
             plugins: [BlockMarginsPlugin(margins: margins)]
-        )
+        ).text
     }
 
     /// `paragraphSpacingBefore` of the spacer line ahead of the block and

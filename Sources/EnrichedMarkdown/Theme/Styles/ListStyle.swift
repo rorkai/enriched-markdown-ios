@@ -7,13 +7,13 @@ public struct ListStyle: Equatable, Sendable {
     public var foregroundColor: UIColor?
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
-    /// The distance from one baseline to the next. A value from the theme's `lineHeight(_:)`
-    /// holds at the default text size, and the lines grow with their font under Dynamic Type.
-    /// If theme code sets the value here directly, or you set it on a resolved configuration, it
-    /// holds at the text size that the configuration resolved for.
-    public var lineHeight: CGFloat? {
-        didSet { lineHeightAtDefaultSize = nil }
-    }
+    /// The distance from one baseline to the next at the default text size. The renderer keeps
+    /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
+    public var lineHeight: CGFloat?
+    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
+    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
+    /// the value as it is.
+    public var scalesLineHeightWithFont = true
     public var marginLeading: CGFloat?
     public var gapWidth: CGFloat?
     public var bulletColor: UIColor?
@@ -22,7 +22,6 @@ public struct ListStyle: Equatable, Sendable {
     public var markerColor: UIColor?
 
     package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
-    package var lineHeightAtDefaultSize: DefaultSizeValue<CGFloat>?
 
     public init(
         font: UIFont? = nil,

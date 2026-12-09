@@ -16,7 +16,7 @@ struct TrailingSpacing: Hashable {
 }
 
 extension TrailingSpacing {
-    static func strip(from output: NSMutableAttributedString, codeBlockPadding: CGFloat) {
+    static func strip(from output: NSMutableAttributedString, codeBlockPadding: CGFloat, context: RenderContext) {
         let string = output.mutableString
         let lastVisible = string.rangeOfCharacter(from: ParagraphStyleHelpers.nonNewlines, options: .backwards)
         guard lastVisible.location != NSNotFound else { return }
@@ -36,7 +36,7 @@ extension TrailingSpacing {
             spacing.padding = codeBlockPadding
         }
 
-        output.deleteCharacters(in: NSRange(location: end, length: string.length - end))
+        context.deleteCharacters(of: output, from: end)
         let paragraph = string.paragraphRange(for: lastVisible)
         output.enumerateAttribute(.paragraphStyle, in: paragraph, options: []) { value, range, _ in
             guard let style = value as? NSParagraphStyle, style.paragraphSpacing != 0,

@@ -41,6 +41,11 @@ final class CodeBlockRenderer: NodeRenderer {
                 plugin.styleCodeBlock(in: styledCode, range: range, language: language, config: config)
             }
         }
+        var lineHeights = PendingLineHeights()
+        if let layout = style.lineLayout {
+            lineHeights.recordCode(layout, in: NSRange(location: 0, length: styledCode.length))
+        }
+        lineHeights.resolve(in: styledCode)
         let attributedCode = NSAttributedString(attributedString: styledCode)
         let number = context.scrollableCodeBlockCount
         let previous = number < context.previousCodeBlocks.count ? context.previousCodeBlocks[number] : nil
@@ -62,12 +67,11 @@ final class CodeBlockRenderer: NodeRenderer {
             _ = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: output.length,
-                marginTop: style.marginTop
+                marginTop: style.marginTop,
+                context: context
             )
         }
-        var attributes: [NSAttributedString.Key: Any] = [.attachment: attachment]
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: [.attachment: attachment], of: node, to: output)
         output.append(NSAttributedString(string: "\n"))
         ParagraphStyleHelpers.applyBlockSpacingAfter(to: output, marginBottom: style.marginBottom)
     }
@@ -88,7 +92,8 @@ final class CodeBlockRenderer: NodeRenderer {
         blockStart += ParagraphStyleHelpers.applyBlockSpacingBefore(
             to: output,
             at: blockStart,
-            marginTop: marginTop
+            marginTop: marginTop,
+            context: context
         )
 
         if padding > 0 {
@@ -130,7 +135,7 @@ final class CodeBlockRenderer: NodeRenderer {
         output.addAttribute(.paragraphStyle, value: baseStyle, range: contentRange)
 
         if let layout = config.themeLineHeight(of: \.codeBlock)?.layout(for: fonts) {
-            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: contentRange, layout: layout)
+            context.setCodeLineHeight(layout, in: contentRange)
         }
 
         if padding > 0 {

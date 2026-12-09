@@ -69,8 +69,7 @@ final class MathRenderer: NodeRenderer {
             panel: isBlock ? panel : nil,
             accessibilityLabel: accessibilityLabel(latex)
         )
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: attributes, of: node, to: output)
     }
 
     /// Synchronous and thread-safe, so it runs on the render queue; layouts and

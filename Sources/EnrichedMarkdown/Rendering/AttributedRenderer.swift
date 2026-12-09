@@ -34,7 +34,7 @@ final class AttributedRenderer {
 
     /// - Parameter previous: The text that the previous render of the same document made. The
     ///   render reads its code blocks and keeps no reference to it.
-    func renderRoot(_ root: MarkdownASTNode, previous: NSAttributedString? = nil) -> NSMutableAttributedString {
+    func renderRoot(_ root: MarkdownASTNode, previous: NSAttributedString? = nil) -> RenderedMarkdown {
         let context = RenderContext()
         if codeBlockLayout == .scrollable, let previous {
             context.previousCodeBlocks = CodeBlockAttachment.lines(in: previous)
@@ -58,10 +58,11 @@ final class AttributedRenderer {
         }
 
         context.clearBlockStyle()
-        TrailingSpacing.strip(from: output, codeBlockPadding: config.codeBlock.padding ?? 0)
+        TrailingSpacing.strip(from: output, codeBlockPadding: config.codeBlock.padding ?? 0, context: context)
         BaselineShiftRenderer.applyShifts(to: output, context: context, config: config)
+        context.resolveLineHeights(in: output)
         SpoilerConcealment.conceal(output, in: NSRange(location: 0, length: output.length))
         factory.applyWritingDirection(to: output)
-        return output
+        return RenderedMarkdown(text: output, sourceMap: context.sourceMap)
     }
 }

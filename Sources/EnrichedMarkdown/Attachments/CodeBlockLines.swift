@@ -28,9 +28,7 @@ final class CodeBlockLines {
     static let longLineLength = 1000
 
     /// The width of the widest line without its trailing whitespace, and the bottom of the last
-    /// line. A line keeps its baseline above the descent of the fonts that the code asks for, so
-    /// the height also covers how far a deeper font that Core Text substitutes on the last line
-    /// reaches below it.
+    /// line.
     let size: CGSize
 
     var count: Int { metrics.count }
@@ -139,13 +137,7 @@ final class CodeBlockLines {
         shapedLines = build.shapedLines
         overhang = metrics.lazy.map(\.overhang).max() ?? 0
         shapedLineCount = build.shapedLineCount
-        var bottom = tops[tops.count - 1]
-        if let last = metrics.last, last.length > 0 {
-            let range = NSRange(location: last.location, length: last.length)
-            let fonts = ShapingFonts(of: attributedCode, in: range, unsetFont: CodeBlockAttachmentStyle.defaultFont)
-            bottom += max(fonts.descent - fonts.requestedDescent, 0)
-        }
-        size = CGSize(width: metrics.lazy.map(\.width).max() ?? 0, height: bottom)
+        size = CGSize(width: metrics.lazy.map(\.width).max() ?? 0, height: tops[tops.count - 1])
     }
 
     /// Adds the measures of the lines this block shaped to their metrics, and returns the top of

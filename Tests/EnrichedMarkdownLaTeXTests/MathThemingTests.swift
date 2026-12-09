@@ -34,7 +34,7 @@ final class MathThemingTests: XCTestCase {
                 self.typesetCalls.append(TypesetCall(fontSize: fontSize, color: color))
                 return typesets ? self.stubResult() : nil
             })]
-        )
+        ).text
     }
 
     private func paragraphFontSize(in config: MarkdownStyleConfiguration) -> CGFloat {

@@ -38,7 +38,8 @@ final class ParagraphRenderer: NodeRenderer {
             let offset = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: 0,
-                marginTop: marginTop
+                marginTop: marginTop,
+                context: context
             )
             contentStart += offset
         }
@@ -63,9 +64,7 @@ final class ParagraphRenderer: NodeRenderer {
 
         let range = NSRange(location: start, length: output.length - start)
 
-        if !isBlockImage, let layout = layout(for: blockFonts) {
-            ParagraphStyleHelpers.applyLineHeight(to: output, range: range, layout: layout)
-        }
+        let layout = isBlockImage ? nil : layout(for: blockFonts)
 
         if let alignment = paragraphStyle.textAlignment {
             ParagraphStyleHelpers.applyTextAlignment(to: output, range: range, alignment: alignment)
@@ -76,7 +75,8 @@ final class ParagraphRenderer: NodeRenderer {
             spacingStart += ParagraphStyleHelpers.applyParagraphSpacingBefore(
                 to: output,
                 range: range,
-                marginTop: marginTop
+                marginTop: marginTop,
+                context: context
             )
         }
 
@@ -86,6 +86,10 @@ final class ParagraphRenderer: NodeRenderer {
                 at: spacingStart,
                 marginBottom: marginBottom
             )
+        }
+
+        if let layout {
+            context.setLineHeight(layout, ofParagraphsIn: NSRange(location: spacingStart, length: range.length), of: output)
         }
     }
 

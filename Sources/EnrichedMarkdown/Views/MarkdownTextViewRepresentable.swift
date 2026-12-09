@@ -49,7 +49,11 @@ struct MarkdownTextViewRepresentable: UIViewRepresentable {
         textView.accessibilityLabels = accessibilityLabels
         textView.isBottomMarginEnabled = isBottomMarginEnabled
         textView.fadesInAppendedText = fadesInAppendedText
-        textView.setMarkdownAttributedText(attributedText, markdown: source?.markdown)
+        textView.setMarkdownAttributedText(
+            attributedText,
+            markdown: source?.markdown,
+            sourceMap: source?.sourceMap ?? SourceMap()
+        )
     }
 
     static func dismantleUIView(_ uiView: MarkdownTextView, coordinator: Coordinator) {
