@@ -176,6 +176,20 @@ final class AppendedTextFadeTests: XCTestCase {
         }
     }
 
+    func testATableAfterRemovedReferenceDefinitionsFadesIn() {
+        let previous = "intro\n\n[r]: /url"
+        let next = previous + "\n---\n|---|"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testATableAfterATaskCheckboxFadesIn() {
+        let previous = "intro\n\n- [x] "
+        let next = previous + "| new |\n  |---|"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}").location)
+    }
+
     func testARuleAfterASetextHeadingFadesIn() {
         let previous = "Title\r\n---"
         let next = previous + "\r\n\r\n***"

@@ -468,19 +468,6 @@ typedef struct MD_PARSER {
   /* Reserved. Set to NULL.
      */
   void (*syntax)(void);
-
-  /* Optional (may be NULL). If set, it is called right before enter_block()
-     * of every paragraph, heading, thematic break, code block, HTML block,
-     * table, block quote, admonition, list and list item, and right before
-     * enter_span() of every image, with the offset in the input where the
-     * block or the image opens.
-     *
-     * A list item, a block quote or an admonition opens at its mark, a list
-     * at its first item's mark, an image at its '!', and any other block at
-     * the first character of its first line after container marks and
-     * indentation.
-     */
-  void (*opener)(MD_OFFSET /*offset*/, void * /*userdata*/);
 } MD_PARSER;
 
 /* For backward compatibility. Do not use in new code.
@@ -497,6 +484,18 @@ typedef MD_PARSER MD_RENDERER;
  * returning non-zero, the return value of the callback is returned.
  */
 int md_parse(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser, void *userdata);
+
+/* Same as md_parse(), and also calls opener() right before enter_block() of
+ * every MD_BLOCK_HR, MD_BLOCK_CODE and MD_BLOCK_TABLE, and right before
+ * enter_span() of every MD_SPAN_IMG, with the offset in the input where the
+ * block or the image opens. A thematic break opens at its first mark, a table
+ * at the first byte of its header row, a fenced code block at its opening
+ * fence, an indented code block at the first byte of its first line of code,
+ * and an image at its '!'. No other block or span gets the call. The opener
+ * may be NULL. Upstream md4c does not have this function.
+ */
+int md_parse_with_openers(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser,
+                          void (*opener)(MD_OFFSET offset, void *userdata), void *userdata);
 
 #ifdef __cplusplus
 } /* extern "C" { */

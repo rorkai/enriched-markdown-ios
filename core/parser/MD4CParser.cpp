@@ -924,11 +924,12 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
       0, // abi_version
       flags,   &Impl::enterBlock, &Impl::leaveBlock, &Impl::enterSpan, &Impl::leaveSpan, &Impl::text,
       nullptr, // debug_log
-      nullptr, // syntax
-      md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr};
+      nullptr  // syntax
+  };
 
   // Parse the markdown
-  int result = md_parse(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser, impl_.get());
+  int result = md_parse_with_openers(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser,
+                                     md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr, impl_.get());
 
   if (result != 0) {
     // Parsing failed, return empty document

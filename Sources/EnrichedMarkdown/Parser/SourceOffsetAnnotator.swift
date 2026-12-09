@@ -4,8 +4,7 @@ import Foundation
 /// into the original source. A text node takes its range from the source spans the parser
 /// records. Text without spans, such as text promoted from an HTML block, is found by one forward
 /// scan, because text nodes carry source bytes in document order. Containers aggregate their
-/// descendants' ranges. With source spans, a table, a code block and a thematic break start where
-/// the parser reports that they open, and so does an image without alt text.
+/// descendants' ranges.
 ///
 /// Ranges cover the source bytes that produce a node's literal text; syntax
 /// markers sit outside them, except that a backslash escape or entity
@@ -42,14 +41,18 @@ package enum SourceOffsetAnnotator {
     }
 
     /// Adds the node's range to a run's attributes under
-    /// `MarkdownAttribute.sourceRange`, when annotated, and a text node's spans under
-    /// `MarkdownAttribute.sourceSpans`.
+    /// `MarkdownAttribute.sourceRange`, when annotated. A text node's spans go under
+    /// `MarkdownAttribute.sourceSpans`, and the offset where the parser reports that an image, a
+    /// table, a thematic break or a code block opens goes under `MarkdownAttribute.sourceOpener`.
     package static func tagSourceRange(in attributes: inout [NSAttributedString.Key: Any], of node: MarkdownASTNode) {
         if let value = sourceRangeValue(of: node) {
             attributes[MarkdownAttribute.sourceRange] = value
         }
-        if node.type == .text, !node.sourceSpans.isEmpty {
+        guard let first = node.sourceSpans.first else { return }
+        if node.type == .text {
             attributes[MarkdownAttribute.sourceSpans] = MarkdownSourceSpans(node.sourceSpans)
+        } else {
+            attributes[MarkdownAttribute.sourceOpener] = first.sourceStart
         }
     }
 
@@ -126,20 +129,6 @@ package enum SourceOffsetAnnotator {
                 lineStart = lineEnd + 1
             }
             return nil
-        }
-
-        /// The thematic break that opens at `opener`, up to the end of its line and before a
-        /// carriage return there.
-        mutating func thematicBreak(openingAt opener: Int) -> (start: Int, end: Int) {
-            var end = min(opener, source.count)
-            while end < source.count, source[end] != UInt8(ascii: "\n") {
-                end += 1
-            }
-            if end > opener, source[end - 1] == UInt8(ascii: "\r") {
-                end -= 1
-            }
-            cursor = max(cursor, end)
-            return (opener, end)
         }
 
         /// Matches `needle` at `index`, letting a source backslash escape
@@ -284,25 +273,29 @@ package enum SourceOffsetAnnotator {
             return annotateText(node, scanner: &scanner)
         }
         if node.type == .thematicBreak {
-            let range = opener(of: node).map { scanner.thematicBreak(openingAt: $0) } ?? scanner.matchThematicBreak()
-            guard let range else { return (node, nil) }
+            guard let range = scanner.matchThematicBreak() else { return (node, nil) }
             return (annotated(node, children: node.children, range: range), range)
         }
 
         var children: [MarkdownASTNode] = []
         children.reserveCapacity(node.children.count)
-        var range: (start: Int, end: Int)?
+        var start: Int?
+        var end: Int?
         for child in node.children {
             let result = annotateNode(child, scanner: &scanner)
             children.append(result.node)
-            guard let childRange = result.range else { continue }
+            guard let range = result.range else { continue }
             // The scanner only moves forward, so child ranges are ordered.
-            range = (range?.start ?? childRange.start, childRange.end)
+            if start == nil {
+                start = range.start
+            }
+            end = range.end
         }
-        if let opener = opener(of: node), node.type != .image || range == nil {
-            range = (opener, max(opener, range?.end ?? opener))
+
+        guard let start, let end else {
+            return (annotated(node, children: children, range: nil), nil)
         }
-        return (annotated(node, children: children, range: range), range)
+        return (annotated(node, children: children, range: (start, end)), (start, end))
     }
 
     private static func annotateText(
@@ -316,13 +309,6 @@ package enum SourceOffsetAnnotator {
         }
         guard let range = scanner.match(node.content) else { return (node, nil) }
         return (annotated(node, children: node.children, range: range), range)
-    }
-
-    /// Where the parser reports that a table, a code block, a thematic break or an image opens.
-    /// A table or a code block starts there whatever text it holds, so its position stays the
-    /// same while its cells or lines arrive. An image starts there only if it has no alt text.
-    private static func opener(of node: MarkdownASTNode) -> Int? {
-        node.type == .text ? nil : node.sourceSpans.first?.sourceStart
     }
 
     private static func annotated(

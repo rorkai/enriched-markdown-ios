@@ -65,6 +65,10 @@ enum MarkdownAttribute {
     /// Where in the source each character of a run came from, as ``MarkdownSourceSpans``. Only
     /// runs that a text node produced have it.
     static let sourceSpans = NSAttributedString.Key("EnrichedMarkdownSourceSpans")
+    /// The UTF-8 offset in the source where the image, table, thematic break or code block of an
+    /// attachment opens, as an `Int`. Only parses with source spans record it, and only the fade
+    /// of appended text reads it, so copying never depends on it.
+    static let sourceOpener = NSAttributedString.Key("EnrichedMarkdownSourceOpener")
     static let trailingSpacing = NSAttributedString.Key("EnrichedMarkdownTrailingSpacing")
 }
 

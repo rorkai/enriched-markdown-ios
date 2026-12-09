@@ -58,11 +58,13 @@ final class MarkdownSourceSpans: NSObject {
 }
 
 extension NSAttributedString {
-    /// The index of the first character in `range` that has a source range, if any does.
-    func firstCharacterWithSourceRange(in range: NSRange) -> Int? {
+    /// The index of the first character in `range` that has a source range or a source opener, if
+    /// any does.
+    func firstCharacterWithSourcePosition(in range: NSRange) -> Int? {
         var result: Int?
-        enumerateAttribute(MarkdownAttribute.sourceRange, in: range) { value, run, stop in
-            guard value != nil else { return }
+        enumerateAttributes(in: range) { attributes, run, stop in
+            guard attributes[MarkdownAttribute.sourceRange] != nil || attributes[MarkdownAttribute.sourceOpener] != nil
+            else { return }
             result = run.location
             stop.pointee = true
         }
@@ -70,15 +72,24 @@ extension NSAttributedString {
     }
 
     /// The index after the last character that markdown bytes before `sourceStart` produced,
-    /// read from the source ranges and spans the renderer tags runs with. Characters without a
-    /// source range, such as paragraph breaks, count as later ones. An attachment belongs to the
-    /// byte where its source starts. If a run without source spans has bytes on both sides of
+    /// read from the source ranges, spans and openers the renderer tags runs with. Characters
+    /// without a source range, such as paragraph breaks, count as later ones. An attachment with a
+    /// source opener belongs to the byte where it opens, and one without belongs to the byte where
+    /// its source range starts. If a run without source spans has bytes on both sides of
     /// `sourceStart`, all of it counts as later text.
     func end(ofTextBefore sourceStart: Int) -> Int {
         var result = 0
         let whole = NSRange(location: 0, length: length)
         enumerateAttribute(MarkdownAttribute.sourceRange, in: whole, options: .reverse) { value, run, stop in
-            guard let bytes = (value as? NSValue)?.rangeValue, bytes.location < sourceStart else { return }
+            let openers = attachmentOpeners(in: run, before: sourceStart)
+            if let end = openers.end {
+                result = end
+                stop.pointee = true
+                return
+            }
+            guard !openers.found, let bytes = (value as? NSValue)?.rangeValue, bytes.location < sourceStart else {
+                return
+            }
             stop.pointee = true
             guard NSMaxRange(bytes) > sourceStart, attribute(.attachment, at: run.location, effectiveRange: nil) == nil
             else {
@@ -94,5 +105,21 @@ extension NSAttributedString {
             result = run.location + spans.firstCharacter(producedAtOrAfter: sourceStart, in: run, of: string as NSString)
         }
         return result
+    }
+
+    /// Whether `run` has a character with a source opener, and the index after the last one that
+    /// opens before `sourceStart`.
+    private func attachmentOpeners(in run: NSRange, before sourceStart: Int) -> (found: Bool, end: Int?) {
+        var found = false
+        var end: Int?
+        enumerateAttribute(MarkdownAttribute.sourceOpener, in: run, options: .reverse) { value, part, stop in
+            guard let opener = value as? Int else { return }
+            found = true
+            if opener < sourceStart {
+                end = NSMaxRange(part)
+                stop.pointee = true
+            }
+        }
+        return (found, end)
     }
 }

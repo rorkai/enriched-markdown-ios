@@ -5,6 +5,13 @@ import XCTest
 final class MarkdownSourceSlicerTests: XCTestCase {
     private var config: MarkdownStyleConfiguration!
 
+    /// The options that the view parses with while it fades appended text.
+    private static let fadeOptions: MarkdownParsingOptions = {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        return options
+    }()
+
     override func setUp() {
         super.setUp()
         config = MarkdownStyleConfiguration.baseline()
@@ -33,9 +40,7 @@ final class MarkdownSourceSlicerTests: XCTestCase {
     // MARK: - Verbatim slices
 
     func testALeadingEscapeStaysInTheCopy() {
-        var fadeOptions = MarkdownParsingOptions.commonMark
-        fadeOptions.sourceSpans = true
-        for options in [MarkdownParsingOptions.commonMark, fadeOptions] {
+        for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
             XCTAssertEqual(
                 copyMarkdown(selecting: "# heading", in: "intro\n\n\\# heading\n\nend", options: options),
                 "\\# heading"
@@ -274,6 +279,31 @@ final class MarkdownSourceSlicerTests: XCTestCase {
         )
 
         XCTAssertEqual(markdown, "before\n\n| A |\n|:----|\n| x |")
+    }
+
+    func testTheSecondOfTwoAdjacentCodeBlocksCopiesOnlyItsOwnFences() {
+        let source = "~~~\nA\n~~~\n~~~\nB\n~~~"
+        for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
+            let rendered = MarkdownRenderer.render(source, config: config, options: options, codeBlockLayout: .scrollable)
+            let second = (rendered.string as NSString).range(of: "\u{FFFC}", options: .backwards)
+            XCTAssertEqual(
+                MarkdownExtractor.markdown(for: second, in: rendered, sourceMarkdown: source, options: options),
+                "~~~\nB\n~~~"
+            )
+        }
+    }
+
+    /// The rule has no source range with lone carriage returns, so its copy is rebuilt.
+    func testARuleBetweenLoneCarriageReturnsCopiesOnlyTheRule() {
+        let source = "intro\r\r***\r\r[r]: /example"
+        for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
+            let rendered = MarkdownRenderer.render(source, config: config, options: options)
+            let rule = (rendered.string as NSString).range(of: "\u{FFFC}")
+            XCTAssertEqual(
+                MarkdownExtractor.markdown(for: rule, in: rendered, sourceMarkdown: source, options: options),
+                "---\n"
+            )
+        }
     }
 
     func testThematicBreakSelectionSlicesVerbatim() {
