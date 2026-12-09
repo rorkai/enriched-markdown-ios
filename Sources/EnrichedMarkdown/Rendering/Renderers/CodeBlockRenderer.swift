@@ -34,13 +34,14 @@ final class CodeBlockRenderer: NodeRenderer {
             code.removeLast()
         }
         let language = node.attribute("language").flatMap { $0.isEmpty ? nil : $0 }
-        let attributedCode = CodeBlockAttachment.attributedCode(code, style: style)
+        let styledCode = CodeBlockAttachment.attributedCode(code, style: style)
         if let language {
-            let range = NSRange(location: 0, length: attributedCode.length)
+            let range = NSRange(location: 0, length: styledCode.length)
             for plugin in plugins {
-                plugin.styleCodeBlock(in: attributedCode, range: range, language: language, config: config)
+                plugin.styleCodeBlock(in: styledCode, range: range, language: language, config: config)
             }
         }
+        let attributedCode = NSAttributedString(attributedString: styledCode)
         let lines = CodeBlockLines(attributedCode: attributedCode)
         let layout = CodeBlockAttachmentLayout.compute(codeSize: lines.size, style: style)
         let attachment = CodeBlockAttachment(

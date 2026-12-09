@@ -45,35 +45,90 @@ final class CodeBlockLinesTests: XCTestCase {
         XCTAssertLessThan(long / short, 10, "short \(short), long \(long)")
     }
 
-    /// Releasing a block used to visit every line in the cache, so releasing
-    /// ten times as many blocks took a hundred times as long.
-    func testReleasingTenTimesTheBlocksTakesAboutTenTimesAsLong() {
-        let line = CTLineCreateWithAttributedString(code("x"))
-        func release(blockCount: Int) -> Double {
-            fastest {
-                let cache = CodeBlockLineCache(budget: 64 << 20)
-                let owners = (0..<blockCount).map { _ in cache.makeOwner() }
-                for owner in owners {
-                    cache.insert(line, for: CodeBlockLineCache.Key(owner: owner, line: 0, piece: 0))
-                }
-                for owner in owners {
-                    cache.removeAll(owner: owner)
+    /// Looking for a place to cut a long line inside one grapheme cluster
+    /// found the cluster's end again for every candidate, so four times the
+    /// accents took sixteen times as long.
+    func testALongClusterOfAccentsTakesTimeInProportionToItsLength() {
+        func build(accents: Int) -> Double {
+            let text = code("a" + String(repeating: "\u{0301}", count: accents))
+            return fastest { _ = CodeBlockLines(attributedCode: text) }
+        }
+        let short = build(accents: 4000)
+        let long = build(accents: 16000)
+        XCTAssertLessThan(long / short, 8, "short \(short), long \(long)")
+    }
+
+    /// A tab late in a long line used to keep the line from being cut, so
+    /// every tile shaped all 52,000 characters again.
+    func testATileOfALongLineWithALateTabTakesAboutAsLongAsWithout() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 390, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        func firstTile(ending end: String) -> Double {
+            let text = NSMutableAttributedString(attributedString: code(String(repeating: "abcd", count: 13000) + end))
+            for location in stride(from: 0, to: 52000, by: 8) {
+                text.addAttribute(.foregroundColor, value: UIColor.systemRed, range: NSRange(location: location, length: 4))
+            }
+            let lines = CodeBlockLines(attributedCode: text)
+            let tile = CGRect(x: 0, y: 0, width: 390, height: 40)
+            let painted = lines.paintedArea(from: tile.minY, to: tile.maxY)
+            return fastest {
+                for _ in 0..<10 {
+                    lines.draw(painted.lines, in: context, rect: tile, traitCollection: .current)
                 }
             }
         }
-        let few = release(blockCount: 400)
-        let many = release(blockCount: 4000)
-        XCTAssertLessThan(many / few, 30, "few \(few), many \(many)")
+        let withoutTab = firstTile(ending: "z")
+        let withTab = firstTile(ending: "\tz")
+        XCTAssertLessThan(withTab / withoutTab, 5, "without \(withoutTab), with \(withTab)")
     }
 
-    func testALineLargerThanTheBudgetIsNotKept() {
-        let cache = CodeBlockLineCache(budget: 4096)
-        let line = CTLineCreateWithAttributedString(code(String(repeating: "x", count: 100)))
-        XCTAssertGreaterThan(CodeBlockLineCache.cost(of: line), cache.budget)
-        let key = CodeBlockLineCache.Key(owner: cache.makeOwner(), line: 0, piece: 0)
-        cache.insert(line, for: key)
-        XCTAssertNil(cache.line(for: key))
-        XCTAssertEqual(cache.cost, 0)
+    /// A paragraph with right-to-left text whose lines shape differently on
+    /// their own used to keep its typesetter, which held 2.4 MiB for 4,000
+    /// lines that alternate an alef and a parenthesis.
+    func testLinesThatAlternateHebrewAndParenthesesKeepLittleMemory() throws {
+        let style = NSMutableParagraphStyle()
+        style.baseWritingDirection = .leftToRight
+        let lines = (0..<4000).map { $0.isMultiple(of: 2) ? "\u{05D0}" : "(" }
+        func text(block: Int) -> NSAttributedString {
+            let paragraphs = (0..<8).map { (["\(block * 8 + $0)"] + lines).joined(separator: "\u{2028}") }
+            return NSAttributedString(string: paragraphs.joined(separator: "\n"), attributes: [.font: menlo, .paragraphStyle: style])
+        }
+        let texts = (0..<3).map(text(block:))
+        var blocks: [CodeBlockLines] = []
+        let before = heapInUse()
+        for text in texts {
+            autoreleasepool { blocks.append(CodeBlockLines(attributedCode: text)) }
+        }
+        let perBlock = Double(heapInUse() - before) / 3 / 1_048_576
+        XCTAssertEqual(blocks.count, 3)
+        XCTAssertLessThan(perBlock, 8, "\(perBlock) MiB a block")
+    }
+
+    /// A tile that moves keeps most of its lines, so it reuses the lines its
+    /// last draw shaped and keeps none that it no longer draws.
+    func testATileThatMovesReusesTheLinesItKeepsAndDropsTheRest() throws {
+        let lines = CodeBlockLines(attributedCode: code((0..<20).map { "let line\($0) = \($0)" }.joined(separator: "\n")))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 400, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let rect = CGRect(x: 0, y: 0, width: 400, height: 400)
+        var shaped = CodeBlockLines.ShapedLines()
+        lines.draw(Array(0..<10), in: context, rect: rect, traitCollection: .current, reusing: &shaped)
+        let first = shaped
+        lines.draw(Array(5..<15), in: context, rect: rect, traitCollection: .current, reusing: &shaped)
+        XCTAssertEqual(Set(shaped.keys), Set(5..<15))
+        for index in 5..<10 {
+            XCTAssertTrue(shaped[index] === first[index], "line \(index)")
+        }
+    }
+
+    private func heapInUse() -> Int {
+        var statistics = malloc_statistics_t()
+        malloc_zone_statistics(nil, &statistics)
+        return statistics.size_in_use
     }
 
     /// A trailing space used to measure the ink of every glyph of its line.

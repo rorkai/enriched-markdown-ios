@@ -343,6 +343,7 @@ final class CodeBlockContentView: UIView {
     let lines: CodeBlockLines
     /// The lines that paint inside the view, as the tile last found them.
     var paintedLines: [Int] = []
+    private var shapedLines = CodeBlockLines.ShapedLines()
 
     init(lines: CodeBlockLines) {
         self.lines = lines
@@ -358,6 +359,6 @@ final class CodeBlockContentView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        lines.draw(paintedLines, in: context, rect: rect, traitCollection: traitCollection)
+        lines.draw(paintedLines, in: context, rect: rect, traitCollection: traitCollection, reusing: &shapedLines)
     }
 }
