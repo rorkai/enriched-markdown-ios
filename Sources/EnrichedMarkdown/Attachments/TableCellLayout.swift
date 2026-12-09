@@ -1,61 +1,50 @@
 import UIKit
 
-/// One table cell's text, laid out once at its column's width. The table measures, draws, finds
-/// tapped links and masks fading text with this layout, so all four agree on where each glyph is.
+/// One table cell's text, laid out once at its column's width with TextKit 2. The table draws the
+/// cell with string drawing, and finds tapped links and masks fading text with this layout.
+///
+/// TextKit 2 places lines and attachments where string drawing does, except that string drawing
+/// aligns a paragraph with natural alignment to the left even when it runs right to left. The
+/// layout aligns such a paragraph to the left too, so that it finds each glyph where the table
+/// draws it.
+@MainActor
 final class TableCellLayout {
-    private struct Line {
-        let rect: CGRect
-        let usedRect: CGRect
-        let characters: NSRange
-        /// How far below the line's top its baseline is.
-        let baseline: CGFloat
-    }
-
-    private let storage: NSTextStorage
-    private let layoutManager = NSLayoutManager()
-    private let container = NSTextContainer(size: .zero)
-    private var cachedLines: [Line]?
+    private let contentStorage = NSTextContentStorage()
+    private let layoutManager = NSTextLayoutManager()
+    private let text: NSAttributedString
     private var cachedInk: (top: CGFloat, bottom: CGFloat)??
 
-    init(text: NSAttributedString) {
-        storage = NSTextStorage(attributedString: text)
+    init(text: NSAttributedString, width: CGFloat) {
+        self.text = text
+        let container = NSTextContainer(size: CGSize(width: width, height: 0))
         container.lineFragmentPadding = 0
-        layoutManager.addTextContainer(container)
-        storage.addLayoutManager(layoutManager)
-    }
-
-    /// Lays the text out `width` points wide, and returns the width of its widest line and the
-    /// height of its lines. Empty text takes no room.
-    @discardableResult
-    func layOut(width: CGFloat) -> CGSize {
-        if container.size.width != width {
-            container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
-            cachedLines = nil
-            cachedInk = nil
-        }
-        let used = lines.reduce(CGRect.null) { $0.union($1.usedRect) }
-        return used.isNull ? .zero : CGSize(width: used.width, height: used.maxY)
-    }
-
-    /// Draws the text with its top left corner at `origin` in the current graphics context.
-    func draw(at origin: CGPoint) {
-        let glyphs = layoutManager.glyphRange(for: container)
-        guard glyphs.length > 0 else { return }
-        layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
-        layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
+        layoutManager.textContainer = container
+        contentStorage.addTextLayoutManager(layoutManager)
+        contentStorage.attributedString = Self.aligningNaturalParagraphsLeft(text)
+        layoutManager.ensureLayout(for: layoutManager.documentRange)
     }
 
     /// The link of the character whose glyph is drawn within 4 points of `point`, if there is one.
     /// The point is relative to the top left corner of the text.
     func link(near point: CGPoint) -> URL? {
-        guard layoutManager.numberOfGlyphs > 0 else { return nil }
-        let glyph = layoutManager.glyphIndex(for: point, in: container)
-        guard glyph < layoutManager.numberOfGlyphs else { return nil }
-        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        guard rect.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
-        let index = layoutManager.characterIndexForGlyph(at: glyph)
-        guard index < storage.length else { return nil }
-        let value = storage.attribute(.link, at: index, effectiveRange: nil)
+        guard let fragment = layoutManager.textLayoutFragment(for: point) else { return nil }
+        let paragraph = contentStorage.offset(from: contentStorage.documentRange.location, to: fragment.rangeInElement.location)
+        let frame = fragment.layoutFragmentFrame
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        let lines = fragment.textLineFragments
+        guard let line = lines.first(where: { local.y < $0.typographicBounds.maxY }) ?? lines.last else { return nil }
+        let caret = line.characterIndex(for: CGPoint(
+            x: local.x - line.typographicBounds.minX,
+            y: local.y - line.typographicBounds.minY
+        ))
+        let glyphs = [caret - 1, caret]
+            .filter { NSLocationInRange($0, line.characterRange) }
+            .compactMap { index in rect(of: paragraph + index).map { (index: paragraph + index, rect: $0) } }
+        guard let nearest = glyphs.min(by: { distance(from: point, to: $0.rect) < distance(from: point, to: $1.rect) }),
+              nearest.rect.insetBy(dx: -4, dy: -4).contains(point),
+              nearest.index < text.length
+        else { return nil }
+        let value = text.attribute(.link, at: nearest.index, effectiveRange: nil)
         if let url = value as? URL { return url }
         if let string = value as? String { return URL(string: string) }
         return nil
@@ -66,101 +55,60 @@ final class TableCellLayout {
     var inkExtent: (top: CGFloat, bottom: CGFloat)? {
         if let cachedInk { return cachedInk }
         var extent: (top: CGFloat, bottom: CGFloat)?
-        for line in lines {
-            let ink = ShapedText.inkOverhang(of: substring(of: line), baseline: line.baseline, height: line.rect.height)
-            guard ink.top.isFinite, ink.bottom.isFinite else { continue }
-            let top = line.rect.minY - ink.top
-            let bottom = line.rect.maxY + ink.bottom
-            extent = (min(extent?.top ?? top, top), max(extent?.bottom ?? bottom, bottom))
+        layoutManager.enumerateTextLayoutFragments(from: layoutManager.documentRange.location, options: .ensuresLayout) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            for line in fragment.textLineFragments {
+                let ink = ShapedText.inkOverhang(
+                    of: line.attributedString.attributedSubstring(from: line.characterRange),
+                    baseline: line.glyphOrigin.y,
+                    height: line.typographicBounds.height
+                )
+                guard ink.top.isFinite, ink.bottom.isFinite else { continue }
+                let top = frame.minY + line.typographicBounds.minY - ink.top
+                let bottom = frame.minY + line.typographicBounds.maxY + ink.bottom
+                extent = (min(extent?.top ?? top, top), max(extent?.bottom ?? bottom, bottom))
+            }
+            return true
         }
         cachedInk = .some(extent)
         return extent
     }
 
-    /// Where the text from `offset` on is drawn, relative to the top left corner of the text. The
-    /// area is the rest of the offset's line, widened to `left` or `right` where it reaches the
-    /// line's end, and everything below that line down to `bottom`. Returns nil if glyphs on each
-    /// side of an edge between shown and new text reach across it, because no mask can then hide
-    /// only the new ones.
-    ///
-    /// An offset inside a composed character, such as a skin tone after a thumbs-up, or inside a
-    /// shaped glyph, such as Arabic lām-alif, moves past it, so that character keeps the opacity
-    /// it had.
+    /// Where the text from `offset` on is drawn, relative to the top left corner of the text, as
+    /// the fade of appended text covers it in a text view. Lines run from `left` to `right`, and
+    /// the area ends at `bottom`. Returns nil if glyphs on each side of an edge between shown and
+    /// new text reach across it, because no mask can then hide only the new ones.
     func area(from offset: Int, left: CGFloat, right: CGFloat, bottom: CGFloat) -> [CGRect]? {
-        let text = storage.string as NSString
-        var start = offset
-        if start < text.length {
-            let character = text.rangeOfComposedCharacterSequence(at: start)
-            if character.location < start { start = NSMaxRange(character) }
-        }
-        let lines = lines
-        guard var index = lines.firstIndex(where: { NSMaxRange($0.characters) > start }) else { return [] }
-        while index < lines.count {
-            let line = lines[index]
-            let local = max(start, line.characters.location) - line.characters.location
-            let shaped = ShapedText.glyphStart(atOrAfter: local, in: substring(of: line))
-            if shaped < line.characters.length {
-                start = line.characters.location + shaped
-                break
-            }
-            index += 1
-        }
-        guard index < lines.count else { return [] }
-        let line = lines[index]
-        var edges: [(above: Int?, below: Int)] = [(index > 0 ? index - 1 : nil, index)]
-        var rects: [CGRect] = []
-        var top = line.rect.minY
-        if start > line.characters.location {
-            let characters = NSRange(location: start, length: NSMaxRange(line.characters) - start)
-            let glyphs = layoutManager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
-            layoutManager.enumerateEnclosingRects(
-                forGlyphRange: glyphs,
-                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                in: container
-            ) { enclosing, _ in
-                let minX = enclosing.minX <= line.usedRect.minX + 0.5 ? left : enclosing.minX
-                let maxX = enclosing.maxX >= line.usedRect.maxX - 0.5 ? right : enclosing.maxX
-                rects.append(CGRect(x: minX, y: line.rect.minY, width: maxX - minX, height: line.rect.height))
-            }
-            top = line.rect.maxY
-            if index + 1 < lines.count {
-                edges.append((index, index + 1))
-            }
-        }
-        guard inkStaysApart(across: edges, in: lines) else { return nil }
-        if top < bottom {
-            rects.append(CGRect(x: left, y: top, width: right - left, height: bottom - top))
-        }
-        return rects
+        guard offset < text.length else { return [] }
+        let canvas = CGRect(x: left, y: 0, width: right - left, height: bottom)
+        return AppendedTextFade.area(from: offset, in: layoutManager, within: canvas)
     }
 
-    private var lines: [Line] {
-        if let cachedLines { return cachedLines }
-        var lines: [Line] = []
-        let glyphs = layoutManager.glyphRange(for: container)
-        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { [layoutManager] rect, usedRect, _, lineGlyphs, _ in
-            lines.append(Line(
-                rect: rect,
-                usedRect: usedRect,
-                characters: layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil),
-                baseline: layoutManager.location(forGlyphAt: lineGlyphs.location).y
-            ))
+    private func rect(of index: Int) -> CGRect? {
+        guard let start = contentStorage.location(contentStorage.documentRange.location, offsetBy: index),
+              let end = contentStorage.location(start, offsetBy: 1),
+              let range = NSTextRange(location: start, end: end)
+        else { return nil }
+        var union = CGRect.null
+        layoutManager.enumerateTextSegments(in: range, type: .standard, options: .rangeNotRequired) { _, segment, _, _ in
+            union = union.union(segment)
+            return true
         }
-        cachedLines = lines
-        return lines
+        return union.isNull ? nil : union
     }
 
-    private func substring(of line: Line) -> NSAttributedString {
-        storage.attributedSubstring(from: line.characters)
+    private func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+        hypot(max(rect.minX - point.x, 0, point.x - rect.maxX), max(rect.minY - point.y, 0, point.y - rect.maxY))
     }
 
-    /// Whether the glyphs on each side of each edge between two lines stay on their own side.
-    private func inkStaysApart(across edges: [(above: Int?, below: Int)], in lines: [Line]) -> Bool {
-        func overhang(of line: Line) -> (top: CGFloat, bottom: CGFloat) {
-            ShapedText.inkOverhang(of: substring(of: line), baseline: line.baseline, height: line.rect.height)
+    private static func aligningNaturalParagraphsLeft(_ text: NSAttributedString) -> NSAttributedString {
+        let aligned = NSMutableAttributedString(attributedString: text)
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            let style = value as? NSParagraphStyle ?? .default
+            guard style.alignment == .natural, let left = style.mutableCopy() as? NSMutableParagraphStyle else { return }
+            left.alignment = .left
+            aligned.addAttribute(.paragraphStyle, value: left, range: range)
         }
-        return edges.allSatisfy { edge in
-            (edge.above.map { overhang(of: lines[$0]).bottom <= 0 } ?? true) && overhang(of: lines[edge.below]).top <= 0
-        }
+        return aligned
     }
 }

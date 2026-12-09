@@ -200,6 +200,11 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertEqual(tablePositions(table, table + "\n\nAfter"), [nil])
     }
 
+    func testProseAfterATableThatEndsInARowOfOnePipeLeavesTheTableShown() {
+        let table = "| A | B |\n|---|---|\n| x | y |\n|"
+        XCTAssertEqual(tablePositions(table, table + "\n\nAfter"), [nil])
+    }
+
     func testAnImageFadesFromItsOwnOpeningMark() {
         for previous in ["| old |\n|-|\n| old | ![ignored](x) |", "``` ![\n```"] {
             let next = previous + "\n\n![](good.png)"
@@ -1032,7 +1037,12 @@ final class AppendedTextFadeTests: XCTestCase {
             sourceMap: cell.sourceMap,
             sourceStart: cell.sourceStart
         )
-        let model = TableModel(rows: rows, columnCount: table.model.columnCount, columnAlignments: table.model.columnAlignments)
+        let model = TableModel(
+            rows: rows,
+            rowStarts: table.model.rowStarts,
+            columnCount: table.model.columnCount,
+            columnAlignments: table.model.columnAlignments
+        )
         let text = NSMutableAttributedString(attributedString: reference.attributedText)
         let location = (text.string as NSString).range(of: "\u{FFFC}").location
         text.addAttribute(.attachment, value: TableAttachment(model: model, style: table.style), range: NSRange(location: location, length: 1))

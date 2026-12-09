@@ -18,6 +18,10 @@ struct TableCellModel: Equatable {
 
 struct TableModel: Equatable {
     let rows: [[TableCellModel]]
+    /// Where each row opens in the document's markdown, as a UTF-8 offset. Each entry is nil
+    /// unless the parse recorded source spans. If md4c added some or all of a row's cells, the
+    /// row still has its offset.
+    let rowStarts: [Int?]
     let columnCount: Int
     /// Raw `align` attribute per column ("left"/"center"/"right"/nil),
     /// taken from the header row; used to rebuild markdown separators.
@@ -105,20 +109,20 @@ struct TableAttachmentLayout: Equatable {
     let totalWidth: CGFloat
     let totalHeight: CGFloat
 
-    /// Measures each cell with its layout, and leaves each layout at its column's width.
-    static func compute(
-        cellLayouts: [[TableCellLayout]],
-        columnCount: Int,
-        style: TableAttachmentStyle
-    ) -> TableAttachmentLayout {
+    static func compute(model: TableModel, style: TableAttachmentStyle) -> TableAttachmentLayout {
         let horizontalPadding = style.cellPaddingHorizontal * 2
         let verticalPadding = style.cellPaddingVertical * 2
-        var columnWidths = [CGFloat](repeating: 0, count: columnCount)
+        var columnWidths = [CGFloat](repeating: 0, count: model.columnCount)
 
-        for row in cellLayouts {
+        for row in model.rows {
             for (column, cell) in row.enumerated() {
+                let bounding = cell.attributedText.boundingRect(
+                    with: CGSize(width: Self.maxColumnWidth, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    context: nil
+                )
                 let width = min(
-                    max(ceil(cell.layOut(width: Self.maxColumnWidth).width) + horizontalPadding, Self.minColumnWidth),
+                    max(ceil(bounding.width) + horizontalPadding, Self.minColumnWidth),
                     Self.maxColumnWidth + horizontalPadding
                 )
                 columnWidths[column] = max(columnWidths[column], width)
@@ -128,11 +132,16 @@ struct TableAttachmentLayout: Equatable {
         var rowHeights: [CGFloat] = []
         var rowOrigins: [CGFloat] = []
         var top: CGFloat = 0
-        for row in cellLayouts {
+        for row in model.rows {
             var rowHeight: CGFloat = 0
             for (column, cell) in row.enumerated() {
-                let height = cell.layOut(width: columnWidths[column] - horizontalPadding).height
-                rowHeight = max(rowHeight, ceil(height) + verticalPadding)
+                let availableWidth = columnWidths[column] - horizontalPadding
+                let bounding = cell.attributedText.boundingRect(
+                    with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    context: nil
+                )
+                rowHeight = max(rowHeight, ceil(bounding.height) + verticalPadding)
             }
             rowOrigins.append(top)
             rowHeights.append(rowHeight)
@@ -173,16 +182,13 @@ final class TableAttachment: NSTextAttachment, HorizontallyScrollingAttachment {
     let model: TableModel
     let layout: TableAttachmentLayout
     let style: TableAttachmentStyle
-    /// The layout of each cell's text, at its column's width, in the order of `model.rows`.
-    let cellLayouts: [[TableCellLayout]]
 
     var preservedContentOffset: CGPoint = .zero
 
     init(model: TableModel, style: TableAttachmentStyle) {
         self.model = model
         self.style = style
-        cellLayouts = model.rows.map { row in row.map { TableCellLayout(text: $0.attributedText) } }
-        layout = TableAttachmentLayout.compute(cellLayouts: cellLayouts, columnCount: model.columnCount, style: style)
+        self.layout = TableAttachmentLayout.compute(model: model, style: style)
         _ = Self.providerRegistration
         // fileType only persists with non-nil contents; the data is never read.
         super.init(data: Data("table".utf8), ofType: Self.fileType)

@@ -33,6 +33,7 @@ final class TableRenderer: NodeRenderer {
 
     private func buildModel(from node: MarkdownASTNode, style: TableAttachmentStyle) -> TableModel {
         var rows: [[TableCellModel]] = []
+        var rowStarts: [Int?] = []
         var columnCount = 0
         let recordsSourceSpans = !node.sourceSpans.isEmpty
         var columnAlignments: [String?] = []
@@ -59,13 +60,14 @@ final class TableRenderer: NodeRenderer {
                 }
                 columnCount = max(columnCount, cells.count)
                 rows.append(cells)
+                rowStarts.append(rowNode.sourceSpans.first?.sourceStart)
             }
         }
 
         while columnAlignments.count < columnCount {
             columnAlignments.append(nil)
         }
-        return TableModel(rows: rows, columnCount: columnCount, columnAlignments: columnAlignments)
+        return TableModel(rows: rows, rowStarts: rowStarts, columnCount: columnCount, columnAlignments: columnAlignments)
     }
 
     private func renderCell(

@@ -120,9 +120,9 @@ final class AppendedTextFade {
         let everywhere = CGRect(origin: .zero, size: textView.bounds.size)
         var paths: [Int: CGPath] = [:]
         var later: CGPath = CGMutablePath()
+        let canvas = everywhere.offsetBy(dx: -origin.x, dy: -origin.y)
         for fade in fades.reversed() {
-            guard let rects = area(from: fade.start, in: textView, within: everywhere.offsetBy(dx: -origin.x, dy: -origin.y))
-            else {
+            guard let rects = textView.textLayoutManager.map({ Self.area(from: fade.start, in: $0, within: canvas) }) ?? [] else {
                 stop()
                 return
             }
@@ -356,6 +356,13 @@ final class AppendedTextFade {
                 position = TablePosition(row: row, column: column, offset: characterBoundary(atOrAfter: offset, in: text))
                 break search
             }
+            guard let rowStart = attachment.model.rowStarts[row], rowStart < sourceStart, let last = cells.last else {
+                continue
+            }
+            position = cells.contains { $0.sourceStart != nil }
+                ? TablePosition(row: row, column: 0, offset: 0)
+                : TablePosition(row: row, column: cells.count - 1, offset: last.attributedText.length)
+            break search
         }
         return position < attachment.endPosition ? (last.range.location, position) : nil
     }
@@ -414,9 +421,8 @@ final class AppendedTextFade {
     ///
     /// On a line that also holds older text only the new glyphs and the space after them are
     /// covered. Below that line everything is, so new list markers and attachments fade too.
-    private func area(from location: Int, in textView: UITextView, within canvas: CGRect) -> [CGRect]? {
-        guard let layoutManager = textView.textLayoutManager,
-              let contentManager = layoutManager.textContentManager,
+    static func area(from location: Int, in layoutManager: NSTextLayoutManager, within canvas: CGRect) -> [CGRect]? {
+        guard let contentManager = layoutManager.textContentManager,
               let start = contentManager.location(contentManager.documentRange.location, offsetBy: location),
               let fragment = Self.laidOutFragment(at: start, in: layoutManager)
         else { return [] }

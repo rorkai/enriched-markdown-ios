@@ -258,6 +258,9 @@ char *md4c_event_log(const char *text, size_t size, unsigned flags, Md4cEventLog
     case MD4C_EVENT_LOG_NULL_OPENER:
         result = md_parse_with_openers(text, (MD_SIZE)size, &parser, NULL, &log);
         break;
+    case MD4C_EVENT_LOG_TABLE_OPENERS:
+        result = md_parse_with_table_openers(text, (MD_SIZE)size, &parser, opener, &log);
+        break;
     default:
         result = md_parse_with_openers(text, (MD_SIZE)size, &parser, opener, &log);
         break;

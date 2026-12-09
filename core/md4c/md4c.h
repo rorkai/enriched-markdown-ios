@@ -486,21 +486,28 @@ typedef MD_PARSER MD_RENDERER;
 int md_parse(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser, void *userdata);
 
 /* Same as md_parse(), and also calls opener() right before enter_block() of
- * every MD_BLOCK_HR, MD_BLOCK_CODE and MD_BLOCK_TABLE, of every MD_BLOCK_TH and
- * MD_BLOCK_TD that its row has text for, and right before enter_span() of every
- * MD_SPAN_IMG, with the offset in the input where the block or the image
- * opens. A thematic break opens at its first mark. A table opens at the first
- * byte of its header row, or at its delimiter row if a task checkbox left the
- * header row empty. A table cell opens at the first byte after the pipe before
- * it, or at the first byte of its row if no pipe comes before it. A cell that
- * md4c adds because its row has too few gets no call. A fenced code block
- * opens at its opening fence. An indented code block opens at the first byte
- * of its first line that is not a space or a tab, even if the code keeps some
- * of that indentation. An image opens at its '!'. No other block or span gets
- * the call. The opener may be NULL. Upstream md4c does not have this function.
+ * every MD_BLOCK_HR, MD_BLOCK_CODE and MD_BLOCK_TABLE, and right before
+ * enter_span() of every MD_SPAN_IMG, with the offset in the input where the
+ * block or the image opens. A thematic break opens at its first mark. A table
+ * opens at the first byte of its header row, or at its delimiter row if a task
+ * checkbox left the header row empty. A fenced code block opens at its opening
+ * fence. An indented code block opens at the first byte of its first line that
+ * is not a space or a tab, even if the code keeps some of that indentation. An
+ * image opens at its '!'. No other block or span gets the call. The opener may
+ * be NULL. Upstream md4c does not have this function.
  */
 int md_parse_with_openers(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser,
                           void (*opener)(MD_OFFSET offset, void *userdata), void *userdata);
+
+/* Same as md_parse_with_openers(), and also calls opener() right before
+ * enter_block() of every MD_BLOCK_TR, and of every MD_BLOCK_TH and MD_BLOCK_TD
+ * that its row has text for. A table row opens at its first byte. A table cell
+ * opens at the first byte after the pipe before it, or at the first byte of its
+ * row if no pipe comes before it. A cell that md4c adds because its row has too
+ * few gets no call. Upstream md4c does not have this function.
+ */
+int md_parse_with_table_openers(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser,
+                                void (*opener)(MD_OFFSET offset, void *userdata), void *userdata);
 
 #ifdef __cplusplus
 } /* extern "C" { */
