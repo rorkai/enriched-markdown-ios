@@ -86,6 +86,7 @@ enum FallbackFonts {
                 CFAttributedStringSetAttributes(fixedText, range, originalAttributes, true)
                 continue
             }
+            reachesPast = true
             let keepsTheRest = asked.count == picked.count
                 && asked.object(forKey: paragraphStyleKey) as AnyObject? === picked.object(forKey: paragraphStyleKey) as AnyObject?
                 && asked.object(forKey: attachmentKey) as AnyObject? === picked.object(forKey: attachmentKey) as AnyObject?
@@ -93,78 +94,10 @@ enum FallbackFonts {
                 CFAttributedStringSetAttributes(fixedText, range, originalAttributes, true)
                 CFAttributedStringSetAttribute(fixedText, range, fontKey, pickedFont)
             }
-            if restoreClusters(originalAttributes, shapedIn: askedFont, in: range, of: fixedText) < range.length {
-                reachesPast = true
-            }
         }
         if reachesPast {
             text.replaceCharacters(in: span, with: fixed)
         }
-    }
-
-    /// Sets `attributes` back over the composed characters of `range` that Core Text shapes in
-    /// `font`, the font the text asked for, and returns how many characters they hold.
-    /// `fixAttributes(in:)` picks another font for a character with a text presentation selector
-    /// that `font` lacks, even though Core Text draws the character in `font`. A composed
-    /// character with an emoji presentation selector keeps the emoji font.
-    private static func restoreClusters(
-        _ attributes: CFDictionary,
-        shapedIn font: UIFont,
-        in range: CFRange,
-        of text: CFMutableAttributedString
-    ) -> Int {
-        guard let string = CFAttributedStringGetString(text) else { return 0 }
-        var characters = [UniChar](repeating: 0, count: range.length)
-        var glyphs = [CGGlyph](repeating: 0, count: range.length)
-        CFStringGetCharacters(string, range, &characters)
-        CTFontGetGlyphsForCharacters(font, characters, &glyphs, range.length)
-        guard glyphs.contains(where: { $0 != 0 }) else { return 0 }
-        var restored = 0
-        var stretchStart: Int?
-        var index = 0
-        while index <= range.length {
-            var end = index + 1
-            var drawsInFont = false
-            if index < range.length {
-                let cluster = CFStringGetRangeOfComposedCharactersAtIndex(string, range.location + index)
-                end = min(cluster.location + cluster.length - range.location, range.length)
-                drawsInFont = !characters[index..<end].contains(0xFE0F)
-                    && (index..<end).allSatisfy { glyphs[$0] != 0 || !paintsGlyph(characters[$0]) }
-            }
-            if drawsInFont {
-                stretchStart = stretchStart ?? index
-            } else if let start = stretchStart {
-                let stretch = CFRange(location: range.location + start, length: index - start)
-                restored += restoreRuns(attributes, shapedIn: font, in: stretch, of: text, string: string)
-                stretchStart = nil
-            }
-            index = end
-        }
-        return restored
-    }
-
-    /// Sets `attributes` back over the runs of `range` that Core Text shapes in `font` when the
-    /// characters of `range` stand alone, and returns how many characters they hold.
-    private static func restoreRuns(
-        _ attributes: CFDictionary,
-        shapedIn font: UIFont,
-        in range: CFRange,
-        of text: CFMutableAttributedString,
-        string: CFString
-    ) -> Int {
-        guard let characters = CFStringCreateWithSubstring(nil, string, range),
-              let alone = CFAttributedStringCreate(nil, characters, attributes)
-        else { return 0 }
-        var restored = 0
-        for run in CTLineGetGlyphRuns(CTLineCreateWithAttributedString(alone)) as? [CTRun] ?? [] {
-            let runFont = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName]
-            guard let runFont, CFEqual(runFont as CFTypeRef, font) else { continue }
-            let runRange = CTRunGetStringRange(run)
-            let restoredRange = CFRange(location: range.location + runRange.location, length: runRange.length)
-            CFAttributedStringSetAttributes(text, restoredRange, attributes, true)
-            restored += runRange.length
-        }
-        return restored
     }
 
     private static let fontKey = NSAttributedString.Key.font.rawValue as CFString

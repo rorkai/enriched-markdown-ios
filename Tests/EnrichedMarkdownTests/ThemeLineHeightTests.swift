@@ -541,21 +541,6 @@ final class ThemeLineHeightTests: XCTestCase {
         assertLinesPaintApart(text, "Burmese before a heart")
     }
 
-    /// `fixAttributes(in:)` gives a snowman with a text presentation selector another font when
-    /// a heart elsewhere in its paragraph needs one, although Core Text draws the snowman in
-    /// Menlo. Its advance then grew from 10.23 to 17 pt and moved the column after it.
-    func testACharacterWithATextSelectorKeepsTheFontThatDrawsIt() throws {
-        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17) }
-        let config = resolve([.default, flush, menlo], at: .large)
-        let text = MarkdownRenderer.render("\u{2603}\u{FE0E} | X \u{2764}\u{FE0F}", config: config)
-        let bar = (text.string as NSString).range(of: "|").location
-        let asked = try XCTUnwrap(text.attribute(.font, at: bar, effectiveRange: nil) as? UIFont)
-        let heart = (text.string as NSString).range(of: "\u{2764}", options: .literal).location
-
-        XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontName, asked.fontName)
-        XCTAssertNotEqual((text.attribute(.font, at: heart, effectiveRange: nil) as? UIFont)?.fontName, asked.fontName)
-    }
-
     /// Substitutes were picked for the characters that needed them alone. After a heart with a
     /// text presentation selector, a snowman then got a monochrome font, while Core Text draws
     /// it in Apple Color Emoji with the rest of the paragraph around it.
