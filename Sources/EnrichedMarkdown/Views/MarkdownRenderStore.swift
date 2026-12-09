@@ -14,7 +14,7 @@ struct RenderedSource: Equatable {
 /// What a render depends on, as one value so a change to any of it
 /// schedules exactly one re-render.
 struct MarkdownRenderInputs: Equatable {
-    var markdown: String
+    @ComparedByUTF8 var markdown: String
     var config: MarkdownStyleConfiguration
     var options: MarkdownParsingOptions = .commonMark
     var imageRequestHeaders: [String: String] = [:]
@@ -22,6 +22,18 @@ struct MarkdownRenderInputs: Equatable {
     var writingDirection: MarkdownWritingDirection = .firstStrong
     var layoutDirection: LayoutDirection = .leftToRight
     var codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+}
+
+/// A string that equals another only if their UTF-8 bytes match. Swift's `==`
+/// also matches canonically equivalent strings, such as U+1FEF and a backtick,
+/// which markdown parses differently.
+@propertyWrapper
+struct ComparedByUTF8: Equatable {
+    var wrappedValue: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.wrappedValue.hasSameUTF8(as: rhs.wrappedValue)
+    }
 }
 
 /// Plugins compare by type, and by value when they are `Equatable`, so
@@ -83,6 +95,7 @@ final class MarkdownRenderStore: ObservableObject {
     func schedule(_ inputs: MarkdownRenderInputs) {
         let markdown = inputs.markdown
         if isBlank(markdown) {
+            coordinator.invalidate()
             objectWillChange.send()
             attributedText = NSAttributedString()
             source = nil
@@ -93,14 +106,15 @@ final class MarkdownRenderStore: ObservableObject {
             revealedSpoilers = []
             return
         }
-        if inputs == renderedInputs, markdown == baseMarkdown {
+        let keepsBase = markdown.hasSameUTF8(as: baseMarkdown)
+        if inputs == renderedInputs, keepsBase {
             // Drops a render for other inputs that this one has superseded.
             coordinator.invalidate()
             pendingInputs = nil
             return
         }
-        let resolved = markdown == baseMarkdown ? (currentMarkdown ?? markdown) : markdown
-        if markdown != baseMarkdown {
+        let resolved = keepsBase ? (currentMarkdown ?? markdown) : markdown
+        if !keepsBase {
             revealedSpoilers = []
         }
         baseMarkdown = markdown
@@ -178,10 +192,12 @@ final class MarkdownRenderStore: ObservableObject {
 
     /// Sets one task item's checked state in the rendered text and its
     /// source, without a re-parse. If the caller's markdown is still the one
-    /// on screen, the tap also goes into `currentMarkdown`, and a render in
-    /// flight, such as a restyle, is dropped and scheduled again over it, so
-    /// the render cannot revert the tap and its style still lands. Newer
-    /// markdown from the caller renders as the caller wrote it.
+    /// on screen, the tapped checkbox also changes in `currentMarkdown`, which
+    /// differs from the shown source only in checkbox states, so the shown
+    /// offsets hold for it. A render in flight, such as a restyle, is then
+    /// dropped and scheduled again, so it cannot revert the tap and its style
+    /// still lands. Newer markdown from the caller renders as the caller
+    /// wrote it.
     func applyTaskListToggle(index: Int, checked: Bool, config: MarkdownStyleConfiguration) {
         guard let toggled = TaskListInteraction.togglingItem(
             in: attributedText,
@@ -196,8 +212,11 @@ final class MarkdownRenderStore: ObservableObject {
               let markdown = TaskListInteraction.settingTask(index, checked: checked, in: shown.markdown, sourceMap: shown.sourceMap)
         else { return }
         source = RenderedSource(markdown: markdown, options: shown.options, sourceMap: shown.sourceMap)
-        guard baseMarkdown == renderedInputs?.markdown else { return }
-        currentMarkdown = markdown
+        guard let rendered = renderedInputs?.markdown, rendered.hasSameUTF8(as: baseMarkdown),
+              let current = currentMarkdown,
+              let updated = TaskListInteraction.settingTask(index, checked: checked, in: current, sourceMap: shown.sourceMap)
+        else { return }
+        currentMarkdown = updated
         if let pending = pendingInputs {
             coordinator.invalidate()
             pendingInputs = nil
@@ -222,5 +241,13 @@ private extension UIUserInterfaceLayoutDirection {
         case .leftToRight: self = .leftToRight
         @unknown default: self = .leftToRight
         }
+    }
+}
+
+private extension String {
+    /// Whether this string has the same UTF-8 bytes as `other`, as `ComparedByUTF8` compares.
+    func hasSameUTF8(as other: String?) -> Bool {
+        guard let other else { return false }
+        return utf8.count == other.utf8.count && utf8.elementsEqual(other.utf8)
     }
 }

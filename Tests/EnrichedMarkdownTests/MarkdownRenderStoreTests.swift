@@ -130,6 +130,58 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(taskStates(in: store), [false])
     }
 
+    func testATaskTappedAfterTheCallerResendsTheListChangesOnlyThatTask() {
+        let store = MarkdownRenderStore()
+        let inputs = MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] B", config: config)
+        render(store, inputs)
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        store.schedule(MarkdownRenderInputs(markdown: "other", config: config))
+        var restyled = inputs
+        restyled.config.list.foregroundColor = .systemRed
+        store.schedule(restyled)
+
+        store.applyTaskListToggle(index: 1, checked: true, config: config)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [ ] A\n- [x] B")
+        XCTAssertEqual(taskStates(in: store), [false, true])
+    }
+
+    func testBlankMarkdownAfterATapDuringARestyleStaysBlank() {
+        let store = MarkdownRenderStore()
+        let inputs = MarkdownRenderInputs(markdown: "- [ ] A", config: config)
+        render(store, inputs)
+        var restyled = inputs
+        restyled.config.list.foregroundColor = .systemRed
+        store.schedule(restyled)
+        store.applyTaskListToggle(index: 0, checked: true, config: restyled.config)
+
+        store.schedule(MarkdownRenderInputs(markdown: "", config: config))
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.attributedText.length, 0)
+        XCTAssertNil(store.source)
+    }
+
+    func testMarkdownThatDiffersOnlyInCanonicallyEqualBytesRendersAsTheCallerWroteIt() {
+        let store = MarkdownRenderStore()
+        let varia = String(repeating: "\u{1FEF}", count: 3)
+        let greek = "- [ ] task\n\n\(varia)\ncode\n\(varia)"
+        let fenced = "- [ ] task\n\n```\ncode\n```"
+        XCTAssertEqual(greek, fenced)
+        render(store, MarkdownRenderInputs(markdown: greek, config: config))
+        let inputs = MarkdownRenderInputs(markdown: fenced, config: config)
+
+        store.schedule(inputs)
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        store.schedule(inputs)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source.map { Array($0.markdown.utf8) }, Array(fenced.utf8))
+        XCTAssertEqual(taskStates(in: store), [false])
+        XCTAssertFalse(store.attributedText.string.unicodeScalars.contains("\u{1FEF}"))
+    }
+
     func testFirstFrameRendersInPlaceAndSkipsTheScheduleThatFollows() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)
