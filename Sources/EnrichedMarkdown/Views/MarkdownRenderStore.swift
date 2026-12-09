@@ -123,6 +123,7 @@ final class MarkdownRenderStore: ObservableObject {
         // render adjusts the options itself; the source keeps the adjusted ones for copying.
         let effectiveOptions = MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
         pendingInputs = inputs
+        let shown = attributedText
 
         coordinator.scheduleRender {
             MarkdownRenderer.render(
@@ -133,7 +134,8 @@ final class MarkdownRenderStore: ObservableObject {
                 plugins: plugins,
                 writingDirection: inputs.writingDirection,
                 layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
-                codeBlockLayout: inputs.codeBlockLayout
+                codeBlockLayout: inputs.codeBlockLayout,
+                previous: shown
             )
         } apply: { [weak self] result in
             guard let self else { return }

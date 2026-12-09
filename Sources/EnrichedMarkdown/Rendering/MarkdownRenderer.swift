@@ -32,6 +32,8 @@ public enum MarkdownRenderer {
         ).text
     }
 
+    /// - Parameter previous: The text that the previous render of the same document made. Each
+    ///   code block takes what did not change from the matching block of that render.
     package static func render(
         _ markdown: String,
         config: MarkdownStyleConfiguration,
@@ -40,7 +42,8 @@ public enum MarkdownRenderer {
         plugins: [any MarkdownRenderPlugin],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
-        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
+        previous: NSAttributedString? = nil
     ) -> RenderedMarkdown {
         let ast = Parser.shared.parseMarkdown(markdown, options: effectiveParsingOptions(options, plugins: plugins))
         let annotated = SourceOffsetAnnotator.annotate(ast, source: markdown)
@@ -52,7 +55,7 @@ public enum MarkdownRenderer {
             layoutDirection: layoutDirection,
             codeBlockLayout: codeBlockLayout
         )
-        return renderer.renderRoot(annotated)
+        return renderer.renderRoot(annotated, previous: previous)
     }
 
     /// `options` after every plugin's adjustments — what the document is
