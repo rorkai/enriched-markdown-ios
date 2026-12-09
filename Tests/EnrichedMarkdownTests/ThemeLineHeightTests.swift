@@ -467,6 +467,101 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
+    /// The substitutes were written into every character from the first Burmese paragraph to the
+    /// last, so a paragraph of Chinese, emoji and Hebrew between two Burmese ones lost its body
+    /// font to PingFang, Apple Color Emoji and SF Hebrew, and rich-text export grew by a third.
+    func testAParagraphBetweenBurmeseParagraphsKeepsItsFonts() throws {
+        let config = resolve([.default, flush], at: .large)
+        let middle = "\u{4E2D} \u{1F338} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"
+        let burmese = Array(repeating: "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}", count: 3).joined(separator: " ")
+        let alone = MarkdownRenderer.render(middle, config: config)
+        let between = MarkdownRenderer.render("\(burmese)\n\n\(middle)\n\n\(burmese)", config: config)
+        let start = (between.string as NSString).range(of: middle).location
+        XCTAssertNotEqual(start, NSNotFound)
+        func fonts(of text: NSAttributedString, from location: Int) -> [UIFont?] {
+            (0..<(middle as NSString).length).map { text.attribute(.font, at: location + $0, effectiveRange: nil) as? UIFont }
+        }
+
+        XCTAssertEqual(fonts(of: between, from: start), fonts(of: alone, from: 0))
+        XCTAssertNotEqual(between.attribute(.font, at: 0, effectiveRange: nil) as? UIFont, config.bodyFont)
+    }
+
+    /// A substitute that lacked a character of a chunk was asked about the rest of the chunk at
+    /// each later character, so a paragraph of 4,030 Japanese characters took 28.55 ms to render
+    /// instead of 0.13 ms.
+    func testAParagraphOfJapaneseRendersAboutAsFastAsOneOfEnglish() {
+        let config = resolve([.default, flush], at: .large)
+        let sentence = "\u{4ECA}\u{65E5}\u{306F}\u{516C}\u{5712}\u{3092}\u{6563}\u{6B69}\u{3057}\u{307E}\u{3057}\u{305F}\u{3002}"
+            + "\u{685C}\u{304C}\u{54B2}\u{3044}\u{3066}\u{3044}\u{3066}\u{3001}"
+            + "\u{3068}\u{3066}\u{3082}\u{304D}\u{308C}\u{3044}\u{3067}\u{3057}\u{305F}\u{3002}"
+        let japanese = String(repeating: sentence, count: 130)
+        let english = String(String(repeating: "Today I took a walk in the park. ", count: 130).prefix((japanese as NSString).length))
+
+        let ratio = fastestRender(japanese, config: config) / fastestRender(english, config: config)
+        XCTAssertLessThan(ratio, 4, "Japanese took \(ratio) times as long as English")
+    }
+
+    /// Each emoji between Burmese words ended a range of substitutes, and each range took its
+    /// own call to fix, so 1,200 Burmese words with a flower after each took four times as long
+    /// to render as with spaces after them.
+    func testBurmeseWordsBetweenEmojiRenderAboutAsFastAsBetweenSpaces() {
+        let config = resolve([.default, flush], at: .large)
+        let word = "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}"
+        let flowers = String(repeating: word + "\u{1F338}", count: 1_200)
+        let spaces = String(repeating: word + "  ", count: 1_200)
+
+        let ratio = fastestRender(flowers, config: config) / fastestRender(spaces, config: config)
+        XCTAssertLessThan(ratio, 2, "Flowers took \(ratio) times as long as spaces")
+    }
+
+    /// Menlo covers a bare arrow, so the scan skipped an arrow with an emoji presentation
+    /// selector, which Core Text draws in Apple Color Emoji. Four such lines in 17 pt Menlo then
+    /// sat 19.79 pt apart in TextKit 2 and painted over each other.
+    func testAnArrowWithAnEmojiSelectorKeepsItsLinesApart() {
+        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17).lineHeight(19) }
+        let config = resolve([.default, flush, menlo], at: .large)
+        for first in ["", "\u{1F338} "] {
+            let lines = Array(repeating: "\u{2194}\u{FE0F} Resize", count: 4)
+            let text = MarkdownRenderer.render(first + lines.joined(separator: "\\\n"), config: config)
+
+            assertLinesPaintApart(text, first)
+        }
+    }
+
+    /// The scan returned the base of an emoji presentation selector before it looked at the
+    /// characters in front of it, so Burmese paragraphs before a heart kept Menlo and their lines
+    /// shrank to 19 pt in TextKit 2.
+    func testBurmeseBeforeAnEmojiSelectorKeepsItsLinesApart() {
+        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17).lineHeight(19) }
+        let config = resolve([.default, flush, menlo], at: .large)
+        let burmese = "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}"
+        let markdown = [burmese, burmese, burmese, "\u{2764}\u{FE0F}"].joined(separator: "\u{2029}") + "\n\nNext"
+        let text = MarkdownRenderer.render(markdown, config: config)
+
+        assertLinesPaintApart(text, "Burmese before a heart")
+    }
+
+    /// Substitutes were picked for the characters that needed them alone. After a heart with a
+    /// text presentation selector, a snowman then got a monochrome font, while Core Text draws
+    /// it in Apple Color Emoji with the rest of the paragraph around it.
+    func testASubstituteIsPickedWithItsParagraphAroundIt() throws {
+        let sangam = MarkdownTheme { Paragraph().font(custom: "MyanmarSangamMN", size: 17) }
+        let config = resolve([.default, flush, sangam], at: .large)
+        let markdown = "\u{1019}\u{1004}\u{103A}\u{1039}\u{1002}\u{101C}\u{102C}\u{1015}\u{102B} \u{2665}\u{FE0E}\u{2603}"
+        let text = MarkdownRenderer.render(markdown, config: config)
+        let snowman = (text.string as NSString).range(of: "\u{2603}").location
+        let asked = try XCTUnwrap(text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text.string, attributes: [.font: asked]))
+        let run = try XCTUnwrap((CTLineGetGlyphRuns(line) as? [CTRun])?.first { run in
+            let range = CTRunGetStringRange(run)
+            return range.location <= snowman && snowman < range.location + range.length
+        })
+        let drawn = try XCTUnwrap((CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? UIFont)
+
+        let written = try XCTUnwrap(text.attribute(.font, at: snowman, effectiveRange: nil) as? UIFont)
+        XCTAssertTrue(written == asked || written.fontName == drawn.fontName, "\(written.fontName) \(drawn.fontName)")
+    }
+
     func testRaisedAndLoweredTextPaintsInsideItsLines() throws {
         let options = MarkdownParsingOptions(superscript: true, subscript: true)
         let shifted = Array(repeating: "~g\u{0323}~ ^\u{1EAE}^ bC", count: 16).joined(separator: " ")
@@ -689,6 +784,15 @@ final class ThemeLineHeightTests: XCTestCase {
     /// The ascent and descent of `font`, the height a line of it needs to keep its glyphs apart.
     private func naturalHeight(of font: UIFont) -> CGFloat {
         font.ascender - font.descender
+    }
+
+    /// The shortest of seven renders of `markdown`, in seconds.
+    private func fastestRender(_ markdown: String, config: MarkdownStyleConfiguration) -> Double {
+        (0..<7).map { _ in
+            let start = CFAbsoluteTimeGetCurrent()
+            _ = MarkdownRenderer.render(markdown, config: config)
+            return CFAbsoluteTimeGetCurrent() - start
+        }.min() ?? 0
     }
 
     private func resolve(_ layers: [MarkdownTheme], at size: UIContentSizeCategory) -> MarkdownStyleConfiguration {

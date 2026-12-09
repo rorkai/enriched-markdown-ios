@@ -111,6 +111,7 @@ final class TableAttachmentTests: XCTestCase {
         | \(chinese) | z | [👩🏽‍💻](https://example.org/coder) |
         | [link](https://example.org) | [w](https://example.org/w) | x |
         | [A](https://example.org/a)I | | |
+        | x [L](https://example.org/l) | | |
         | مرحبا بالعالم | v | |
         | [مرحبا](https://example.org/ar) | t | |
         | ตอนนี้ฉันกำลังเรียนรู้ | ภาษา[ไทย](https://example.org/th) | |
@@ -185,7 +186,7 @@ final class TableAttachmentTests: XCTestCase {
     }
 
     /// Taps nine pixels of the drawn text of each link and of each run without one, from its top
-    /// to its bottom.
+    /// to its bottom, and the leftmost and rightmost pixels that each link paints at all.
     private func assertLinksOpenWhereTheirTextIsDrawn(in grid: TableGridView, of table: TableAttachment, _ label: String) {
         for (row, cells) in table.model.rows.enumerated() {
             for (column, cell) in cells.enumerated() {
@@ -203,9 +204,11 @@ final class TableAttachmentTests: XCTestCase {
                     )
                     let cellRect = textRect.insetBy(dx: -style.cellPaddingHorizontal, dy: -style.cellPaddingVertical)
                     let ink = Self.inkPoints(in: cellRect) { onlyLink.draw(with: textRect, options: Self.drawing, context: nil) }
+                    let painted = Self.inkPoints(in: cellRect, opacity: 0) { onlyLink.draw(with: textRect, options: Self.drawing, context: nil) }
                     XCTAssertTrue(link == nil || !ink.isEmpty, "\(String(describing: link))")
-                    for sample in 0..<(ink.isEmpty ? 0 : 9) {
-                        let tap = ink[sample * (ink.count - 1) / 8]
+                    let samples = ink.isEmpty ? [] : (0..<9).map { ink[$0 * (ink.count - 1) / 8] }
+                    let edges = link == nil ? [] : [painted.min { $0.x < $1.x }, painted.max { $0.x < $1.x }].compactMap { $0 }
+                    for tap in samples + edges {
                         XCTAssertEqual(
                             grid.linkURL(at: tap)?.absoluteString,
                             link.map { "\($0)" },
@@ -217,15 +220,16 @@ final class TableAttachmentTests: XCTestCase {
         }
     }
 
-    /// The centers of the pixels inside `rect` that `draw` paints at least half opaque, row by row.
-    private static func inkPoints(in rect: CGRect, drawing draw: () -> Void) -> [CGPoint] {
+    /// The centers of the pixels inside `rect` that `draw` paints with an alpha above `opacity`,
+    /// row by row. By default only pixels at least half opaque count.
+    private static func inkPoints(in rect: CGRect, opacity: UInt8 = 128, drawing draw: () -> Void) -> [CGPoint] {
         let pixels = pixels(of: rect.size) {
             UIGraphicsGetCurrentContext()?.translateBy(x: -rect.minX, y: -rect.minY)
             draw()
         }
         let width = Int(ceil(rect.width)) * 2
         return stride(from: 3, to: pixels.count, by: 4).compactMap { index in
-            guard pixels[index] > 128 else { return nil }
+            guard pixels[index] > opacity else { return nil }
             let pixel = index / 4
             return CGPoint(x: rect.minX + (CGFloat(pixel % width) + 0.5) / 2, y: rect.minY + (CGFloat(pixel / width) + 0.5) / 2)
         }
