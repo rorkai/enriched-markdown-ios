@@ -12,8 +12,14 @@ final class MarkdownExtractorTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func render(_ markdown: String, options: MarkdownParsingOptions = .commonMark) -> NSAttributedString {
-        MarkdownRenderer.render(markdown, config: config, options: options)
+    private func render(
+        _ markdown: String,
+        config: MarkdownStyleConfiguration? = nil,
+        options: MarkdownParsingOptions = .commonMark
+    ) -> RenderedMarkdown {
+        MarkdownRenderer.render(
+            markdown, config: config ?? self.config, options: options, imageRequestHeaders: [:], plugins: []
+        )
     }
 
     private func extractSelecting(
@@ -24,21 +30,22 @@ final class MarkdownExtractorTests: XCTestCase {
         line: UInt = #line
     ) -> String? {
         let rendered = render(markdown, options: options)
-        let range = (rendered.string as NSString).range(of: substring)
+        let range = (rendered.text.string as NSString).range(of: substring)
         XCTAssertNotEqual(
             range.location, NSNotFound,
-            "substring '\(substring)' not found in rendered output '\(rendered.string)'",
+            "substring '\(substring)' not found in rendered output '\(rendered.text.string)'",
             file: file, line: line
         )
         guard range.location != NSNotFound else { return nil }
-        return MarkdownExtractor.extractMarkdown(from: rendered, in: range)
+        return MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: range)
     }
 
     private func extractFullRange(_ markdown: String, options: MarkdownParsingOptions = .commonMark) -> String? {
         let rendered = render(markdown, options: options)
         return MarkdownExtractor.extractMarkdown(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length)
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length)
         )
     }
 
@@ -46,10 +53,10 @@ final class MarkdownExtractorTests: XCTestCase {
 
     func testTableOnlySelectionRebuildsPipeTable() {
         let rendered = render("| A | B |\n|:--|--:|\n| one | two |")
-        let range = (rendered.string as NSString).range(of: "\u{FFFC}")
+        let range = (rendered.text.string as NSString).range(of: "\u{FFFC}")
         XCTAssertNotEqual(range.location, NSNotFound)
 
-        let markdown = MarkdownExtractor.extractMarkdown(from: rendered, in: range)
+        let markdown = MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: range)
 
         XCTAssertEqual(markdown, "| A | B |\n| :--- | ---: |\n| one | two |\n")
     }
@@ -57,8 +64,9 @@ final class MarkdownExtractorTests: XCTestCase {
     func testSelectionSpanningTableKeepsSurroundingText() {
         let rendered = render("before\n\n| A | B |\n|---|---|\n| one | two |\n\nafter")
         let markdown = MarkdownExtractor.extractMarkdown(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length)
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length)
         )
 
         XCTAssertNotNil(markdown)
@@ -76,14 +84,15 @@ final class MarkdownExtractorTests: XCTestCase {
         var spacedConfig = MarkdownStyleConfiguration.baseline()
         spacedConfig.paragraph.marginTop = 12
         let source = "intro\n\n| A | B |\n|:--------|------:|\n| one | two |\n\nafter"
-        let rendered = MarkdownRenderer.render(source, config: spacedConfig)
+        let rendered = render(source, config: spacedConfig)
 
-        let introLocation = (rendered.string as NSString).range(of: "intro").location
+        let introLocation = (rendered.text.string as NSString).range(of: "intro").location
         XCTAssertGreaterThan(introLocation, 0, "expected a leading margin spacer")
 
         let markdown = MarkdownExtractor.markdown(
-            for: NSRange(location: introLocation, length: rendered.length - introLocation),
-            in: rendered,
+            for: NSRange(location: introLocation, length: rendered.text.length - introLocation),
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 
@@ -95,11 +104,12 @@ final class MarkdownExtractorTests: XCTestCase {
     func testPartialSelectionDoesNotReturnFullSource() {
         let source = "first paragraph\n\nsecond paragraph"
         let rendered = render(source)
-        let firstRange = (rendered.string as NSString).range(of: "first paragraph")
+        let firstRange = (rendered.text.string as NSString).range(of: "first paragraph")
 
         let markdown = MarkdownExtractor.markdown(
             for: firstRange,
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 
@@ -108,12 +118,12 @@ final class MarkdownExtractorTests: XCTestCase {
 
     func testSelectionMenuOffersCopyMarkdownForTableSelection() {
         let rendered = render("| A | B |\n|---|---|\n| one | two |")
-        let range = (rendered.string as NSString).range(of: "\u{FFFC}")
+        let range = (rendered.text.string as NSString).range(of: "\u{FFFC}")
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
             selectedRange: range,
-            attributedText: rendered,
+            attributedText: rendered.text,
             source: nil
         )
 
@@ -126,15 +136,16 @@ final class MarkdownExtractorTests: XCTestCase {
 
     func testReturnsNilForEmptyRange() {
         let rendered = render("Hello")
-        XCTAssertNil(MarkdownExtractor.extractMarkdown(from: rendered, in: NSRange(location: 2, length: 0)))
+        XCTAssertNil(MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: NSRange(location: 2, length: 0)))
     }
 
     func testReturnsNilForOutOfBoundsRange() {
         let rendered = render("Hello")
         XCTAssertNil(
             MarkdownExtractor.extractMarkdown(
-                from: rendered,
-                in: NSRange(location: rendered.length + 5, length: 3)
+                from: rendered.text,
+                sourceMap: rendered.sourceMap,
+                in: NSRange(location: rendered.text.length + 5, length: 3)
             )
         )
     }
@@ -146,8 +157,9 @@ final class MarkdownExtractorTests: XCTestCase {
         let rendered = render(source)
 
         let markdown = MarkdownExtractor.markdown(
-            for: NSRange(location: 0, length: rendered.length),
-            in: rendered,
+            for: NSRange(location: 0, length: rendered.text.length),
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 
@@ -158,12 +170,13 @@ final class MarkdownExtractorTests: XCTestCase {
         var spaced = MarkdownStyleConfiguration.baseline()
         spaced.paragraph.marginTop = 12
         let source = "Paragraph with **bold**."
-        let rendered = MarkdownRenderer.render(source, config: spaced)
-        XCTAssertTrue(rendered.string.hasPrefix("\n"))
+        let rendered = render(source, config: spaced)
+        XCTAssertTrue(rendered.text.string.hasPrefix("\n"))
 
         let markdown = MarkdownExtractor.markdown(
-            for: NSRange(location: 1, length: rendered.length - 1),
-            in: rendered,
+            for: NSRange(location: 1, length: rendered.text.length - 1),
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 
@@ -173,9 +186,9 @@ final class MarkdownExtractorTests: XCTestCase {
     func testPartialSelectionDoesNotReturnSourceMarkdown() {
         let source = "First paragraph.\n\nSecond paragraph."
         let rendered = render(source)
-        let range = (rendered.string as NSString).range(of: "Second paragraph.")
+        let range = (rendered.text.string as NSString).range(of: "Second paragraph.")
 
-        let markdown = MarkdownExtractor.markdown(for: range, in: rendered, sourceMarkdown: source)
+        let markdown = MarkdownExtractor.markdown(for: range, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source)
 
         XCTAssertEqual(markdown, "Second paragraph.")
     }
@@ -200,14 +213,15 @@ final class MarkdownExtractorTests: XCTestCase {
                 ("before plain after", "plain", "plain"),
                 ("before **bold** after", "bold", "**bold**")
             ] {
-                let rendered = NSMutableAttributedString(attributedString: render(source))
-                let range = (rendered.string as NSString).range(of: word)
+                let rendered = render(source)
+                let text = NSMutableAttributedString(attributedString: rendered.text)
+                let range = (text.string as NSString).range(of: word)
                 XCTAssertNotEqual(range.location, NSNotFound)
                 guard range.location != NSNotFound else { continue }
-                rendered.addAttribute(.baselineOffset, value: offset, range: range)
+                text.addAttribute(.baselineOffset, value: offset, range: range)
 
                 XCTAssertEqual(
-                    MarkdownExtractor.extractMarkdown(from: rendered, in: range),
+                    MarkdownExtractor.extractMarkdown(from: text, sourceMap: rendered.sourceMap, in: range),
                     expected,
                     "Typography baseline \(offset) for \(source)"
                 )
@@ -223,14 +237,15 @@ final class MarkdownExtractorTests: XCTestCase {
                 ("before ~sub~ after", "sub", "~sub~"),
                 ("before **^bold^** after", "bold", "**^bold^**")
             ] {
-                let rendered = NSMutableAttributedString(attributedString: render(source, options: options))
-                let range = (rendered.string as NSString).range(of: word)
+                let rendered = render(source, options: options)
+                let text = NSMutableAttributedString(attributedString: rendered.text)
+                let range = (text.string as NSString).range(of: word)
                 XCTAssertNotEqual(range.location, NSNotFound)
                 guard range.location != NSNotFound else { continue }
-                rendered.addAttribute(.baselineOffset, value: offset, range: range)
+                text.addAttribute(.baselineOffset, value: offset, range: range)
 
                 XCTAssertEqual(
-                    MarkdownExtractor.extractMarkdown(from: rendered, in: range),
+                    MarkdownExtractor.extractMarkdown(from: text, sourceMap: rendered.sourceMap, in: range),
                     expected,
                     "Semantic script with visual baseline \(offset) for \(source)"
                 )
@@ -332,10 +347,10 @@ final class MarkdownExtractorTests: XCTestCase {
 
     func testHeadingAttributeAppliedByRenderer() {
         let rendered = render("# Hi")
-        let textRange = (rendered.string as NSString).range(of: "Hi")
+        let textRange = (rendered.text.string as NSString).range(of: "Hi")
 
         let level = MarkdownAttributeValue.intValue(
-            from: rendered.attribute(MarkdownAttribute.headingLevel, at: textRange.location, effectiveRange: nil)
+            from: rendered.text.attribute(MarkdownAttribute.headingLevel, at: textRange.location, effectiveRange: nil)
         )
 
         XCTAssertEqual(level, 1)
@@ -430,13 +445,13 @@ final class MarkdownExtractorTests: XCTestCase {
 
     func testExtractsMultipleListItems() {
         let rendered = render("- Alpha\n- Beta")
-        let string = rendered.string as NSString
+        let string = rendered.text.string as NSString
         let start = string.range(of: "Alpha")
         let end = string.range(of: "Beta")
         let range = NSRange(location: start.location, length: NSMaxRange(end) - start.location)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: range),
+            MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: range),
             "- Alpha\n- Beta"
         )
     }
@@ -446,11 +461,11 @@ final class MarkdownExtractorTests: XCTestCase {
     func testExtractsMultiLineCodeBlock() {
         let code = "func main() {\n  print(\"forest\")\n}\n"
         let rendered = render("```\nfunc main() {\n  print(\"forest\")\n}\n```\n\nafter")
-        let range = (rendered.string as NSString).range(of: code)
+        let range = (rendered.text.string as NSString).range(of: code)
         XCTAssertNotEqual(range.location, NSNotFound)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: range),
+            MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: range),
             "```\n\(code)```\n"
         )
     }
@@ -475,11 +490,11 @@ final class MarkdownExtractorTests: XCTestCase {
 
     func testExtractsThematicBreak() {
         let rendered = render("Before\n\n---\n\nAfter")
-        let breakLocation = (rendered.string as NSString).range(of: "\u{FFFC}")
+        let breakLocation = (rendered.text.string as NSString).range(of: "\u{FFFC}")
         XCTAssertNotEqual(breakLocation.location, NSNotFound)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: breakLocation),
+            MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: breakLocation),
             "---\n"
         )
     }
@@ -487,11 +502,11 @@ final class MarkdownExtractorTests: XCTestCase {
     func testExtractsInlineImage() {
         let url = "https://example.com/forest.jpg"
         let rendered = render("Before ![image](\(url)) after")
-        let imageLocation = (rendered.string as NSString).range(of: "\u{FFFC}")
+        let imageLocation = (rendered.text.string as NSString).range(of: "\u{FFFC}")
         XCTAssertNotEqual(imageLocation.location, NSNotFound)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: imageLocation),
+            MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: imageLocation),
             "![image](\(url))"
         )
     }
@@ -499,11 +514,11 @@ final class MarkdownExtractorTests: XCTestCase {
     func testExtractsBlockImage() {
         let url = "https://example.com/forest.jpg"
         let rendered = render("![image](\(url))")
-        let imageLocation = (rendered.string as NSString).range(of: "\u{FFFC}")
+        let imageLocation = (rendered.text.string as NSString).range(of: "\u{FFFC}")
         XCTAssertNotEqual(imageLocation.location, NSNotFound)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: imageLocation),
+            MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: imageLocation),
             "![image](\(url))\n"
         )
     }
@@ -511,13 +526,13 @@ final class MarkdownExtractorTests: XCTestCase {
     func testExtractsParagraphWithInlineImageAndText() {
         let url = "https://example.com/forest.jpg"
         let rendered = render("See ![image](\(url)) for details.")
-        let string = rendered.string as NSString
+        let string = rendered.text.string as NSString
         let start = string.range(of: "See ")
         let end = string.range(of: " for details.")
         let range = NSRange(location: start.location, length: NSMaxRange(end) - start.location)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: range),
+            MarkdownExtractor.extractMarkdown(from: rendered.text, sourceMap: rendered.sourceMap, in: range),
             "See ![image](\(url)) for details."
         )
     }
@@ -544,7 +559,7 @@ final class MarkdownExtractorTests: XCTestCase {
         let rendered = render("![image](\(url))")
 
         XCTAssertEqual(
-            MarkdownExtractor.imageURLs(in: rendered, range: NSRange(location: 0, length: rendered.length)),
+            MarkdownExtractor.imageURLs(in: rendered.text, range: NSRange(location: 0, length: rendered.text.length)),
             [url]
         )
     }
@@ -553,7 +568,7 @@ final class MarkdownExtractorTests: XCTestCase {
         let rendered = render("![image](file:///tmp/local.png)")
 
         XCTAssertEqual(
-            MarkdownExtractor.imageURLs(in: rendered, range: NSRange(location: 0, length: rendered.length)),
+            MarkdownExtractor.imageURLs(in: rendered.text, range: NSRange(location: 0, length: rendered.text.length)),
             []
         )
     }
@@ -562,7 +577,7 @@ final class MarkdownExtractorTests: XCTestCase {
         let rendered = render("![image](https://example.com/forest.jpg)")
 
         XCTAssertEqual(
-            MarkdownExtractor.imageURLs(in: rendered, range: NSRange(location: 0, length: 0)),
+            MarkdownExtractor.imageURLs(in: rendered.text, range: NSRange(location: 0, length: 0)),
             []
         )
     }

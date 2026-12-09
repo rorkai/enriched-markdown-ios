@@ -22,9 +22,7 @@ final class ImageRenderer: NodeRenderer {
             requestHeaders: requestHeaders
         )
 
-        var attributes: [NSAttributedString.Key: Any] = [.attachment: attachment]
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: [.attachment: attachment], of: node, to: output)
     }
 
     private func isInlineImage(in output: NSAttributedString) -> Bool {

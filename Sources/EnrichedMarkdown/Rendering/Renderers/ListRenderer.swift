@@ -22,7 +22,8 @@ final class ListRenderer: NodeRenderer {
             _ = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: startLocation,
-                marginTop: config.list.marginTop ?? 0
+                marginTop: config.list.marginTop ?? 0,
+                context: context
             )
         } else {
             ParagraphStyleHelpers.ensureStartingOnNewLine(in: output)

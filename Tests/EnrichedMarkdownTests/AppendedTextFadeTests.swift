@@ -20,6 +20,13 @@ final class AppendedTextFadeTests: XCTestCase {
         return MarkdownStyleConfiguration.resolve(layers: [.default, theme], traitCollection: traits)
     }()
 
+    /// The options that the view parses with while it fades appended text.
+    private static let options: MarkdownParsingOptions = {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        return options
+    }()
+
     private var windows: [UIWindow] = []
 
     override func tearDown() {
@@ -30,50 +37,226 @@ final class AppendedTextFadeTests: XCTestCase {
 
     // MARK: - What a render adds
 
-    private func change(
+    private static func render(
+        _ markdown: String,
+        options: MarkdownParsingOptions = AppendedTextFadeTests.options,
+        config: MarkdownStyleConfiguration = AppendedTextFadeTests.config,
+        writingDirection: MarkdownWritingDirection = .firstStrong
+    ) -> RenderedMarkdown {
+        MarkdownRenderer.render(
+            markdown,
+            config: config,
+            options: options,
+            imageRequestHeaders: [:],
+            plugins: [],
+            writingDirection: writingDirection
+        )
+    }
+
+    /// Where each fade that began in `previous` starts once `next` renders, followed by where the
+    /// text that `next` adds starts.
+    private func starts(
         _ previous: String,
         _ next: String,
-        moving positions: [Int] = []
-    ) -> (added: Int, positions: [Int])? {
-        AppendedTextFade.change(from: previous as NSString, to: next as NSString, moving: positions)
+        fades: [(start: Int, sourceStart: Int)] = [],
+        options: MarkdownParsingOptions = AppendedTextFadeTests.options
+    ) -> [Int] {
+        let previousText = Self.render(previous, options: options).text
+        let nextRender = Self.render(next, options: options)
+        return AppendedTextFade.starts(
+            of: fades + [(previousText.length, previous.utf8.count)],
+            from: previousText,
+            to: nextRender.text,
+            sourceMap: nextRender.sourceMap
+        )
     }
 
     func testAddedTextStartsAtTheOldEnd() {
-        XCTAssertEqual(change("Hello", "Hello world")?.added, 5)
+        XCTAssertEqual(starts("Hello", "Hello world"), [5])
     }
 
     func testTextThatDoesNotGrowAddsNothing() {
-        XCTAssertEqual(change("Hello", "Hello")?.added, 5)
+        XCTAssertEqual(starts("Hello", "Hello"), [5])
     }
 
     func testRestyledTextAddsOnlyTheNewWords() {
-        XCTAssertEqual(change("**Days", "Days kept")?.added, 4)
+        XCTAssertEqual(starts("**Days", "**Days** kept"), [4])
     }
 
     func testAReparseLeavesShownLettersOutOfTheAddition() {
-        let result = change("Prefix word", "Prefix _word_s", moving: [7])
-        XCTAssertEqual(result?.added, 12)
-        XCTAssertEqual(result?.positions, [7])
+        XCTAssertEqual(starts("Prefix _word_", "Prefix _word_s", fades: [(7, 7)]), [7, 13])
     }
 
     func testAFadeKeepsItsLettersThroughAReparse() {
-        let result = change("Start **bold", "Start bold next", moving: [10])
-        XCTAssertEqual(result?.added, 10)
-        XCTAssertEqual(result?.positions, [8])
+        XCTAssertEqual(starts("Start **bold", "Start **bold** next", fades: [(10, 10)]), [8, 10])
+    }
+
+    func testCompletingAnEscapeAddsOnlyTheEscapedCharacter() {
+        var options = Self.options
+        options.admonitions = true
+        let previous = "[r]\n\n> [!NOTE]\n> \\"
+        XCTAssertEqual(starts(previous, previous + "#\n\n[r]: /url", options: options), [7])
+    }
+
+    func testClosingALinkAddsOnlyTheWordsAfterIt() {
+        let link = "See [the guide](https://example.org/guide"
+        XCTAssertEqual(starts(link, link + ") for guidance."), [13])
+        XCTAssertEqual(starts("Look ![alt](https://example.org/a.png", "Look ![alt](https://example.org/a.png) here"), [6])
+    }
+
+    func testEscapesAndEntitiesInARestyledRunKeepTheirLettersShown() {
+        XCTAssertEqual(starts("**a \\* b", "**a \\* bc**"), [5])
+        XCTAssertEqual(starts("**a &amp; b", "**a &amp; bc**"), [4])
+    }
+
+    func testARestyleFarBeforeTheEndKeepsItsTextShown() {
+        let long = String(repeating: "a", count: 3_000)
+        XCTAssertEqual(starts("*" + long, "*" + long + "* more"), [3_000])
     }
 
     func testAnAdditionStartsAtTheStartOfACharacter() {
-        XCTAssertEqual(change("*A", "A😀")?.added, 1)
+        XCTAssertEqual(starts("*A", "*A*😀"), [1])
     }
 
     func testAnAdditionThatExtendsAShownCharacterStartsAfterIt() {
-        XCTAssertEqual(change("Like 👍", "Like 👍🏽 more")?.added, 9)
-        XCTAssertEqual(change("Flag 🇺", "Flag 🇺🇸")?.added, 9)
+        XCTAssertEqual(starts("Like 👍", "Like 👍🏽 more"), [9])
+        XCTAssertEqual(starts("Flag 🇺", "Flag 🇺🇸"), [9])
     }
 
-    func testARewriteLongerThanADiffShowsAtOnce() {
-        let long = String(repeating: "a", count: AppendedTextFade.longestRewrite + 1)
-        XCTAssertNil(change("*" + long, long + " more"))
+    func testAnAdditionInsideARestyledRunStartsAtItsCharacter() {
+        XCTAssertEqual(starts("**é😀x", "**é😀xy**"), [4])
+    }
+
+    func testClosingALinkBeforePunctuationAddsOnlyThePunctuation() {
+        XCTAssertEqual(starts("See [go](https://example.org", "See [go](https://example.org)."), [6])
+    }
+
+    func testALateReferenceDefinitionKeepsTheBlocksAfterItShown() {
+        let list = "[r]\n\n- ```\n  one\n  two\n  ```\n"
+        let listText = MarkdownRenderer.render(list + "\n[r]: /url", config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThanOrEqual(starts(list, list + "\n[r]: /url")[0], NSMaxRange(listText.range(of: "two")))
+
+        let image = "[r]\n\n![](pic.png)\n"
+        let imageText = MarkdownRenderer.render(image + "\n[r]: /url", config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThan(starts(image, image + "\n[r]: /url")[0], imageText.range(of: "\u{FFFC}").location)
+    }
+
+    func testClosingAFenceKeepsItsLastLineShown() {
+        let fence = "[r]\n\n```\nold"
+        let next = fence + "\n```\n\n[r]: /url"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThanOrEqual(starts(fence, next)[0], NSMaxRange(text.range(of: "old")))
+    }
+
+    func testTextTheParserRewritesKeepsItsShownLetters() {
+        XCTAssertEqual(starts("`a\r\nb", "`a\r\nbc`"), [3])
+        XCTAssertEqual(starts("**a &amp;&", "**a &amp;&b**"), [3])
+    }
+
+    func testAFadeAtTheFirstChangedCharacterFollowsItsText() {
+        XCTAssertEqual(starts("Prefix _word_", "Prefix _word_s", fades: [(7, 8)]), [8, 13])
+    }
+
+    func testNewTextThatRepeatsShownCharactersStillFades() {
+        XCTAssertEqual(starts("See [](url", "See [](url)[raw]"), [4])
+    }
+
+    func testAnImageBelongsToTheMarkdownWhereItStarts() {
+        XCTAssertEqual(starts("[p]: /pic.png\n\nHello", "[p]: /pic.png\n\nHello world ![][p]"), [5])
+
+        let image = "[r]\n\n![](a&b.png)\n"
+        let text = MarkdownRenderer.render(image + "\n[r]: /url", config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThan(starts(image, image + "\n[r]: /url")[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testALateReferenceDefinitionKeepsARuleAndAnEmptyTableShown() {
+        for block in ["---", "| |\r\n|-|\r\n| |"] {
+            let previous = "[r]\r\n\r\n" + block
+            let next = previous + "\r\n\r\n[r]: /url"
+            let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+            XCTAssertGreaterThan(starts(previous, next)[0], text.range(of: "\u{FFFC}").location, block)
+        }
+    }
+
+    func testEachEmptyTableFadesFromWhereItOpens() {
+        let table = "| |\n|-|\n| |"
+        let next = table + "\n\n" + table
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        let start = starts(table, next)[0]
+        XCTAssertGreaterThan(start, text.range(of: "\u{FFFC}").location)
+        XCTAssertLessThanOrEqual(start, text.range(of: "\u{FFFC}", options: .backwards).location)
+    }
+
+    func testATableStaysShownWhenItsCellsGainText() {
+        let table = "| |\n|-|\n| |"
+        let text = MarkdownRenderer.render(table + "\n| word |", config: Self.config, options: Self.options).string as NSString
+        XCTAssertGreaterThan(starts(table, table + "\n| word |")[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testAnImageFadesFromItsOwnOpeningMark() {
+        for previous in ["| old |\n|-|\n| old | ![ignored](x) |", "``` ![\n```"] {
+            let next = previous + "\n\n![](good.png)"
+            let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+            let image = text.range(of: "\u{FFFC}", options: .backwards).location
+            XCTAssertLessThanOrEqual(starts(previous, next)[0], image, previous)
+        }
+    }
+
+    func testATableAfterRemovedReferenceDefinitionsFadesIn() {
+        let previous = "intro\n\n[r]: /url"
+        let next = previous + "\n---\n|---|"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testATableAfterATaskCheckboxFadesIn() {
+        let previous = "intro\n\n- [x] "
+        let next = previous + "| new |\n  |---|"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}").location)
+    }
+
+    func testATableWhoseHeaderRowATaskCheckboxLeftEmptyFadesIn() {
+        let previous = "intro\n\n- [x]\n"
+        let next = previous + "  |---|"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}", options: .backwards).location)
+    }
+
+    func testARuleAfterASetextHeadingFadesIn() {
+        let previous = "Title\r\n---"
+        let next = previous + "\r\n\r\n***"
+        let text = MarkdownRenderer.render(next, config: Self.config, options: Self.options).string as NSString
+        XCTAssertLessThanOrEqual(starts(previous, next)[0], text.range(of: "\u{FFFC}", options: .backwards).location)
+    }
+
+    func testFindingWhereFadesStartInALongRestyledRunIsQuick() {
+        for unit in ["word", "xéxxx"] {
+            let words = Array(repeating: unit, count: 400_000).joined(separator: " ")
+            let previous = Self.render("*" + words).text
+            let next = Self.render("*" + words + "* more")
+            let fades = (1...4).map { index in
+                (start: index * 80_000 * (unit.utf16.count + 1), sourceStart: index * 80_000 * (unit.utf8.count + 1) + 1)
+            }
+
+            let started = threadTime()
+            let starts = AppendedTextFade.starts(
+                of: fades + [(previous.length, words.utf8.count + 1)],
+                from: previous,
+                to: next.text,
+                sourceMap: next.sourceMap
+            )
+            let elapsed = threadTime() - started
+
+            XCTAssertEqual(starts, fades.map(\.start) + [words.utf16.count], unit)
+            XCTAssertLessThan(elapsed, 0.005, "finding where 5 fades start in a run of \(unit) took \(elapsed) s")
+        }
+    }
+
+    private func threadTime() -> TimeInterval {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000
     }
 
     func testOnlyMarkdownThatGrowsOrStaysContinues() {
@@ -128,7 +311,11 @@ final class AppendedTextFadeTests: XCTestCase {
             recolored.addAttribute(.foregroundColor, value: color, range: NSRange(location: location, length: word.count))
             location += word.count + 1
         }
-        textView.setMarkdownAttributedText(recolored, markdown: "Prefix " + words + "\n")
+        textView.setMarkdownAttributedText(
+            recolored,
+            markdown: "Prefix " + words + "\n",
+            sourceMap: Self.render("Prefix " + words).sourceMap
+        )
         resize(textView, width: textView.frame.width)
         let recoloredMiddle = drawnAlpha(of: textView)
         advance(by: AppendedTextFade.duration / 4, in: textView)
@@ -174,7 +361,7 @@ final class AppendedTextFadeTests: XCTestCase {
     }
 
     func testAReparseKeepsShownLettersShown() {
-        let expected = drawnInk(of: installedTextView(showing: "Prefix \\_word"), near: Self.ink)
+        let expected = drawnInk(of: installedTextView(showing: "Prefix \\_word\\_"), near: Self.ink)
         let textView = installedTextView(showing: "Prefix _word_", fades: true)
 
         show("Prefix _word_s", in: textView)
@@ -197,6 +384,30 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertGreaterThan(first, shown + added * 0.4, "the fading letters went back to hidden")
         XCTAssertLessThan(first, shown + added * 0.95, "the fading letters jumped to full opacity")
         XCTAssertEqual(drawnInk(of: textView, near: Self.ink), expected, accuracy: expected * 0.005)
+    }
+
+    func testClosingALinkFadesOnlyTheWordsAfterIt() {
+        let link = "See [the guide](https://example.org/guide"
+        let closed = installedTextView(showing: link + ")")
+        let shown = drawnInk(of: closed, near: Self.ink)
+        let linkShown = drawnInk(of: closed, near: Self.linkInk)
+        let textView = installedTextView(showing: link, fades: true)
+
+        show(link + ") for guidance.", in: textView)
+
+        XCTAssertEqual(drawnInk(of: textView, near: Self.ink), shown, accuracy: shown * 0.02, "new words showed on their first frame")
+        XCTAssertEqual(drawnInk(of: textView, near: Self.linkInk), linkShown, accuracy: linkShown * 0.02, "the link text hid")
+    }
+
+    func testATableHeaderStaysShownWhenItsDelimiterRowArrives() {
+        let header = "Intro\n\n| Name | Value |"
+        let table = header + "\n|------|-------|"
+        let expected = drawnAlpha(of: installedTextView(showing: table))
+        let textView = installedTextView(showing: header, fades: true)
+
+        show(table, in: textView)
+
+        XCTAssertEqual(drawnAlpha(of: textView), expected, accuracy: expected * 0.01, "the header hid when the table formed")
     }
 
     func testReplacedTextShowsAtOnceAndEndsTheFade() {
@@ -436,14 +647,15 @@ final class AppendedTextFadeTests: XCTestCase {
     }
 
     func testAnAdditionToLatinTextInARightToLeftParagraphHidesOnlyItself() {
-        let render = { MarkdownRenderer.render($0, config: Self.config, writingDirection: .rightToLeft) }
-        let hiddenText = NSMutableAttributedString(attributedString: render("Build it."))
+        let render = { Self.render($0, writingDirection: .rightToLeft) }
+        let hiddenText = NSMutableAttributedString(attributedString: render("Build it.").text)
         hiddenText.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 8, length: 1))
         let hidden = drawnPixels(of: installedTextView(showing: hiddenText, markdown: "Build it."))
-        let full = drawnPixels(of: installedTextView(showing: render("Build it."), markdown: "Build it."))
-        let textView = installedTextView(showing: render("Build it"), markdown: "Build it", fades: true)
+        let full = drawnPixels(of: installedTextView(showing: render("Build it.").text, markdown: "Build it."))
+        let textView = installedTextView(showing: render("Build it").text, markdown: "Build it", fades: true)
 
-        textView.setMarkdownAttributedText(render("Build it."), markdown: "Build it.")
+        let next = render("Build it.")
+        textView.setMarkdownAttributedText(next.text, markdown: "Build it.", sourceMap: next.sourceMap)
         resize(textView, width: textView.frame.width)
 
         XCTAssertLessThan(distance(drawnPixels(of: textView), hidden), distance(full, hidden) * 0.1)
@@ -579,6 +791,23 @@ final class AppendedTextFadeTests: XCTestCase {
         XCTAssertNil(storage.value as? AppendedTextFade)
     }
 
+    func testTheViewParsesSourceSpansOnlyWhileItFades() throws {
+        func hasSpans(_ textView: MarkdownTextView) -> Bool {
+            let source = (textView.delegate as? MarkdownTextViewRepresentable.Coordinator)?.source
+            return source?.sourceMap.runs.contains { $0.position != nil } ?? false
+        }
+        let (host, textView) = try hostedTextView(showing: "Prefix", fades: false)
+        XCTAssertFalse(hasSpans(textView))
+
+        host.rootView = hostedText("Prefix", fades: true)
+        runMainLoop { hasSpans(textView) }
+        XCTAssertTrue(hasSpans(textView))
+
+        host.rootView = hostedText("Prefix", fades: true, reducesMotion: true)
+        runMainLoop { !hasSpans(textView) }
+        XCTAssertFalse(hasSpans(textView))
+    }
+
     func testAddedTextShowsAtOnceWithoutTheModifier() {
         let expected = drawnInk(of: installedTextView(showing: "Prefix Tail"), near: Self.ink)
         let textView = installedTextView(showing: "Prefix")
@@ -681,7 +910,8 @@ final class AppendedTextFadeTests: XCTestCase {
         in textView: MarkdownTextView,
         config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) {
-        textView.setMarkdownAttributedText(MarkdownRenderer.render(markdown, config: config), markdown: markdown)
+        let rendered = Self.render(markdown, options: textView.fadesInAppendedText ? Self.options : .commonMark, config: config)
+        textView.setMarkdownAttributedText(rendered.text, markdown: markdown, sourceMap: rendered.sourceMap)
         resize(textView, width: textView.frame.width)
     }
 

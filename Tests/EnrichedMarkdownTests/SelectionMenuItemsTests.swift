@@ -10,8 +10,8 @@ final class SelectionMenuItemsTests: XCTestCase {
         config = MarkdownStyleConfiguration.baseline()
     }
 
-    private func render(_ markdown: String) -> NSAttributedString {
-        MarkdownRenderer.render(markdown, config: config)
+    private func render(_ markdown: String) -> RenderedMarkdown {
+        MarkdownRenderer.render(markdown, config: config, options: .commonMark, imageRequestHeaders: [:], plugins: [])
     }
 
     private func fullRange(of attributedText: NSAttributedString) -> NSRange {
@@ -22,13 +22,13 @@ final class SelectionMenuItemsTests: XCTestCase {
 
     func testBuildIncludesCopyMarkdownForPartialSelection() {
         let rendered = render("Forests cover **31%** of land.")
-        let range = (rendered.string as NSString).range(of: "31%")
+        let range = (rendered.text.string as NSString).range(of: "31%")
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
             selectedRange: range,
-            attributedText: rendered,
-            source: RenderedSource(markdown: "Forests cover **31%** of land.", options: .commonMark)
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: "Forests cover **31%** of land.", options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertEqual(specs.count, 1)
@@ -45,9 +45,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: source, options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: source, options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertEqual(specs.first?.pasteboardString, source)
@@ -58,9 +58,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(copyAsMarkdown: false),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: "Hello world", options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: "Hello world", options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertTrue(specs.isEmpty)
@@ -71,9 +71,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(copyAsMarkdownLabel: "Kopiuj jako Markdown"),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: "Hello world", options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: "Hello world", options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertEqual(specs.first?.title, "Kopiuj jako Markdown")
@@ -85,8 +85,8 @@ final class SelectionMenuItemsTests: XCTestCase {
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
             selectedRange: NSRange(location: 0, length: 0),
-            attributedText: rendered,
-            source: RenderedSource(markdown: "Hello world", options: .commonMark)
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: "Hello world", options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertTrue(specs.isEmpty)
@@ -99,9 +99,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: "No images here.", options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: "No images here.", options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertEqual(specs.map(\.kind), [.copyMarkdown])
@@ -113,9 +113,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: source, options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: source, options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         let imageSpec = specs.first { $0.kind == .copyImageURLs }
@@ -131,9 +131,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: source, options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: source, options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         let imageSpec = specs.first { $0.kind == .copyImageURLs }
@@ -147,9 +147,9 @@ final class SelectionMenuItemsTests: XCTestCase {
 
         let specs = SelectionMenuItems.build(
             config: MarkdownSelectionMenu(copyImageURL: false),
-            selectedRange: fullRange(of: rendered),
-            attributedText: rendered,
-            source: RenderedSource(markdown: source, options: .commonMark)
+            selectedRange: fullRange(of: rendered.text),
+            attributedText: rendered.text,
+            source: RenderedSource(markdown: source, options: .commonMark, sourceMap: rendered.sourceMap)
         )
 
         XCTAssertFalse(specs.contains { $0.kind == .copyImageURLs })
@@ -200,7 +200,7 @@ final class SelectionMenuItemsTests: XCTestCase {
 
     func testSelectEntireDocumentSelectsFullRange() {
         let textView = UITextView()
-        textView.attributedText = render("Hello **world** out there")
+        textView.attributedText = render("Hello **world** out there").text
         textView.selectedRange = NSRange(location: 0, length: 5)
 
         MarkdownTextViewRepresentable.Coordinator.selectEntireDocument(in: textView)

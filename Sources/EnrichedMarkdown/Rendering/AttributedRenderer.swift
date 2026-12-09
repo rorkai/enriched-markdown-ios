@@ -30,7 +30,7 @@ final class AttributedRenderer {
         }
     }
 
-    func renderRoot(_ root: MarkdownASTNode) -> NSMutableAttributedString {
+    func renderRoot(_ root: MarkdownASTNode) -> RenderedMarkdown {
         let context = RenderContext()
         let output = NSMutableAttributedString()
 
@@ -52,10 +52,10 @@ final class AttributedRenderer {
         }
 
         context.clearBlockStyle()
-        TrailingSpacing.strip(from: output, codeBlockPadding: config.codeBlock.padding ?? 0)
+        TrailingSpacing.strip(from: output, codeBlockPadding: config.codeBlock.padding ?? 0, context: context)
         BaselineShiftRenderer.applyShifts(to: output, context: context, config: config)
         SpoilerConcealment.conceal(output, in: NSRange(location: 0, length: output.length))
         factory.applyWritingDirection(to: output)
-        return output
+        return RenderedMarkdown(text: output, sourceMap: context.sourceMap)
     }
 }

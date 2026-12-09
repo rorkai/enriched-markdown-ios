@@ -93,7 +93,7 @@ final class MathBlockViewTests: XCTestCase {
             options: .commonMark,
             imageRequestHeaders: [:],
             plugins: [LaTeXRenderPlugin(typeset: { _, _, _, _ in wide })]
-        )
+        ).text
 
         let textView = MarkdownTextView()
         textView.styleConfig = config

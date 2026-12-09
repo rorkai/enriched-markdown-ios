@@ -31,6 +31,7 @@ enum SelectionMenuItems {
            let markdown = MarkdownExtractor.markdown(
                for: selectedRange,
                in: attributedText,
+               sourceMap: source?.sourceMap ?? SourceMap(),
                sourceMarkdown: source?.markdown,
                options: source?.options ?? .commonMark
            ),

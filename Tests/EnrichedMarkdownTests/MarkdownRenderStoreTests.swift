@@ -80,6 +80,108 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(color, .systemRed)
     }
 
+    func testATaskTappedWhileARenderIsPendingCopiesTheShownMarkdown() {
+        let store = MarkdownRenderStore()
+        let shown = "\\# heading\n\n- [ ] task"
+        render(store, MarkdownRenderInputs(markdown: shown, config: config))
+        store.coordinator.blockAsyncRender = true
+        store.schedule(MarkdownRenderInputs(markdown: shown + "\n\nmore", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+
+        let text = store.attributedText
+        func copy(_ range: NSRange) -> String? {
+            SelectionMenuItems.build(
+                config: MarkdownSelectionMenu(),
+                selectedRange: range,
+                attributedText: text,
+                source: store.source
+            ).first { $0.kind == .copyMarkdown }?.pasteboardString
+        }
+        XCTAssertEqual(copy(NSRange(location: 0, length: text.length)), "\\# heading\n\n- [x] task")
+        XCTAssertEqual(copy((text.string as NSString).range(of: "# heading")), "\\# heading")
+    }
+
+    func testATaskTappedWhileATaskIsInsertedAboveLeavesBothAsTheNewMarkdownHasThem() {
+        let store = MarkdownRenderStore()
+        render(store, MarkdownRenderInputs(markdown: "- [ ] milk", config: config))
+        store.schedule(MarkdownRenderInputs(markdown: "- [ ] call Sam\n- [ ] milk", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        XCTAssertEqual(store.source?.markdown, "- [x] milk")
+        XCTAssertEqual(taskStates(in: store), [true])
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [ ] call Sam\n- [ ] milk")
+        XCTAssertEqual(taskStates(in: store), [false, false])
+    }
+
+    func testATaskTappedBelowACodeSampleLeavesTheSampleAlone() {
+        let store = MarkdownRenderStore()
+        let sample = "```\n- [ ] example\n```\n\n"
+        render(store, MarkdownRenderInputs(markdown: sample + "- [ ] A", config: config))
+        store.schedule(MarkdownRenderInputs(markdown: sample + "- [ ] B", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        XCTAssertEqual(store.source?.markdown, sample + "- [x] A")
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, sample + "- [ ] B")
+        XCTAssertEqual(taskStates(in: store), [false])
+    }
+
+    func testATaskTappedAfterTheCallerResendsTheListChangesOnlyThatTask() {
+        let store = MarkdownRenderStore()
+        let inputs = MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] B", config: config)
+        render(store, inputs)
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        store.schedule(MarkdownRenderInputs(markdown: "other", config: config))
+        var restyled = inputs
+        restyled.config.list.foregroundColor = .systemRed
+        store.schedule(restyled)
+
+        store.applyTaskListToggle(index: 1, checked: true, config: config)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source?.markdown, "- [ ] A\n- [x] B")
+        XCTAssertEqual(taskStates(in: store), [false, true])
+    }
+
+    func testBlankMarkdownAfterATapDuringARestyleStaysBlank() {
+        let store = MarkdownRenderStore()
+        let inputs = MarkdownRenderInputs(markdown: "- [ ] A", config: config)
+        render(store, inputs)
+        var restyled = inputs
+        restyled.config.list.foregroundColor = .systemRed
+        store.schedule(restyled)
+        store.applyTaskListToggle(index: 0, checked: true, config: restyled.config)
+
+        store.schedule(MarkdownRenderInputs(markdown: "", config: config))
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.attributedText.length, 0)
+        XCTAssertNil(store.source)
+    }
+
+    func testMarkdownThatDiffersOnlyInCanonicallyEqualBytesRendersAsTheCallerWroteIt() {
+        let store = MarkdownRenderStore()
+        let varia = String(repeating: "\u{1FEF}", count: 3)
+        let greek = "- [ ] task\n\n\(varia)\ncode\n\(varia)"
+        let fenced = "- [ ] task\n\n```\ncode\n```"
+        XCTAssertEqual(greek, fenced)
+        render(store, MarkdownRenderInputs(markdown: greek, config: config))
+        let inputs = MarkdownRenderInputs(markdown: fenced, config: config)
+
+        store.schedule(inputs)
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+        store.schedule(inputs)
+        drainRenders(of: store)
+
+        XCTAssertEqual(store.source.map { Array($0.markdown.utf8) }, Array(fenced.utf8))
+        XCTAssertEqual(taskStates(in: store), [false])
+        XCTAssertFalse(store.attributedText.string.unicodeScalars.contains("\u{1FEF}"))
+    }
+
     func testFirstFrameRendersInPlaceAndSkipsTheScheduleThatFollows() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)
@@ -121,6 +223,19 @@ final class MarkdownRenderStoreTests: XCTestCase {
         drainRenders(of: store)
         cancellable.cancel()
         XCTAssertEqual(published, 1, "render applied")
+    }
+
+    /// Whether each task in the store's text is checked, in task index order.
+    private func taskStates(in store: MarkdownRenderStore) -> [Bool] {
+        let text = store.attributedText
+        var states: [Int: Bool] = [:]
+        text.enumerateAttribute(MarkdownAttribute.taskListIndex, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let index = MarkdownAttributeValue.intValue(from: value), states[index] == nil,
+                  let checked = text.attribute(MarkdownAttribute.taskListItem, at: range.location, effectiveRange: nil)
+            else { return }
+            states[index] = MarkdownAttributeValue.boolValue(from: checked)
+        }
+        return states.keys.sorted().compactMap { states[$0] }
     }
 
     /// Fails if `body` makes the store publish, now or once every render it

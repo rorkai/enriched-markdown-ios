@@ -187,6 +187,7 @@ struct MD_CTX_tag {
     SZ size;
     MD_PARSER parser;
     void* userdata;
+    void (*opener)(MD_OFFSET, void*);
 
     /* When this is true, it allows some optimizations. */
     int doc_ends_with_newline;
@@ -5026,6 +5027,8 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                     title_mark = opener+2;
                     MD_ASSERT(title_mark->ch == 'D');
 
+                    if(ctx->opener != NULL  &&  mark->ch == '!')
+                        ctx->opener(mark->beg, ctx->userdata);
                     MD_CHECK(md_enter_leave_span_a(ctx, (mark->ch != ']'),
                                 (opener->ch == '!' ? MD_SPAN_IMG : MD_SPAN_A),
                                 STR(dest_mark->beg), dest_mark->end - dest_mark->beg, false,
@@ -5560,6 +5563,16 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
         default:
             /* Noop. */
             break;
+    }
+
+    if(ctx->opener != NULL  &&  block->n_lines > 0) {
+        const MD_LINE* lines = (const MD_LINE*)(block + 1);
+        if(block->type == MD_BLOCK_CODE)
+            ctx->opener(((const MD_VERBATIMLINE*)(block + 1))->beg, ctx->userdata);
+        else if(block->type == MD_BLOCK_HR)
+            ctx->opener(lines[0].beg, ctx->userdata);
+        else if(block->type == MD_BLOCK_TABLE)
+            ctx->opener((lines[0].beg < lines[0].end  ||  block->n_lines < 2) ? lines[0].beg : lines[1].beg, ctx->userdata);
     }
 
     if(!is_in_tight_list  ||  block->type != MD_BLOCK_P)
@@ -7295,6 +7308,13 @@ abort:
 int
 md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userdata)
 {
+    return md_parse_with_openers(text, size, parser, NULL, userdata);
+}
+
+int
+md_parse_with_openers(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser,
+                      void (*opener)(MD_OFFSET, void*), void* userdata)
+{
     MD_CTX ctx;
     int i;
     int ret;
@@ -7311,6 +7331,7 @@ md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userd
     ctx.size = size;
     memcpy(&ctx.parser, parser, sizeof(MD_PARSER));
     ctx.userdata = userdata;
+    ctx.opener = opener;
     ctx.code_indent_offset = (ctx.parser.flags & MD_FLAG_NOINDENTEDCODEBLOCKS) ? (OFF)(-1) : 4;
     md_build_mark_char_map(&ctx);
     ctx.doc_ends_with_newline = (size > 0  &&  ISNEWLINE_(text[size-1]));

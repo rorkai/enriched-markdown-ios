@@ -18,6 +18,7 @@ static_assert(static_cast<int>(Markdown::NodeType::Admonition) == 32,
 
 struct EMCParseResult {
   std::shared_ptr<Markdown::MarkdownASTNode> root;
+  Markdown::SourceSpans sourceSpans;
 };
 
 struct EMASTAttributeIterator {
@@ -31,18 +32,8 @@ const Markdown::MarkdownASTNode *asNode(const void *node) {
   return static_cast<const Markdown::MarkdownASTNode *>(node);
 }
 
-} // namespace
-
-extern "C" {
-
-EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latexMath, int superscript, int subscript,
-                                  int highlight, int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines,
-                                  int admonitions) {
-  auto *result = new (std::nothrow) EMCParseResult();
-  if (!result) {
-    return nullptr;
-  }
-
+Markdown::Md4cFlags md4cFlags(int underline, int latexMath, int superscript, int subscript, int highlight,
+                              int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines, int admonitions) {
   Markdown::Md4cFlags flags;
   flags.underline = underline != 0;
   flags.latexMath = latexMath != 0;
@@ -53,11 +44,45 @@ EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latex
   flags.permissiveAutolinks = permissiveAutolinks != 0;
   flags.preserveBlankLines = preserveBlankLines != 0;
   flags.admonitions = admonitions != 0;
+  return flags;
+}
+
+} // namespace
+
+extern "C" {
+
+EMCParseResult *em_parse_markdown(const char *markdown, int underline, int latexMath, int superscript, int subscript,
+                                  int highlight, int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines,
+                                  int admonitions) {
+  return em_parse_markdown_with_source_spans(markdown, underline, latexMath, superscript, subscript, highlight,
+                                             hardSoftBreaks, permissiveAutolinks, preserveBlankLines, admonitions, 0);
+}
+
+EMCParseResult *em_parse_markdown_with_source_spans(const char *markdown, int underline, int latexMath,
+                                                    int superscript, int subscript, int highlight,
+                                                    int hardSoftBreaks, int permissiveAutolinks,
+                                                    int preserveBlankLines, int admonitions, int sourceSpans) {
+  auto *result = new (std::nothrow) EMCParseResult();
+  if (!result) {
+    return nullptr;
+  }
+
+  auto flags = md4cFlags(underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, permissiveAutolinks,
+                         preserveBlankLines, admonitions);
+  flags.sourceSpans = sourceSpans != 0;
 
   Markdown::MD4CParser parser;
   // TODO: when implementing flavor support, pass isGFM based on the flavor instead of the default.
   result->root = parser.parse(markdown ? std::string(markdown) : "", flags);
+  result->sourceSpans = parser.takeSourceSpans();
   return result;
+}
+
+unsigned em_md4c_flag_mask(int underline, int latexMath, int superscript, int subscript, int highlight,
+                           int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines, int admonitions) {
+  return Markdown::MD4CParser::md4cFlagMask(md4cFlags(underline, latexMath, superscript, subscript, highlight,
+                                                      hardSoftBreaks, permissiveAutolinks, preserveBlankLines,
+                                                      admonitions));
 }
 
 void em_parse_result_release(EMCParseResult *result) {
@@ -83,6 +108,29 @@ const char *em_ast_node_content(const void *node) {
     return "";
   }
   return asNode(node)->content.c_str();
+}
+
+size_t em_ast_node_source_span_count(const EMCParseResult *result, const void *node) {
+  if (!result || !node) {
+    return 0;
+  }
+  auto spans = result->sourceSpans.find(asNode(node));
+  return spans == result->sourceSpans.end() ? 0 : spans->second.size();
+}
+
+void em_ast_node_source_span_at(const EMCParseResult *result, const void *node, size_t index,
+                                size_t *contentStart, size_t *sourceStart, size_t *length) {
+  if (!result || !node) {
+    return;
+  }
+  auto spans = result->sourceSpans.find(asNode(node));
+  if (spans == result->sourceSpans.end() || index >= spans->second.size()) {
+    return;
+  }
+  const auto &span = spans->second[index];
+  *contentStart = span.contentStart;
+  *sourceStart = span.sourceStart;
+  *length = span.length;
 }
 
 size_t em_ast_node_child_count(const void *node) {

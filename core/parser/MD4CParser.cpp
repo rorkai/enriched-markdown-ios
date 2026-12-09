@@ -1,6 +1,7 @@
 #include "MD4CParser.hpp"
 #include "../md4c/md4c.h"
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -20,7 +21,13 @@ public:
   std::shared_ptr<MarkdownASTNode> root;
   std::vector<std::shared_ptr<MarkdownASTNode>> nodeStack;
   std::string currentText;
+  std::vector<SourceSpan> currentSpans;
+  SourceSpans sourceSpans;
   const char *inputText = nullptr;
+  size_t inputSize = 0;
+  bool recordsSourceSpans = false;
+  bool hasOpener = false;
+  uint32_t opener = 0;
   bool inHtmlBlock = false;
   std::string htmlBlockContent;
 
@@ -31,6 +38,7 @@ public:
   static const std::string ATTR_LANGUAGE;
   static const std::string ATTR_IS_TASK;
   static const std::string ATTR_TASK_CHECKED;
+  static const std::string ATTR_TASK_MARK_OFFSET;
   static const std::string ATTR_START;
   static const std::string ATTR_BLANK_LINE_COUNT;
   static const std::string ATTR_ADMONITION_TYPE;
@@ -45,6 +53,9 @@ public:
     nodeStack.push_back(root);
     currentText.clear();
     currentText.reserve(256);
+    currentSpans.clear();
+    sourceSpans.clear();
+    hasOpener = false;
     inHtmlBlock = false;
     htmlBlockContent.clear();
   }
@@ -53,8 +64,67 @@ public:
     if (!currentText.empty() && !nodeStack.empty()) {
       auto textNode = std::make_shared<MarkdownASTNode>(NodeType::Text);
       textNode->content = std::move(currentText);
+      if (!currentSpans.empty()) {
+        sourceSpans.emplace(textNode.get(), std::move(currentSpans));
+        currentSpans.clear();
+      }
       nodeStack.back()->addChild(std::move(textNode));
       currentText.clear();
+    }
+  }
+
+  // md4c passes text that it copies from the input as a pointer into the input, and text that it
+  // makes up, such as code indentation, from its own buffers.
+  bool sourceOffset(const char *text, size_t size, uint32_t &offset) const {
+    auto address = reinterpret_cast<uintptr_t>(text);
+    auto start = reinterpret_cast<uintptr_t>(inputText);
+    if (!inputText || address < start || address - start > inputSize || size > inputSize - (address - start) ||
+        inputSize > UINT32_MAX) {
+      return false;
+    }
+    offset = static_cast<uint32_t>(address - start);
+    return true;
+  }
+
+  void appendText(const char *text, size_t size) {
+    uint32_t offset;
+    if (recordsSourceSpans && sourceOffset(text, size, offset)) {
+      auto contentStart = static_cast<uint32_t>(currentText.size());
+      if (contentStart == 0 && isEscaped(offset)) {
+        currentSpans.push_back({0, offset - 1, 0});
+      }
+      if (!currentSpans.empty() && currentSpans.back().contentStart + currentSpans.back().length == contentStart &&
+          currentSpans.back().sourceStart + currentSpans.back().length == offset) {
+        currentSpans.back().length += static_cast<uint32_t>(size);
+      } else {
+        currentSpans.push_back({contentStart, offset, static_cast<uint32_t>(size)});
+      }
+    }
+    currentText.append(text, size);
+  }
+
+  // Whether an odd run of backslashes right before the input byte at offset escapes it.
+  bool isEscaped(uint32_t offset) const {
+    if (!std::ispunct(static_cast<unsigned char>(inputText[offset]))) {
+      return false;
+    }
+    uint32_t backslashes = 0;
+    while (backslashes < offset && inputText[offset - backslashes - 1] == '\\') {
+      backslashes++;
+    }
+    return backslashes % 2 == 1;
+  }
+
+  static void noteOpener(MD_OFFSET offset, void *userdata) {
+    auto *impl = static_cast<Impl *>(userdata);
+    impl->hasOpener = true;
+    impl->opener = offset;
+  }
+
+  // md4c reports an opener right before it enters the block or the image it belongs to.
+  void recordOpener(const MarkdownASTNode *node) {
+    if (hasOpener) {
+      sourceSpans[node].push_back({0, opener, 0});
     }
   }
 
@@ -162,6 +232,7 @@ public:
           if (li->is_task) {
             node->setAttribute(ATTR_IS_TASK, "true");
             node->setAttribute(ATTR_TASK_CHECKED, (li->task_mark == 'x' || li->task_mark == 'X') ? "true" : "false");
+            node->setAttribute(ATTR_TASK_MARK_OFFSET, std::to_string(li->task_mark_offset));
           }
         }
         impl->pushNode(node);
@@ -183,12 +254,15 @@ public:
             node->setAttribute(ATTR_LANGUAGE, lang);
           }
         }
+        impl->recordOpener(node.get());
         impl->pushNode(node);
         break;
       }
 
       case MD_BLOCK_HR: {
-        impl->pushNode(std::make_shared<MarkdownASTNode>(NodeType::ThematicBreak));
+        auto node = std::make_shared<MarkdownASTNode>(NodeType::ThematicBreak);
+        impl->recordOpener(node.get());
+        impl->pushNode(node);
         break;
       }
 
@@ -210,6 +284,7 @@ public:
           node->setAttribute("headRowCount", std::to_string(tableDetail->head_row_count));
           node->setAttribute("bodyRowCount", std::to_string(tableDetail->body_row_count));
         }
+        impl->recordOpener(node.get());
         impl->pushNode(node);
         break;
       }
@@ -267,6 +342,7 @@ public:
         break;
     }
 
+    impl->hasOpener = false;
     return 0;
   }
 
@@ -350,6 +426,7 @@ public:
             node->setAttribute(ATTR_TITLE, title);
           }
         }
+        impl->recordOpener(node.get());
         impl->pushNode(node);
         break;
       }
@@ -388,6 +465,7 @@ public:
         break;
     }
 
+    impl->hasOpener = false;
     return 0;
   }
 
@@ -428,7 +506,7 @@ public:
 
     // Handle text content (normal text, code text, LaTeX math, etc.)
     if (type == MD_TEXT_NORMAL || type == MD_TEXT_CODE || type == MD_TEXT_LATEXMATH) {
-      impl->currentText.append(text, size);
+      impl->appendText(text, size);
     }
 
     return 0;
@@ -798,9 +876,16 @@ MD4CParser::MD4CParser() : impl_(std::make_unique<Impl>()) {}
 
 MD4CParser::~MD4CParser() = default;
 
+SourceSpans MD4CParser::takeSourceSpans() {
+  SourceSpans spans = std::move(impl_->sourceSpans);
+  impl_->sourceSpans.clear();
+  return spans;
+}
+
 std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, const Md4cFlags &md4cFlags,
                                                    bool isGFM) {
   if (markdown.empty()) {
+    impl_->sourceSpans.clear();
     return std::make_shared<MarkdownASTNode>(NodeType::Document);
   }
 
@@ -816,7 +901,40 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
 
   impl_->reset(estimatedDepth);
   impl_->inputText = markdown.c_str();
+  impl_->inputSize = markdown.size();
+  impl_->recordsSourceSpans = md4cFlags.sourceSpans;
 
+  unsigned flags = md4cFlagMask(md4cFlags, isGFM);
+
+  // Configure MD4C parser with callbacks
+  MD_PARSER parser = {
+      0, // abi_version
+      flags,   &Impl::enterBlock, &Impl::leaveBlock, &Impl::enterSpan, &Impl::leaveSpan, &Impl::text,
+      nullptr, // debug_log
+      nullptr  // syntax
+  };
+
+  // Parse the markdown
+  int result = md_parse_with_openers(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser,
+                                     md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr, impl_.get());
+
+  if (result != 0) {
+    // Parsing failed, return empty document
+    return std::make_shared<MarkdownASTNode>(NodeType::Document);
+  }
+
+  impl_->flushText();
+
+  if (impl_->root) {
+    promoteDisplayMathFromParagraphs(*impl_->root);
+    wrapListItemInlineRuns(*impl_->root);
+    promoteVideosFromListItems(*impl_->root);
+  }
+
+  return impl_->root ? impl_->root : std::make_shared<MarkdownASTNode>(NodeType::Document);
+}
+
+unsigned MD4CParser::md4cFlagMask(const Md4cFlags &md4cFlags, bool isGFM) {
   unsigned flags = MD_FLAG_NOHTMLSPANS | MD_FLAG_SPOILERS;
   if (isGFM) {
     flags |= MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_TASKLISTS;
@@ -848,32 +966,7 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
   if (md4cFlags.admonitions) {
     flags |= MD_FLAG_ADMONITIONS;
   }
-
-  // Configure MD4C parser with callbacks
-  MD_PARSER parser = {
-      0, // abi_version
-      flags,   &Impl::enterBlock, &Impl::leaveBlock, &Impl::enterSpan, &Impl::leaveSpan, &Impl::text,
-      nullptr, // debug_log
-      nullptr  // syntax
-  };
-
-  // Parse the markdown
-  int result = md_parse(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser, impl_.get());
-
-  if (result != 0) {
-    // Parsing failed, return empty document
-    return std::make_shared<MarkdownASTNode>(NodeType::Document);
-  }
-
-  impl_->flushText();
-
-  if (impl_->root) {
-    promoteDisplayMathFromParagraphs(*impl_->root);
-    wrapListItemInlineRuns(*impl_->root);
-    promoteVideosFromListItems(*impl_->root);
-  }
-
-  return impl_->root ? impl_->root : std::make_shared<MarkdownASTNode>(NodeType::Document);
+  return flags;
 }
 
 // Static member definitions
@@ -884,6 +977,7 @@ const std::string MD4CParser::Impl::ATTR_FENCE_CHAR = "fenceChar";
 const std::string MD4CParser::Impl::ATTR_LANGUAGE = "language";
 const std::string MD4CParser::Impl::ATTR_IS_TASK = "isTask";
 const std::string MD4CParser::Impl::ATTR_TASK_CHECKED = "taskChecked";
+const std::string MD4CParser::Impl::ATTR_TASK_MARK_OFFSET = "taskMarkOffset";
 const std::string MD4CParser::Impl::ATTR_START = "start";
 const std::string MD4CParser::Impl::ATTR_BLANK_LINE_COUNT = "count";
 const std::string MD4CParser::Impl::ATTR_ADMONITION_TYPE = "admonitionType";

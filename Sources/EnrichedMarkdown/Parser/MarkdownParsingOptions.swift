@@ -12,6 +12,11 @@ public struct MarkdownParsingOptions: Sendable, Equatable {
     /// EnrichedMarkdownLaTeX product) — base cannot render math nodes.
     package var latexMathEnabled: Bool = false
 
+    /// Whether text nodes and images record where the markdown produced them, as
+    /// `MarkdownASTNode.sourceSpans`. The fade of appended text reads them, and other renders skip
+    /// the cost.
+    package var sourceSpans: Bool = false
+
     public init(
         underline: Bool = false,
         superscript: Bool = false,

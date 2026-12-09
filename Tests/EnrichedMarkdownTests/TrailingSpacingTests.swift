@@ -113,14 +113,21 @@ final class TrailingSpacingTests: XCTestCase {
 
     func testScrollableCodeBlockEndsAtItsPanel() throws {
         let source = "```\ncode\n```"
-        let text = MarkdownRenderer.render(source, config: config, codeBlockLayout: .scrollable)
+        let rendered = MarkdownRenderer.render(
+            source, config: config, options: .commonMark, imageRequestHeaders: [:], plugins: [], codeBlockLayout: .scrollable
+        )
+        let text = rendered.text
         XCTAssertTrue(text.string.hasSuffix("\u{FFFC}"))
         XCTAssertEqual(TrailingSpacing.read(from: text), TrailingSpacing(margin: 16))
 
         let full = NSRange(location: 0, length: text.length)
-        XCTAssertEqual(MarkdownExtractor.markdown(for: full, in: text, sourceMarkdown: source), source)
         XCTAssertEqual(
-            MarkdownExtractor.markdown(for: full, in: text, sourceMarkdown: nil)?.trimmingCharacters(in: .newlines),
+            MarkdownExtractor.markdown(for: full, in: text, sourceMap: rendered.sourceMap, sourceMarkdown: source),
+            source
+        )
+        XCTAssertEqual(
+            MarkdownExtractor.markdown(for: full, in: text, sourceMap: rendered.sourceMap, sourceMarkdown: nil)?
+                .trimmingCharacters(in: .newlines),
             source
         )
         XCTAssertEqual(MarkdownTextView.plainText(of: text, in: full), "code")

@@ -33,7 +33,8 @@ final class ParagraphRenderer: NodeRenderer {
             let offset = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: 0,
-                marginTop: marginTop
+                marginTop: marginTop,
+                context: context
             )
             contentStart += offset
         }
@@ -71,7 +72,8 @@ final class ParagraphRenderer: NodeRenderer {
             spacingStart += ParagraphStyleHelpers.applyParagraphSpacingBefore(
                 to: output,
                 range: range,
-                marginTop: marginTop
+                marginTop: marginTop,
+                context: context
             )
         }
 

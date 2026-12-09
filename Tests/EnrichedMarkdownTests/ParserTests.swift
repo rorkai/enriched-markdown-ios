@@ -1,4 +1,5 @@
 import EnrichedMarkdown
+import EnrichedMarkdownCppShim
 import XCTest
 
 final class ParserTests: XCTestCase {
@@ -95,6 +96,78 @@ final class ParserTests: XCTestCase {
 
         let codeText = codeBlock?.first(ofType: .text)
         XCTAssertTrue(codeText?.content.contains("val x = 1") == true)
+    }
+
+    /// The fade of streamed text reads these spans. The parser core comes from upstream, so a sync
+    /// that drops this fork's change to it fails here first.
+    func testTextNodesRecordWhereTheParserCopiedThem() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        let source = "- ```\n  one\n  two\n  ```\n\n![](a&b.png) ![][p]\n\né😀 x\n\n[p]: /pic.png"
+        let ast = parser.parseMarkdown(source, options: options)
+
+        let code = ast.first(ofType: .codeBlock)?.first(ofType: .text)
+        XCTAssertEqual(code?.content, "one\ntwo\n")
+        XCTAssertEqual(spans(code), [[0, 3, 8, 3], [4, 3, 14, 3]])
+        XCTAssertEqual(ast.all(ofType: .image).map(spans), [[[0, 0, 25, 0]], [[0, 0, 38, 0]]])
+        XCTAssertEqual(spans(ast.all(ofType: .text).last), [[0, 5, 46, 8]])
+        XCTAssertEqual(spans(parser.parseMarkdown(source).first(ofType: .text)), [])
+    }
+
+    func testTextThatStartsWithAnEscapedCharacterRecordsItsBackslash() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+
+        XCTAssertEqual(spans(parser.parseMarkdown("> \\# x", options: options).first(ofType: .text)), [[0, 0, 2, 0], [0, 3, 3, 3]])
+        XCTAssertEqual(spans(parser.parseMarkdown("\\\\# x", options: options).first(ofType: .text)), [[0, 0, 0, 0], [0, 4, 1, 4]])
+        XCTAssertEqual(spans(parser.parseMarkdown("a \\# x", options: options).first(ofType: .text)), [[0, 2, 0, 2], [2, 3, 3, 3]])
+    }
+
+    private func spans(_ node: MarkdownASTNode?) -> [[Int]]? {
+        node?.sourceSpans.map { [$0.contentStart, $0.contentLength, $0.sourceStart, $0.sourceLength] }
+    }
+
+    /// md4c reports where these open. A sync that drops this fork's change to md4c fails here.
+    func testBlocksAndImagesRecordWhereTheParserFoundThem() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        let parts = [
+            "| |\n|-|\n| |",
+            "| |\n|-|\n| |",
+            "Title\r\n---",
+            "***",
+            "| a |\n|-|\n| a | ![x](y) |",
+            "``` ![\n```",
+            "> ![](z)"
+        ]
+        let offsets = parts.indices.map { index in parts[..<index].reduce(0) { $0 + $1.utf8.count + 2 } }
+        let ast = parser.parseMarkdown(parts.joined(separator: "\n\n"), options: options)
+        func openers(_ type: NodeType) -> [[Int]] {
+            ast.all(ofType: type).map { $0.sourceSpans.map(\.sourceStart) }
+        }
+
+        XCTAssertEqual(openers(.table), [[offsets[0]], [offsets[1]], [offsets[4]]])
+        XCTAssertEqual(openers(.thematicBreak), [[offsets[3]]])
+        XCTAssertEqual(openers(.codeBlock), [[offsets[5]]])
+        XCTAssertEqual(openers(.image), [[offsets[6] + 2]])
+        XCTAssertEqual(parser.parseMarkdown(parts.joined(separator: "\n\n")).all(ofType: .table).map(\.sourceSpans), [[], [], []])
+    }
+
+    func testTheTenArgumentEntryPointStillParses() throws {
+        let result = try XCTUnwrap(em_parse_markdown("![](a.png)", 0, 0, 0, 0, 0, 0, 0, 0, 1))
+        defer { em_parse_result_release(result) }
+        let root = try XCTUnwrap(em_ast_root(result))
+        let paragraph = try XCTUnwrap(em_ast_node_child_at(root, 0))
+        let image = try XCTUnwrap(em_ast_node_child_at(paragraph, 0))
+        XCTAssertEqual(em_ast_node_type(image), Int32(NodeType.image.rawValue))
+        XCTAssertEqual(em_ast_node_source_span_count(result, image), 0)
+    }
+
+    func testNodesWithTheSameContentAreEqualWhateverTheirSpans() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+        let text = parser.parseMarkdown("abc", options: options).first(ofType: .text)
+        XCTAssertEqual(text, MarkdownASTNode(type: .text, content: "abc"))
     }
 
     func testParsesUnicodeContent() {

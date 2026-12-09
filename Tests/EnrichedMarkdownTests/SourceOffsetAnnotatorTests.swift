@@ -134,6 +134,50 @@ final class SourceOffsetAnnotatorTests: XCTestCase {
         XCTAssertEqual(range(of: tail)?.start, 8)
     }
 
+    func testWithoutSpansAnEmptyTableHasNoRange() {
+        XCTAssertNil(range(of: annotate("| |\n|-|\n| |").first(ofType: .table)))
+    }
+
+    func testWithoutSpansASetextUnderlineIsNotTakenForALaterRule() {
+        let thematicBreak = range(of: annotate("Title\r\n---\r\n\r\n***").first(ofType: .thematicBreak))
+        XCTAssertNotEqual(thematicBreak?.start, 7)
+    }
+
+    func testRulesAfterALongRemovedReferenceDefinitionAreQuickToAnnotate() {
+        let source = "[r]: /" + String(repeating: "a", count: 131_072) + "\n" + String(repeating: "***\n", count: 2_048)
+        let ast = Parser.shared.parseMarkdown(source)
+
+        let started = threadTime()
+        let rules = SourceOffsetAnnotator.annotate(ast, source: source).all(ofType: .thematicBreak)
+        let elapsed = threadTime() - started
+
+        XCTAssertEqual(rules.count, 2_048)
+        XCTAssertNil(range(of: rules.first))
+        XCTAssertLessThan(elapsed, 0.05, "annotating 2,048 rules after a 128 KiB line took \(elapsed) s")
+    }
+
+    func testARenderWithoutTheFadeRecordsNoSourcePositions() {
+        let markdown = "# Title\n\nSome *styled* text and a [link](https://example.com).\n\n---\n\n![image](a.png)"
+        let config = MarkdownStyleConfiguration.baseline()
+        var options = MarkdownParsingOptions.commonMark
+        func positions() -> Int {
+            MarkdownRenderer.render(markdown, config: config, options: options, imageRequestHeaders: [:], plugins: [])
+                .sourceMap.runs.filter { $0.position != nil }.count
+        }
+        let withoutFade = positions()
+        options.sourceSpans = true
+        let withFade = positions()
+
+        XCTAssertEqual(withoutFade, 0)
+        XCTAssertGreaterThan(withFade, 0)
+    }
+
+    private func threadTime() -> TimeInterval {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000
+    }
+
     func testNonAsciiOffsetsAreUTF8Bytes() {
         let source = "ż **ó** ł"
         let ast = annotate(source)

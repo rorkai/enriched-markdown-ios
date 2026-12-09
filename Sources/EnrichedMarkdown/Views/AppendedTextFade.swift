@@ -10,13 +10,6 @@ import UIKit
 final class AppendedTextFade {
     static let duration: CFTimeInterval = 0.3
 
-    /// When a render rewrites text that already showed, a diff finds what is new. If the rewrite
-    /// starts more than `longestRewrite` UTF-16 units before the old end, as when a late link
-    /// definition restyles text far back, the new text shows at once.
-    /// A rewrite at both limits takes 0.1 ms to give up on (2026-12-08).
-    static let longestRewrite = 2_000
-    static let mostRewriteEdits = 64
-
     /// Stops the fades' clock at this time, so tests can look at a fade partway through.
     var frozenTime: CFTimeInterval? {
         didSet { masks.forEach { $0.setTime(frozenTime) } }
@@ -25,6 +18,9 @@ final class AppendedTextFade {
     /// Covers the text from `start` to the next fade's start or the end of the document.
     private struct Fade {
         let id: Int
+        /// The UTF-8 length of the markdown before the render that began the fade. The fade covers
+        /// the text that later bytes produced.
+        let sourceStart: Int
         var start: Int
         let beginTime: CFTimeInterval
     }
@@ -49,30 +45,35 @@ final class AppendedTextFade {
         from previous: NSAttributedString,
         markdown previousMarkdown: String?,
         to next: NSAttributedString,
-        markdown nextMarkdown: String?
+        markdown nextMarkdown: String?,
+        sourceMap: SourceMap
     ) {
         dropFinishedFades()
-        guard previous.length > 0, Self.markdown(nextMarkdown, continues: previousMarkdown),
-              let change = Self.change(
-                  from: previous.string as NSString,
-                  to: next.string as NSString,
-                  moving: fades.map(\.start)
-              )
+        guard previous.length > 0, let previousMarkdown, let nextMarkdown,
+              Self.markdown(nextMarkdown, continues: previousMarkdown)
         else {
             stop()
             return
         }
-        var end = change.added
+        let sourceStart = previousMarkdown.utf8.count
+        var starts = Self.starts(
+            of: fades.map { ($0.start, $0.sourceStart) } + [(previous.length, sourceStart)],
+            from: previous,
+            to: next,
+            sourceMap: sourceMap
+        )
+        let added = starts.removeLast()
+        var end = added
         for index in fades.indices.reversed() {
-            fades[index].start = change.positions[index]
+            fades[index].start = starts[index]
             if fades[index].start >= end {
                 fades.remove(at: index)
             } else {
                 end = fades[index].start
             }
         }
-        if change.added < next.length {
-            startFade(at: change.added)
+        if added < next.length {
+            startFade(at: added, sourceStart: sourceStart)
         }
         guard let textView, !fades.isEmpty else {
             stop()
@@ -163,29 +164,33 @@ final class AppendedTextFade {
         CATransaction.commit()
     }
 
-    /// Where the text that `next` adds to `previous` starts, and where `positions` in
-    /// `previous` moved to. Nil if `next` rewrote too much of `previous` to diff.
-    static func change(
-        from previous: NSString,
-        to next: NSString,
-        moving positions: [Int]
-    ) -> (added: Int, positions: [Int])? {
-        let common = commonPrefixLength(previous, next)
-        guard common < previous.length else {
-            return (characterBoundary(atOrAfter: previous.length, in: next), positions)
+    /// Where each fade starts in `next`, given where it started in `previous` and the markdown
+    /// length it began after. `sourceMap` is the source map of `next`.
+    ///
+    /// A fade that starts before the first character where `previous` and `next` differ keeps its
+    /// start. Past that, a character is new to a fade if the first markdown byte that produced it
+    /// is at or after the fade's `sourceStart`, so the letters of a URL that a closing `)` hides
+    /// never count as new prose. A table, an image, a thematic break or a code block belongs to the
+    /// byte where it opens, so a table whose header row showed as text stays shown when its
+    /// delimiter row arrives. Characters without a source position stay shown while both
+    /// renderings share them.
+    static func starts(
+        of fades: [(start: Int, sourceStart: Int)],
+        from previous: NSAttributedString,
+        to next: NSAttributedString,
+        sourceMap: SourceMap
+    ) -> [Int] {
+        let text = next.string as NSString
+        let unchanged = commonPrefixLength(previous.string as NSString, text)
+        return fades.map { fade in
+            guard fade.start >= unchanged else { return characterBoundary(atOrAfter: fade.start, in: text) }
+            let end = sourceMap.end(ofTextBefore: fade.sourceStart, in: text)
+            let start = end < unchanged
+                ? sourceMap.firstCharacterWithSourcePosition(in: NSRange(location: end, length: unchanged - end))
+                    ?? unchanged
+                : end
+            return characterBoundary(atOrAfter: start, in: text)
         }
-        let rewritten = previous.length - common
-        guard rewritten <= longestRewrite else { return nil }
-        let old = Array(previous.substring(from: common).utf16)
-        let new = Array(next.substring(with: NSRange(
-            location: common,
-            length: min(next.length - common, rewritten + mostRewriteEdits)
-        )).utf16)
-        guard let path = alignment(of: old, in: new), let end = path.last else { return nil }
-        let moved = positions.map { position in
-            position < common ? position : common + (path.first { $0.old >= position - common }?.new ?? end.new)
-        }
-        return (characterBoundary(atOrAfter: common + end.new, in: next), moved)
     }
 
     /// Whether `next` is `previous`, or `previous` with more at the end.
@@ -229,71 +234,14 @@ final class AppendedTextFade {
         return length
     }
 
-    /// The fewest insertions and deletions that turn `old` into the start of `new`, as the
-    /// points that the edit path passes from `(0, 0)` to the end of `old`. What `new` has after
-    /// the path's end is added text. Nil past ``mostRewriteEdits``.
-    private static func alignment(of old: [UInt16], in new: [UInt16]) -> [(old: Int, new: Int)]? {
-        let offset = mostRewriteEdits + 1
-        var furthest = [Int](repeating: 0, count: 2 * offset + 1)
-        var trace: [[Int]] = []
-        for edits in 0...mostRewriteEdits {
-            trace.append(furthest)
-            for diagonal in stride(from: -edits, through: edits, by: 2) {
-                var oldIndex = Self.movesDown(diagonal, edits, furthest, offset)
-                    ? furthest[offset + diagonal + 1]
-                    : furthest[offset + diagonal - 1] + 1
-                var newIndex = oldIndex - diagonal
-                guard oldIndex <= old.count else {
-                    furthest[offset + diagonal] = oldIndex
-                    continue
-                }
-                while oldIndex < old.count, newIndex < new.count, old[oldIndex] == new[newIndex] {
-                    oldIndex += 1
-                    newIndex += 1
-                }
-                furthest[offset + diagonal] = oldIndex
-                if oldIndex == old.count, newIndex <= new.count {
-                    return backtrack(from: (oldIndex, newIndex), trace: trace, offset: offset)
-                }
-            }
-        }
-        return nil
-    }
-
-    private static func movesDown(_ diagonal: Int, _ edits: Int, _ furthest: [Int], _ offset: Int) -> Bool {
-        diagonal == -edits || (diagonal != edits && furthest[offset + diagonal - 1] < furthest[offset + diagonal + 1])
-    }
-
-    private static func backtrack(
-        from end: (old: Int, new: Int),
-        trace: [[Int]],
-        offset: Int
-    ) -> [(old: Int, new: Int)] {
-        var (oldIndex, newIndex) = end
-        var points = [end]
-        for edits in stride(from: trace.count - 1, through: 0, by: -1) {
-            let furthest = trace[edits]
-            let diagonal = oldIndex - newIndex
-            let previousDiagonal = movesDown(diagonal, edits, furthest, offset) ? diagonal + 1 : diagonal - 1
-            let previousOld = furthest[offset + previousDiagonal]
-            let previousNew = previousOld - previousDiagonal
-            while oldIndex > previousOld, newIndex > previousNew, oldIndex > 0, newIndex > 0 {
-                oldIndex -= 1
-                newIndex -= 1
-                points.append((oldIndex, newIndex))
-            }
-            if edits > 0 {
-                oldIndex = previousOld
-                newIndex = previousNew
-                points.append((oldIndex, newIndex))
-            }
-        }
-        return points.reversed()
-    }
-
-    private func startFade(at location: Int) {
+    private func startFade(at location: Int, sourceStart: Int) {
         nextID += 1
-        fades.append(Fade(id: nextID, start: location, beginTime: frozenTime ?? CACurrentMediaTime()))
+        fades.append(Fade(
+            id: nextID,
+            sourceStart: sourceStart,
+            start: location,
+            beginTime: frozenTime ?? CACurrentMediaTime()
+        ))
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64((Self.duration + 0.05) * 1_000_000_000))
             self?.removeFinishedFades()

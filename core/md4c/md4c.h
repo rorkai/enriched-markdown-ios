@@ -485,6 +485,20 @@ typedef MD_PARSER MD_RENDERER;
  */
 int md_parse(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser, void *userdata);
 
+/* Same as md_parse(), and also calls opener() right before enter_block() of
+ * every MD_BLOCK_HR, MD_BLOCK_CODE and MD_BLOCK_TABLE, and right before
+ * enter_span() of every MD_SPAN_IMG, with the offset in the input where the
+ * block or the image opens. A thematic break opens at its first mark. A table
+ * opens at the first byte of its header row, or at its delimiter row if a task
+ * checkbox left the header row empty. A fenced code block opens at its opening
+ * fence. An indented code block opens at the first byte of its first line that
+ * is not a space or a tab, even if the code keeps some of that indentation. An
+ * image opens at its '!'. No other block or span gets the call. The opener may
+ * be NULL. Upstream md4c does not have this function.
+ */
+int md_parse_with_openers(const MD_CHAR *text, MD_SIZE size, const MD_PARSER *parser,
+                          void (*opener)(MD_OFFSET offset, void *userdata), void *userdata);
+
 #ifdef __cplusplus
 } /* extern "C" { */
 #endif

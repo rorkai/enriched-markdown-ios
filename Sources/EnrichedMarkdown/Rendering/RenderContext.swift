@@ -58,10 +58,6 @@ enum MarkdownAttribute {
     /// Present on every own paragraph of a GFM task-list item; the value is
     /// the item's 0-based index in document order.
     static let taskListIndex = NSAttributedString.Key("EnrichedMarkdownTaskListIndex")
-    /// UTF-8 byte range into the original markdown source that produced this
-    /// run (`NSValue`-wrapped `NSRange`; not a range into the rendered
-    /// string). Absent when the run's text is not contiguous in the source.
-    static let sourceRange = NSAttributedString.Key("EnrichedMarkdownSourceRange")
     static let trailingSpacing = NSAttributedString.Key("EnrichedMarkdownTrailingSpacing")
 }
 
@@ -76,7 +72,6 @@ package final class RenderContext {
     var listDepth = 0
     var listType: ListType = .unordered
     var listItemNumber = 0
-    var taskItemIndex = 0
     var rendersBlockImage = false
     /// Set once a superscript or subscript run is rendered, so the post-pass
     /// that scales them runs only on documents that have any.
@@ -85,6 +80,38 @@ package final class RenderContext {
     /// plugin block node (see `MarkdownRenderPlugin.rootBlockNodeTypes`).
     var pluginBlockMargins: BlockMargins?
     package var rendersPluginBlock: Bool { pluginBlockMargins != nil }
+    /// Where the text of each node appended with `append(_:attributes:of:to:)` came from.
+    private(set) var sourceMap = SourceMap()
+
+    /// Appends `string` to `output` as the text that `node` rendered, and records where it came from.
+    package func append(
+        _ string: String,
+        attributes: [NSAttributedString.Key: Any],
+        of node: MarkdownASTNode,
+        to output: NSMutableAttributedString
+    ) {
+        let location = output.length
+        output.append(NSAttributedString(string: string, attributes: attributes))
+        sourceMap.record(node, in: NSRange(location: location, length: output.length - location))
+    }
+
+    /// Records the task list item that `node` renders, and returns its index in document order.
+    func recordTaskItem(_ node: MarkdownASTNode) -> Int {
+        sourceMap.recordTaskItem(node)
+    }
+
+    /// Inserts `string` into `output` at `location` and shifts the recorded runs after it.
+    /// `location` must not be inside a node's text.
+    func insert(_ string: NSAttributedString, into output: NSMutableAttributedString, at location: Int) {
+        output.insert(string, at: location)
+        sourceMap.insertCharacters(string.length, at: location)
+    }
+
+    /// Deletes the end of `output` from `location` on, and cuts the recorded runs there.
+    func deleteCharacters(of output: NSMutableAttributedString, from location: Int) {
+        output.deleteCharacters(in: NSRange(location: location, length: output.length - location))
+        sourceMap.removeCharacters(from: location)
+    }
 
     func setBlockStyle(
         font: UIFont,
