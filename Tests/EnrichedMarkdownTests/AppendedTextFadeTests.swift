@@ -13,6 +13,7 @@ final class AppendedTextFadeTests: XCTestCase {
         Paragraph().foregroundStyle(Color(uiColor: ink))
         Link().foregroundStyle(Color(uiColor: linkInk)).underline()
         CodeBlock().foregroundStyle(Color(uiColor: codeInk)).backgroundStyle(Color(white: 0.5))
+        Table().foregroundStyle(Color(uiColor: linkInk)).headerForegroundStyle(Color(uiColor: linkInk))
     }
 
     private static let config: MarkdownStyleConfiguration = {
@@ -68,7 +69,7 @@ final class AppendedTextFadeTests: XCTestCase {
             from: previousText,
             to: nextRender.text,
             sourceMap: nextRender.sourceMap
-        )
+        ).map(\.start)
     }
 
     func testAddedTextStartsAtTheOldEnd() {
@@ -245,7 +246,7 @@ final class AppendedTextFadeTests: XCTestCase {
                 from: previous,
                 to: next.text,
                 sourceMap: next.sourceMap
-            )
+            ).map(\.start)
             let elapsed = threadTime() - started
 
             XCTAssertEqual(starts, fades.map(\.start) + [words.utf16.count], unit)
@@ -584,6 +585,76 @@ final class AppendedTextFadeTests: XCTestCase {
 
         XCTAssertEqual(first, before, accuracy: before * 0.02, "the table showed on its first frame")
         XCTAssertGreaterThan(drawnAlpha(of: textView), before * 1.5)
+    }
+
+    func testARowAddedToATableFadesIn() throws {
+        let table = "| Name | Value |\n|------|-------|\n| one | 1 |"
+        let shown = installedTextView(showing: table)
+        let before = drawnInk(of: shown, near: Self.linkInk)
+        let shownPixels = drawnPixels(of: shown)
+        let grid = try XCTUnwrap(shown.firstSubview(of: TableGridView.self))
+        let tableBottom = grid.convert(grid.bounds, to: shown).maxY
+        let full = installedTextView(showing: table + "\n| two | 2 |")
+        let after = drawnInk(of: full, near: Self.linkInk)
+        let rowAlpha = alpha(of: drawnPixels(of: full), below: tableBottom, in: full)
+        let textView = installedTextView(showing: table, fades: true)
+
+        show(table + "\n| two | 2 |", in: textView)
+        let first = drawnInk(of: textView, near: Self.linkInk)
+        let firstPixels = drawnPixels(of: textView)
+        advance(by: AppendedTextFade.duration / 2, in: textView)
+        let middle = drawnInk(of: textView, near: Self.linkInk)
+        advance(by: AppendedTextFade.duration, in: textView)
+
+        XCTAssertGreaterThan(after, before)
+        XCTAssertGreaterThan(rowAlpha, 0)
+        XCTAssertEqual(first, before, accuracy: (after - before) * 0.05, "the new row's text showed on its first frame")
+        let firstRowAlpha = alpha(of: firstPixels, below: tableBottom, in: textView)
+        XCTAssertEqual(firstRowAlpha, 0, accuracy: rowAlpha * 0.01, "the new row showed on its first frame")
+        XCTAssertEqual(droppedAlpha(from: shownPixels, to: firstPixels), 0, accuracy: rowAlpha * 0.01, "the table that showed hid in part")
+        XCTAssertGreaterThan(middle, before + (after - before) * 0.4, "the new row did not show mid-fade")
+        XCTAssertLessThan(middle, before + (after - before) * 0.95, "the new row showed in full mid-fade")
+        XCTAssertEqual(drawnInk(of: textView, near: Self.linkInk), after, accuracy: after * 0.005)
+    }
+
+    func testATableCellThatGrowsKeepsItsShownLetters() {
+        let start = "| Name | Value |\n|------|-------|\n| one | tw"
+        let shown = drawnInk(of: installedTextView(showing: start), near: Self.linkInk)
+        let full = drawnInk(of: installedTextView(showing: start + "o |"), near: Self.linkInk)
+        let textView = installedTextView(showing: start, fades: true)
+
+        show(start + "o |", in: textView)
+
+        XCTAssertGreaterThan(full, shown)
+        XCTAssertEqual(drawnInk(of: textView, near: Self.linkInk), shown, accuracy: (full - shown) * 0.1)
+    }
+
+    /// TextKit can put a new table view in the window after the text view's layout pass. A later
+    /// layout pass masks it, but the frame before it would show the new text.
+    func testATableThatKeepsItsSizeMasksItsNewTextInTheRendersLayoutPass() throws {
+        let table = "| Name | Value |\n|------|-------|\n| one | 1 |"
+        let textView = installedTextView(showing: table, fades: true)
+
+        show(table + "\n| two | 2", in: textView)
+        show(table + "\n| two | 22", in: textView)
+
+        XCTAssertNotNil(try XCTUnwrap(textView.firstSubview(of: TableGridView.self)).layer.mask)
+    }
+
+    func testAFadingRowKeepsItsOpacityWhenTheNextRowArrives() {
+        let table = "| Name | Value |\n|------|-------|\n| one | 1 |"
+        let after = drawnInk(of: installedTextView(showing: table + "\n| two | 2 |\n| six | 6 |"), near: Self.linkInk)
+        let textView = installedTextView(showing: table, fades: true)
+
+        show(table + "\n| two | 2 |", in: textView)
+        advance(by: AppendedTextFade.duration / 2, in: textView)
+        let middle = drawnInk(of: textView, near: Self.linkInk)
+        show(table + "\n| two | 2 |\n| six | 6 |", in: textView)
+        let next = drawnInk(of: textView, near: Self.linkInk)
+        advance(by: AppendedTextFade.duration, in: textView)
+
+        XCTAssertEqual(next, middle, accuracy: middle * 0.01, "the next row restarted, ended or showed with the fading one")
+        XCTAssertEqual(drawnInk(of: textView, near: Self.linkInk), after, accuracy: after * 0.005)
     }
 
     func testAnAppendedListItemFadesInWithItsMarker() {
@@ -933,8 +1004,7 @@ final class AppendedTextFadeTests: XCTestCase {
         layer.needsDisplay() || (layer.sublayers ?? []).contains { needsDisplay($0) }
     }
 
-    /// The text view's pixels as the screen shows them. `render(in:)` skips masks, so each
-    /// subview is drawn on its own and multiplied by its mask, drawn at its animated opacity.
+    /// The text view's pixels as the screen shows them.
     private func drawnPixels(
         of textView: MarkdownTextView,
         in views: (UIView) -> Bool = { _ in true }
@@ -945,32 +1015,94 @@ final class AppendedTextFadeTests: XCTestCase {
         var result = bitmap(of: bounds) { _ in }
         for subview in textView.subviews where !subview.isHidden && views(subview) {
             let origin = subview.convert(CGPoint.zero, to: textView)
-            var pixels = bitmap(of: bounds) { context in
+            result = composited(pixels(of: subview.layer, at: origin, in: bounds), over: result)
+        }
+        return result
+    }
+
+    /// The pixels of `layer` and its sublayers, with the bounds origin of `layer` at `origin`.
+    /// `render(in:)` skips masks, so a layer that has a mask, or holds one that does, is drawn
+    /// apart from its sublayers, and each mask multiplies its layer at the mask's animated opacity.
+    /// A layer drawn on its own loses its opacity, so each sublayer is multiplied by it here.
+    private func pixels(of layer: CALayer, at origin: CGPoint, in bounds: CGRect) -> [UInt8] {
+        let sublayers = (layer.sublayers ?? []).filter { !$0.isHidden }
+        var result: [UInt8]
+        if sublayers.contains(where: hasMask) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            sublayers.forEach { $0.isHidden = true }
+            result = bitmap(of: bounds) { context in
                 context.translateBy(x: origin.x, y: origin.y)
-                subview.layer.render(in: context)
+                layer.render(in: context)
             }
-            if let mask = subview.layer.mask.map({ $0.presentation() ?? $0 }) {
-                let coverage = bitmap(of: bounds) { context in
-                    context.translateBy(x: origin.x + mask.frame.minX, y: origin.y + mask.frame.minY)
-                    for case let shape as CAShapeLayer in mask.sublayers ?? [] {
-                        guard let path = shape.path else { continue }
-                        context.setAlpha(CGFloat(shape.opacity))
-                        context.addPath(path)
-                        context.fillPath()
-                    }
+            sublayers.forEach { $0.isHidden = false }
+            CATransaction.commit()
+            let clip = layer.masksToBounds
+                ? CGRect(origin: CGPoint(x: origin.x + layer.bounds.minX, y: origin.y + layer.bounds.minY), size: layer.bounds.size)
+                : nil
+            for sublayer in sublayers {
+                let childOrigin = CGPoint(
+                    x: origin.x + sublayer.frame.minX - sublayer.bounds.minX,
+                    y: origin.y + sublayer.frame.minY - sublayer.bounds.minY
+                )
+                var drawn = pixels(of: sublayer, at: childOrigin, in: bounds)
+                if let clip {
+                    clear(drawn: &drawn, outside: clip, in: bounds)
                 }
-                for index in pixels.indices {
-                    pixels[index] = UInt8(Int(pixels[index]) * Int(coverage[index - index % 4 + 3]) / 255)
+                let opacity = Int(((sublayer.presentation() ?? sublayer).opacity * 255).rounded())
+                drawn = drawn.map { UInt8(Int($0) * opacity / 255) }
+                result = composited(drawn, over: result)
+            }
+        } else {
+            result = bitmap(of: bounds) { context in
+                context.translateBy(x: origin.x, y: origin.y)
+                layer.render(in: context)
+            }
+        }
+        if let mask = layer.mask.map({ $0.presentation() ?? $0 }) {
+            let coverage = bitmap(of: bounds) { context in
+                context.translateBy(x: origin.x + mask.frame.minX, y: origin.y + mask.frame.minY)
+                context.clip(to: CGRect(origin: .zero, size: mask.frame.size))
+                for case let shape as CAShapeLayer in mask.sublayers ?? [] {
+                    guard let path = shape.path else { continue }
+                    context.setAlpha(CGFloat(shape.opacity))
+                    context.addPath(path)
+                    context.fillPath()
                 }
             }
-            for index in stride(from: 0, to: result.count, by: 4) {
-                let remaining = 255 - Int(pixels[index + 3])
-                for channel in 0..<4 {
-                    result[index + channel] = UInt8(Int(pixels[index + channel]) + Int(result[index + channel]) * remaining / 255)
-                }
+            for index in result.indices {
+                result[index] = UInt8(Int(result[index]) * Int(coverage[index - index % 4 + 3]) / 255)
             }
         }
         return result
+    }
+
+    private func hasMask(_ layer: CALayer) -> Bool {
+        layer.mask != nil || (layer.sublayers ?? []).contains { !$0.isHidden && hasMask($0) }
+    }
+
+    private func composited(_ top: [UInt8], over bottom: [UInt8]) -> [UInt8] {
+        var result = bottom
+        for index in stride(from: 0, to: result.count, by: 4) {
+            let remaining = 255 - Int(top[index + 3])
+            for channel in 0..<4 {
+                result[index + channel] = UInt8(Int(top[index + channel]) + Int(bottom[index + channel]) * remaining / 255)
+            }
+        }
+        return result
+    }
+
+    private func clear(drawn pixels: inout [UInt8], outside rect: CGRect, in bounds: CGRect) {
+        let scale: CGFloat = 2
+        let width = Int(bounds.width * scale)
+        let visible = rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let pixel = index / 4
+            let point = CGPoint(x: (CGFloat(pixel % width) + 0.5) / scale, y: (CGFloat(pixel / width) + 0.5) / scale)
+            if !visible.contains(point) {
+                pixels.replaceSubrange(index..<index + 4, with: [0, 0, 0, 0])
+            }
+        }
     }
 
     private func bitmap(of bounds: CGRect, drawing draw: (CGContext) -> Void) -> [UInt8] {
@@ -1007,6 +1139,25 @@ final class AppendedTextFadeTests: XCTestCase {
     private func distance(_ first: [UInt8], _ second: [UInt8]) -> Double {
         stride(from: 3, to: min(first.count, second.count), by: 4).reduce(0.0) { total, index in
             total + Double(abs(Int(first[index]) - Int(second[index])))
+        }
+    }
+
+    /// Sums how much alpha the pixels of `first` lose in `second`. Pixels that only `first` has
+    /// are left out, as are pixels that gain alpha.
+    private func droppedAlpha(from first: [UInt8], to second: [UInt8]) -> Double {
+        stride(from: 3, to: min(first.count, second.count), by: 4).reduce(0.0) { total, index in
+            total + Double(max(0, Int(first[index]) - Int(second[index])))
+        }
+    }
+
+    /// Sums the alpha of the pixel rows of `pixels` that lie wholly below `edge`, in the
+    /// coordinates of the text view that `pixels` shows.
+    private func alpha(of pixels: [UInt8], below edge: CGFloat, in textView: MarkdownTextView) -> Double {
+        let scale: CGFloat = 2
+        let rowBytes = Int(textView.bounds.width * scale) * 4
+        let firstRow = Int((edge * scale).rounded(.up))
+        return stride(from: min(firstRow * rowBytes, pixels.count) + 3, to: pixels.count, by: 4).reduce(0.0) {
+            $0 + Double(pixels[$1])
         }
     }
 

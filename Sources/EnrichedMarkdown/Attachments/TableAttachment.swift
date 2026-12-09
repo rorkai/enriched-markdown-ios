@@ -8,6 +8,8 @@ struct TableCellModel: Equatable {
     /// links, …), for Copy as Markdown.
     let markdownText: String
     let isHeader: Bool
+    /// Where each run of `attributedText` came from in the document's markdown.
+    let sourceMap: SourceMap
 }
 
 struct TableModel: Equatable {
@@ -16,6 +18,18 @@ struct TableModel: Equatable {
     /// Raw `align` attribute per column ("left"/"center"/"right"/nil),
     /// taken from the header row; used to rebuild markdown separators.
     let columnAlignments: [String?]
+}
+
+/// A place in a table's text, read row by row and cell by cell.
+struct TablePosition: Comparable {
+    let row: Int
+    let column: Int
+    /// A UTF-16 offset into the cell's text.
+    let offset: Int
+
+    static func < (lhs: TablePosition, rhs: TablePosition) -> Bool {
+        (lhs.row, lhs.column, lhs.offset) < (rhs.row, rhs.column, rhs.offset)
+    }
 }
 
 /// Style values resolved from `MarkdownStyleConfiguration.table`, with RN-parity
@@ -168,6 +182,17 @@ final class TableAttachment: NSTextAttachment, HorizontallyScrollingAttachment {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The view that shows this table while it is in a window.
+    weak var view: TableAttachmentView?
+
+    /// The place after the table's last character.
+    var endPosition: TablePosition {
+        guard let row = model.rows.indices.last, let cell = model.rows[row].last else {
+            return TablePosition(row: 0, column: 0, offset: 0)
+        }
+        return TablePosition(row: row, column: model.rows[row].count - 1, offset: cell.attributedText.length)
     }
 
     /// Tab-separated plain text for the pasteboard and accessibility.

@@ -48,7 +48,8 @@ final class TableRenderer: NodeRenderer {
                         attributedText: rendered.text,
                         plainText: rendered.text.string,
                         markdownText: MarkdownExtractor.inlineMarkdown(for: rendered.text, sourceMap: rendered.sourceMap),
-                        isHeader: isHeader
+                        isHeader: isHeader,
+                        sourceMap: rendered.sourceMap
                     ))
                     if sectionIsHead, columnAlignments.count < cells.count {
                         columnAlignments.append(cellNode.attribute("align"))

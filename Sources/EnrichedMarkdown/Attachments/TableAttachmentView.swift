@@ -40,7 +40,7 @@ final class TableAttachmentViewProvider: NSTextAttachmentViewProvider {
 
 final class TableAttachmentView: UIView, UIScrollViewDelegate, UIContextMenuInteractionDelegate {
     private let scrollView = HorizontalBlockScrollView()
-    private let gridView: TableGridView
+    let gridView: TableGridView
     private let attachment: TableAttachment
     private var didRestoreOffset = false
 
@@ -73,6 +73,15 @@ final class TableAttachmentView: UIView, UIScrollViewDelegate, UIContextMenuInte
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        attachment.view = self
+        if let textView = enclosingMarkdownTextView(), textView.fadesInAppendedText {
+            textView.appendedTextFade.tableViewDidMoveToWindow()
+        }
     }
 
     override func layoutSubviews() {
@@ -255,6 +264,66 @@ final class TableGridView: UIView {
         if let url = value as? URL { return url }
         if let string = value as? String { return URL(string: string) }
         return nil
+    }
+
+    /// The part of the grid that shows the table's text from `position` on. A row that holds
+    /// earlier text keeps its backgrounds and borders, so only the text of its later cells is
+    /// covered. Below that row's bottom border, everything is covered. The next row draws its
+    /// top border inside that row's rectangle, so that border stays shown.
+    func area(from position: TablePosition) -> [CGRect] {
+        guard position.row < model.rows.count else { return [] }
+        let top = layout.rowHeights[..<position.row].reduce(0, +)
+        let rowHeight = layout.rowHeights[position.row]
+        var rects: [CGRect] = []
+        var xOffset: CGFloat = 0
+        for column in 0..<model.columnCount {
+            let textRect = textRect(column: column, xOffset: xOffset, yOffset: top, rowHeight: rowHeight)
+            if column > position.column {
+                rects.append(textRect)
+            } else if column == position.column, column < model.rows[position.row].count {
+                rects += Self.textArea(of: model.rows[position.row][column].attributedText, from: position.offset, in: textRect)
+            }
+            xOffset += layout.columnWidths[column]
+        }
+        let below = top + rowHeight + style.borderWidth
+        if below < layout.totalHeight {
+            rects.append(CGRect(x: 0, y: below, width: layout.totalWidth, height: layout.totalHeight - below))
+        }
+        return rects
+    }
+
+    /// The grid's bounds once the table view lays it out, which can come after the text view's
+    /// own layout pass.
+    var laidOutBounds: CGRect {
+        CGRect(x: 0, y: 0, width: layout.totalWidth, height: layout.totalHeight)
+    }
+
+    /// The glyphs of `text` from `offset` on, drawn in `rect`: the rest of their first line and
+    /// the lines below it.
+    private static func textArea(of text: NSAttributedString, from offset: Int, in rect: CGRect) -> [CGRect] {
+        guard offset < text.length else { return [] }
+        let storage = NSTextStorage(attributedString: text)
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: rect.size)
+        container.lineFragmentPadding = 0
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        let glyph = layoutManager.glyphIndexForCharacter(at: offset)
+        guard glyph < layoutManager.numberOfGlyphs else { return [] }
+        var lineGlyphs = NSRange()
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &lineGlyphs)
+        var rects: [CGRect] = []
+        layoutManager.enumerateEnclosingRects(
+            forGlyphRange: NSRange(location: glyph, length: NSMaxRange(lineGlyphs) - glyph),
+            withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+            in: container
+        ) { enclosing, _ in
+            rects.append(CGRect(x: enclosing.minX, y: line.minY, width: enclosing.width, height: line.height))
+        }
+        if line.maxY < rect.height {
+            rects.append(CGRect(x: 0, y: line.maxY, width: rect.width, height: rect.height - line.maxY))
+        }
+        return rects.map { $0.offsetBy(dx: rect.minX, dy: rect.minY) }
     }
 
     private func cell(at point: CGPoint) -> (text: NSAttributedString, textRect: CGRect)? {

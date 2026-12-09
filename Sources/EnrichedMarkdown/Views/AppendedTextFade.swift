@@ -12,7 +12,7 @@ final class AppendedTextFade {
 
     /// Stops the fades' clock at this time, so tests can look at a fade partway through.
     var frozenTime: CFTimeInterval? {
-        didSet { masks.forEach { $0.setTime(frozenTime) } }
+        didSet { (masks + tableMasks).forEach { $0.setTime(frozenTime) } }
     }
 
     /// Covers the text from `start` to the next fade's start or the end of the document.
@@ -22,6 +22,9 @@ final class AppendedTextFade {
         /// the text that later bytes produced.
         let sourceStart: Int
         var start: Int
+        /// Where the fade starts inside the table before `start`, if earlier and later bytes both
+        /// produced that table's text. The table masks the rest of its text itself.
+        var table: (index: Int, position: TablePosition)?
         let beginTime: CFTimeInterval
     }
 
@@ -30,7 +33,8 @@ final class AppendedTextFade {
     /// Ordered by start, which is also the order they began in.
     private var fades: [Fade] = []
     private var nextID = 0
-    private var masks: [Mask] = []
+    private var masks: [AppendedTextFadeMask] = []
+    private var tableMasks: [AppendedTextFadeMask] = []
 
     init(textView: UITextView) {
         self.textView = textView
@@ -62,18 +66,19 @@ final class AppendedTextFade {
             to: next,
             sourceMap: sourceMap
         )
-        let added = starts.removeLast()
-        var end = added
+        var end = starts.removeLast()
+        let added = end
         for index in fades.indices.reversed() {
-            fades[index].start = starts[index]
-            if fades[index].start >= end {
+            fades[index].start = starts[index].start
+            fades[index].table = starts[index].table
+            if Self.fade(from: starts[index], coversNothingBefore: end, in: next) {
                 fades.remove(at: index)
             } else {
-                end = fades[index].start
+                end = starts[index]
             }
         }
-        if added < next.length {
-            startFade(at: added, sourceStart: sourceStart)
+        if !Self.fade(from: added, coversNothingBefore: (next.length, nil), in: next) {
+            startFade(at: added.start, table: added.table, sourceStart: sourceStart)
         }
         guard let textView, !fades.isEmpty else {
             stop()
@@ -93,8 +98,9 @@ final class AppendedTextFade {
         fades.removeAll()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        masks.forEach { $0.detach() }
+        (masks + tableMasks).forEach { $0.detach() }
         masks.removeAll()
+        tableMasks.removeAll()
         CATransaction.commit()
     }
 
@@ -126,7 +132,7 @@ final class AppendedTextFade {
             later = path.union(later)
         }
         let shown = CGPath(rect: everywhere, transform: nil).subtracting(later)
-        let views = textView.subviews.filter { view in
+        let views = later.isEmpty ? [] : textView.subviews.filter { view in
             (view as? MarkdownDecorationView)?.pass != .background && !view.isHidden && view.alpha > 0
                 && (view.layer.mask == nil || masks.contains { $0.layer === view.layer.mask })
         }
@@ -141,13 +147,68 @@ final class AppendedTextFade {
         }
         for view in views {
             let mask = masks.first { $0.view === view } ?? {
-                let mask = Mask(view: view, time: frozenTime)
+                let mask = AppendedTextFadeMask(view: view, time: frozenTime)
                 masks.append(mask)
                 return mask
             }()
             mask.layer.frame = view.convert(textView.bounds, from: textView)
-            mask.show(shown, fades: fades, paths: paths)
+            mask.show(shown, fades: fades.map { ($0.id, $0.beginTime) }, paths: paths)
         }
+        layOutTableMasks(in: textView)
+        CATransaction.commit()
+    }
+
+    /// Masks the text that each fade covers inside a table that it began in, on the table's grid.
+    private func layOutTableMasks(in textView: UITextView) {
+        var grids: [TableGridView] = []
+        for index in Set(fades.compactMap { $0.table?.index }) {
+            guard let grid = Self.tableGrid(at: index, in: textView.textStorage) else { continue }
+            let inside = fades.filter { $0.table?.index == index }
+            var paths: [Int: CGPath] = [:]
+            var later: CGPath = CGMutablePath()
+            for fade in inside.reversed() {
+                guard let position = fade.table?.position else { continue }
+                let path = CGMutablePath()
+                path.addRects(grid.area(from: position))
+                paths[fade.id] = path.subtracting(later)
+                later = path.union(later)
+            }
+            let mask = tableMasks.first { $0.view === grid } ?? {
+                let mask = AppendedTextFadeMask(view: grid, time: frozenTime)
+                tableMasks.append(mask)
+                return mask
+            }()
+            mask.layer.frame = grid.laidOutBounds
+            mask.show(
+                CGPath(rect: grid.laidOutBounds, transform: nil).subtracting(later),
+                fades: inside.map { ($0.id, $0.beginTime) },
+                paths: paths
+            )
+            grids.append(grid)
+        }
+        tableMasks.removeAll { mask in
+            guard let view = mask.view, grids.contains(where: { $0 === view }) else {
+                mask.detach()
+                return true
+            }
+            return false
+        }
+    }
+
+    /// The grid of the table at `index`, if its view is in a window. A layout fragment can still
+    /// hold the view of the table that the last render replaced, so the attachment names its view.
+    private static func tableGrid(at index: Int, in text: NSAttributedString) -> TableGridView? {
+        guard index < text.length else { return nil }
+        return (text.attribute(.attachment, at: index, effectiveRange: nil) as? TableAttachment)?.view?.gridView
+    }
+
+    /// Masks the grid of a table view that TextKit puts in the window after the text view's
+    /// layout pass, before it draws a frame without the mask.
+    func tableViewDidMoveToWindow() {
+        guard let textView, fades.contains(where: { $0.table != nil }) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layOutTableMasks(in: textView)
         CATransaction.commit()
     }
 
@@ -165,7 +226,8 @@ final class AppendedTextFade {
     }
 
     /// Where each fade starts in `next`, given where it started in `previous` and the markdown
-    /// length it began after. `sourceMap` is the source map of `next`.
+    /// length it began after, and where it starts inside a table that bytes on both sides of that
+    /// length produced. `sourceMap` is the source map of `next`.
     ///
     /// A fade that starts before the first character where `previous` and `next` differ keeps its
     /// start. Past that, a character is new to a fade if the first markdown byte that produced it
@@ -179,17 +241,21 @@ final class AppendedTextFade {
         from previous: NSAttributedString,
         to next: NSAttributedString,
         sourceMap: SourceMap
-    ) -> [Int] {
+    ) -> [(start: Int, table: (index: Int, position: TablePosition)?)] {
         let text = next.string as NSString
         let unchanged = commonPrefixLength(previous.string as NSString, text)
         return fades.map { fade in
-            guard fade.start >= unchanged else { return characterBoundary(atOrAfter: fade.start, in: text) }
-            let end = sourceMap.end(ofTextBefore: fade.sourceStart, in: text)
+            let last = sourceMap.lastRun(producedBefore: fade.sourceStart)
+            let table = last.flatMap { tableStart(in: next, at: $0, after: fade.sourceStart) }
+            guard fade.start >= unchanged else { return (characterBoundary(atOrAfter: fade.start, in: text), table) }
+            let end = last.map {
+                $0.range.location + $0.position.firstCharacter(producedAtOrAfter: fade.sourceStart, in: $0.range, of: text)
+            } ?? 0
             let start = end < unchanged
                 ? sourceMap.firstCharacterWithSourcePosition(in: NSRange(location: end, length: unchanged - end))
                     ?? unchanged
                 : end
-            return characterBoundary(atOrAfter: start, in: text)
+            return (characterBoundary(atOrAfter: start, in: text), table)
         }
     }
 
@@ -234,12 +300,50 @@ final class AppendedTextFade {
         return length
     }
 
-    private func startFade(at location: Int, sourceStart: Int) {
+    /// Where a fade from `sourceStart` starts inside the table that `last` shows, if `last` is a
+    /// table and bytes from `sourceStart` on produced some of it.
+    private static func tableStart(
+        in text: NSAttributedString,
+        at last: (range: NSRange, position: MarkdownSourcePosition),
+        after sourceStart: Int
+    ) -> (index: Int, position: TablePosition)? {
+        guard case .opener = last.position.kind,
+              let attachment = text.attribute(.attachment, at: last.range.location, effectiveRange: nil) as? TableAttachment
+        else { return nil }
+        var position = TablePosition(row: 0, column: 0, offset: 0)
+        search: for (row, cells) in attachment.model.rows.enumerated().reversed() {
+            for (column, cell) in cells.enumerated().reversed() {
+                let offset = cell.sourceMap.end(ofTextBefore: sourceStart, in: cell.attributedText.string as NSString)
+                if offset > 0 {
+                    position = TablePosition(row: row, column: column, offset: offset)
+                    break search
+                }
+            }
+        }
+        return position < attachment.endPosition ? (last.range.location, position) : nil
+    }
+
+    /// Whether a fade from `start` to `end` covers no text, neither in the document nor in a table.
+    private static func fade(
+        from start: (start: Int, table: (index: Int, position: TablePosition)?),
+        coversNothingBefore end: (start: Int, table: (index: Int, position: TablePosition)?),
+        in text: NSAttributedString
+    ) -> Bool {
+        guard start.start >= end.start else { return false }
+        guard let table = start.table,
+              let attachment = text.attribute(.attachment, at: table.index, effectiveRange: nil) as? TableAttachment
+        else { return true }
+        let tableEnd = end.table.flatMap { $0.index == table.index ? $0.position : nil } ?? attachment.endPosition
+        return table.position >= tableEnd
+    }
+
+    private func startFade(at location: Int, table: (index: Int, position: TablePosition)?, sourceStart: Int) {
         nextID += 1
         fades.append(Fade(
             id: nextID,
             sourceStart: sourceStart,
             start: location,
+            table: table,
             beginTime: frozenTime ?? CACurrentMediaTime()
         ))
         Task { @MainActor [weak self] in
@@ -265,59 +369,6 @@ final class AppendedTextFade {
         let finished = fades.prefix { now - $0.beginTime >= Self.duration }.count
         fades.removeFirst(finished)
         return finished > 0
-    }
-
-    /// Hides one subview's part of the fading text.
-    private final class Mask {
-        weak var view: UIView?
-        let layer = CALayer()
-        private let shownLayer = CAShapeLayer()
-        private var fadeLayers: [Int: CAShapeLayer] = [:]
-
-        init(view: UIView, time: CFTimeInterval?) {
-            self.view = view
-            layer.addSublayer(shownLayer)
-            setTime(time)
-            view.layer.mask = layer
-        }
-
-        func setTime(_ time: CFTimeInterval?) {
-            layer.speed = time == nil ? 1 : 0
-            layer.timeOffset = time ?? 0
-        }
-
-        func show(_ shown: CGPath, fades: [Fade], paths: [Int: CGPath]) {
-            shownLayer.path = shown
-            for (id, fadeLayer) in fadeLayers where !fades.contains(where: { $0.id == id }) {
-                fadeLayer.removeFromSuperlayer()
-                fadeLayers[id] = nil
-            }
-            for fade in fades {
-                let fadeLayer = fadeLayers[fade.id] ?? makeFadeLayer(id: fade.id, beginTime: fade.beginTime)
-                fadeLayer.path = paths[fade.id]
-            }
-        }
-
-        func detach() {
-            if view?.layer.mask === layer {
-                view?.layer.mask = nil
-            }
-        }
-
-        private func makeFadeLayer(id: Int, beginTime: CFTimeInterval) -> CAShapeLayer {
-            let fadeLayer = CAShapeLayer()
-            let animation = CABasicAnimation(keyPath: "opacity")
-            animation.fromValue = 0
-            animation.toValue = 1
-            animation.beginTime = beginTime
-            animation.duration = AppendedTextFade.duration
-            animation.timingFunction = CAMediaTimingFunction(controlPoints: 1 / 3, 2 / 3, 2 / 3, 1)
-            animation.fillMode = .backwards
-            fadeLayer.add(animation, forKey: "opacity")
-            layer.addSublayer(fadeLayer)
-            fadeLayers[id] = fadeLayer
-            return fadeLayer
-        }
     }
 
     /// The text from `location` on, in text container coordinates: the rest of its line, and
