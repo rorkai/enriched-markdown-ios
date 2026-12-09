@@ -2,15 +2,12 @@ import UIKit
 
 public struct ElementStyle: Equatable, Sendable {
     public var font: UIFont?
-    /// The text style that `font` grows with under Dynamic Type, if the theme made the font
-    /// from one. A monospaced font made from a text style does not keep the text style itself.
-    package var textStyle: UIFont.TextStyle?
     public var foregroundColor: UIColor?
     public var backgroundColor: UIColor?
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
-    /// The distance from one baseline to the next at the default text size. If the font grows
-    /// with Dynamic Type, the lines grow by the same factor.
+    /// The distance from one baseline to the next at the default text size. The lines keep it
+    /// as a multiple of the height of the font that sets them, so they grow with that font.
     public var lineHeight: CGFloat?
     public var textAlignment: NSTextAlignment?
     public var underline: Bool?
@@ -36,10 +33,7 @@ public struct ElementStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: ElementStyle) {
-        if let font = other.font {
-            self.font = font
-            textStyle = other.textStyle
-        }
+        font = other.font ?? font
         foregroundColor = other.foregroundColor ?? foregroundColor
         backgroundColor = other.backgroundColor ?? backgroundColor
         marginTop = other.marginTop ?? marginTop

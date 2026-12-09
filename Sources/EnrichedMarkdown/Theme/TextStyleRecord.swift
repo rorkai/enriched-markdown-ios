@@ -4,7 +4,6 @@ import UIKit
 /// `MarkdownThemeElement` writes them with one generic `applyTextStyle`.
 package protocol TextStyleRecord {
     var font: UIFont? { get set }
-    var textStyle: UIFont.TextStyle? { get set }
     var foregroundColor: UIColor? { get set }
     var marginTop: CGFloat? { get set }
     var marginBottom: CGFloat? { get set }

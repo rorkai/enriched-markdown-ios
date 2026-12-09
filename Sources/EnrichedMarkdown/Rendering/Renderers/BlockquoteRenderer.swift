@@ -6,6 +6,8 @@ import UIKit
 final class BlockquoteRenderer: NodeRenderer {
     private let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
+    private lazy var fonts = config.blockFonts { $0.blockquote.font ?? $0.bodyFont }
+    private lazy var lineHeight = config.themeLineHeight(of: \.blockquote)?.layout(for: fonts)
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration) {
         self.factory = factory
@@ -18,9 +20,9 @@ final class BlockquoteRenderer: NodeRenderer {
         let levels = context.blockquoteLevels
 
         let blockStyle = config.blockquote
-        let font = blockStyle.font ?? config.bodyFont
+        let font = fonts.font
         let color = blockStyle.foregroundColor ?? UIColor.label
-        context.setBlockStyle(font: font, color: color, blockType: .blockquote)
+        context.setBlockStyle(fonts: fonts, color: color, blockType: .blockquote)
 
         ParagraphStyleHelpers.ensureStartingOnNewLine(in: output)
         let start = output.length
@@ -146,8 +148,8 @@ final class BlockquoteRenderer: NodeRenderer {
             style.tailIndent = 0
             output.addAttribute(.paragraphStyle, value: style, range: applyRange)
 
-            if let lineHeight = ThemeLineHeight(config.blockquote, in: config) {
-                ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, lineHeight: lineHeight)
+            if let lineHeight {
+                ParagraphStyleHelpers.applyLineHeight(to: output, range: applyRange, layout: lineHeight)
             }
         }
     }

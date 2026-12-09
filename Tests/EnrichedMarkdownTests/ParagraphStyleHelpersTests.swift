@@ -52,12 +52,13 @@ final class ParagraphStyleHelpersTests: XCTestCase {
         ParagraphStyleHelpers.applyLineHeight(
             to: output,
             range: NSRange(location: 0, length: output.length),
-            lineHeight: ThemeLineHeight(26, styleFont: font, textStyle: nil, contentSizeCategory: .large)
+            layout: LineHeightLayout(multiple: 1.2, minimum: 22)
         )
 
         let style = output.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        XCTAssertEqual(style?.minimumLineHeight, 26)
-        XCTAssertEqual(style?.maximumLineHeight, 26)
+        XCTAssertEqual(style?.lineHeightMultiple, 1.2)
+        XCTAssertEqual(style?.minimumLineHeight, 22)
+        XCTAssertEqual(style?.maximumLineHeight, 0)
         XCTAssertNil(output.attribute(.baselineOffset, at: 0, effectiveRange: nil))
     }
 }

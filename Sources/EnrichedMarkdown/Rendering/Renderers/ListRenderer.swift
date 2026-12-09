@@ -4,6 +4,7 @@ final class ListRenderer: NodeRenderer {
     private let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private let isOrdered: Bool
+    private lazy var fonts = config.listFonts
 
     init(factory: RendererFactory, config: MarkdownStyleConfiguration, isOrdered: Bool) {
         self.factory = factory
@@ -33,10 +34,9 @@ final class ListRenderer: NodeRenderer {
         context.listType = isOrdered ? .ordered : .unordered
         context.listItemNumber = 0
 
-        let font = config.list.font ?? config.bodyFont
         let color = config.list.foregroundColor ?? UIColor.label
         context.setBlockStyle(
-            font: font,
+            fonts: fonts,
             color: color,
             blockType: isOrdered ? .orderedList : .unorderedList
         )
