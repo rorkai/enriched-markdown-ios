@@ -517,6 +517,42 @@ final class ThemeLineHeightTests: XCTestCase {
         XCTAssertLessThan(ratio, 2, "Flowers took \(ratio) times as long as spaces")
     }
 
+    /// The font repair took whole paragraphs and joined paragraphs up to 1,024 characters apart.
+    /// Japanese next to a Hindi paragraph, or before a Burmese word in its own paragraph, then
+    /// went through the repair too and rendered about ten times slower.
+    func testJapaneseNextToAWordThatNeedsASubstituteRendersAboutAsFastAsAlone() {
+        let config = resolve([.default, flush], at: .large)
+        let sentence = "\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{30C6}\u{30AD}\u{30B9}\u{30C8}\u{3067}\u{3059}\u{3002}"
+        let japanese = String(repeating: sentence, count: 367)
+        let hindi = "\u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940}"
+        let burmese = "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}"
+        let paragraphs = { (word: String) in (0..<40).map { _ in "\(japanese.prefix(800))\n\n\(word)" }.joined(separator: "\n\n") }
+        let afterLongParagraph = { (word: String) in "\(japanese.prefix(4_030)) \(word)" }
+
+        for (label, compose, word) in [("paragraphs", paragraphs, hindi), ("one paragraph", afterLongParagraph, burmese)] {
+            let ratio = fastestRender(compose(word), config: config) / fastestRender(compose("word"), config: config)
+            XCTAssertLessThan(ratio, 1.5, "\(label) took \(ratio) times as long as with an English word")
+        }
+    }
+
+    /// A heart with an emoji selector sent its whole paragraph to `fixAttributes(in:)`, which gave
+    /// a snowman with a text presentation selector Hiragino Sans, because Menlo lacks the
+    /// selector. Core Text draws that snowman in Menlo, and Hiragino Sans widened it from 10.23 to
+    /// 17 pt.
+    func testACharacterWithATextSelectorKeepsTheFontThatDrawsIt() throws {
+        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17) }
+        let config = resolve([.default, flush, menlo], at: .large)
+        for markdown in ["\u{2603}\u{FE0E} | X \u{2764}\u{FE0F}", "\u{2603}\u{FE0E}\u{2764}\u{FE0F} | X"] {
+            let text = MarkdownRenderer.render(markdown, config: config)
+            let bar = (text.string as NSString).range(of: "|").location
+            let asked = try XCTUnwrap(text.attribute(.font, at: bar, effectiveRange: nil) as? UIFont)
+            let heart = (text.string as NSString).range(of: "\u{2764}", options: .literal).location
+
+            XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontName, asked.fontName, markdown)
+            XCTAssertNotEqual((text.attribute(.font, at: heart, effectiveRange: nil) as? UIFont)?.fontName, asked.fontName, markdown)
+        }
+    }
+
     /// Menlo covers a bare arrow, so the scan skipped an arrow with an emoji presentation
     /// selector, which Core Text draws in Apple Color Emoji. Four such lines in 17 pt Menlo then
     /// sat 19.79 pt apart in TextKit 2 and painted over each other.
