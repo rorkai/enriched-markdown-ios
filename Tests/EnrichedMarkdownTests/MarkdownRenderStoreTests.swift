@@ -112,6 +112,20 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertIdentical(store.attributedText, rendered)
     }
 
+    /// The store used to render streamed code without the text it shows, so the code block
+    /// shaped every line again.
+    func testAStreamedRenderShapesOnlyTheNewLinesOfACodeBlock() {
+        let store = MarkdownRenderStore()
+        let lines = (0..<20).map { "let value\($0) = \($0)" }
+        var inputs = MarkdownRenderInputs(markdown: "```\n" + lines.joined(separator: "\n") + "\n```", config: config)
+        inputs.codeBlockLayout = .scrollable
+        render(store, inputs)
+        inputs.markdown = "```\n" + (lines + ["let more = 1"]).joined(separator: "\n") + "\n```"
+        render(store, inputs)
+
+        XCTAssertEqual(CodeBlockAttachment.lines(in: store.attributedText).first?.shapedLineCount, 2)
+    }
+
     // MARK: - Helpers
 
     private func render(_ store: MarkdownRenderStore, _ inputs: MarkdownRenderInputs) {

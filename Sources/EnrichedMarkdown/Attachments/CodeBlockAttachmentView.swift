@@ -191,7 +191,10 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
             visible = visible.intersection(scrollView.convert(window.bounds, from: window))
         }
         visible = visible.intersection(content)
-        guard !visible.isEmpty else { return }
+        guard !visible.isEmpty else {
+            codeView.releaseShapedLines()
+            return
+        }
 
         let margin = Self.tileMargin
         if tile.contains(visible), tile.height <= visible.height + margin * 2, tile.width <= visible.width + margin * 2 {
@@ -343,7 +346,9 @@ final class CodeBlockContentView: UIView {
     let lines: CodeBlockLines
     /// The lines that paint inside the view, as the tile last found them.
     var paintedLines: [Int] = []
-    private var shapedLines = CodeBlockLines.ShapedLines()
+    /// The short lines that the last draw shaped. The view keeps them only while the block is
+    /// on screen, because a chat keeps every block it showed.
+    private(set) var shapedLines = CodeBlockLines.ShapedLines()
 
     init(lines: CodeBlockLines) {
         self.lines = lines
@@ -360,5 +365,18 @@ final class CodeBlockContentView: UIView {
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         lines.draw(paintedLines, in: context, rect: rect, traitCollection: traitCollection, reusing: &shapedLines)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            releaseShapedLines()
+        }
+    }
+
+    /// Lets the lines go once the block scrolls out of sight. The drawn tile stays, and a draw
+    /// after the block comes back shapes the lines again.
+    func releaseShapedLines() {
+        shapedLines.removeAll()
     }
 }

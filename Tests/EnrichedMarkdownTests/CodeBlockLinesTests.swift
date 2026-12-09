@@ -121,8 +121,99 @@ final class CodeBlockLinesTests: XCTestCase {
         lines.draw(Array(5..<15), in: context, rect: rect, traitCollection: .current, reusing: &shaped)
         XCTAssertEqual(Set(shaped.keys), Set(5..<15))
         for index in 5..<10 {
-            XCTAssertTrue(shaped[index] === first[index], "line \(index)")
+            XCTAssertTrue(shaped[index]?.line === first[index]?.line, "line \(index)")
         }
+    }
+
+    /// Every copy of the same right-to-left line used to look through all the copies before
+    /// it, so four times the lines took sixteen times as long.
+    func testIdenticalRightToLeftLinesTakeTimeInProportionToTheirCount() {
+        func build(lineCount: Int) -> Double {
+            let text = code(Array(repeating: "\u{05D0}", count: lineCount).joined(separator: "\n"))
+            return fastest { _ = CodeBlockLines(attributedCode: text) }
+        }
+        let short = build(lineCount: 1000)
+        let long = build(lineCount: 4000)
+        XCTAssertLessThan(long / short, 8, "short \(short), long \(long)")
+    }
+
+    /// Each render of streamed code used to shape every line of the block again, though only
+    /// its end changed.
+    func testARenderAfterMoreCodeStreamsInShapesOnlyTheLinesThatChanged() throws {
+        let lines = ["let x = 1", String(repeating: "a", count: 1200), "\u{05D0} = 2\u{2028}\u{05D1} = 3", "let y = 4"]
+        let first = render(lines.joined(separator: "\n"))
+        let streamed = render((lines + ["let z = 5"]).joined(separator: "\n"), after: first.text)
+        let fresh = render((lines + ["let z = 5"]).joined(separator: "\n"))
+        XCTAssertEqual(fresh.block.shapedLineCount, 6)
+        XCTAssertEqual(streamed.block.shapedLineCount, 2)
+        XCTAssertEqual(streamed.block.size, fresh.block.size)
+        XCTAssertEqual(try image(of: streamed.block), try image(of: fresh.block))
+    }
+
+    /// A line whose characters or colors changed between renders has to be shaped again, and
+    /// no other line does.
+    func testOnlyALineThatChangedItsTextOrColorIsShapedAgain() {
+        let code = (0..<6).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+        let first = render(code)
+        let recolored = render(code, after: first.text, colors: WordColors(red: "value2"))
+        XCTAssertEqual(recolored.block.shapedLineCount, 1)
+        let editedCode = code.replacingOccurrences(of: "value4 = 4", with: "value4 = 9")
+        let edited = render(editedCode, after: recolored.text, colors: WordColors(red: "value2"))
+        XCTAssertEqual(edited.block.shapedLineCount, 1)
+        let unchanged = render(editedCode, after: edited.text, colors: WordColors(red: "value2"))
+        XCTAssertEqual(unchanged.block.shapedLineCount, 0)
+    }
+
+    /// Colors each word blue, or red if it is `red`.
+    private struct WordColors: MarkdownCodeHighlighter {
+        var red: String?
+
+        func highlights(
+            in code: String,
+            language: String,
+            config: MarkdownStyleConfiguration,
+            traitCollection: UITraitCollection
+        ) -> [MarkdownCodeHighlight] {
+            let text = code as NSString
+            var highlights: [MarkdownCodeHighlight] = []
+            text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byWords) { word, range, _, _ in
+                highlights.append(MarkdownCodeHighlight(range: range, color: word == red ? .systemRed : .systemBlue))
+            }
+            return highlights
+        }
+    }
+
+    /// Renders `code` as a highlighted code block, after the render in `previous` if there is one.
+    private func render(
+        _ code: String,
+        after previous: NSAttributedString? = nil,
+        colors: WordColors = WordColors()
+    ) -> (text: NSAttributedString, block: CodeBlockLines) {
+        var config = MarkdownStyleConfiguration.baseline()
+        config.codeBlock.font = menlo
+        let text = MarkdownRenderer.render(
+            "```swift\n\(code)\n```",
+            config: config,
+            options: .commonMark,
+            imageRequestHeaders: [:],
+            plugins: [CodeHighlightingPlugin(highlighter: colors)],
+            codeBlockLayout: .scrollable,
+            previous: previous
+        )
+        return (text, CodeBlockAttachment.lines(in: text)[0])
+    }
+
+    /// The pixels of every line of `lines`, drawn at once.
+    private func image(of lines: CodeBlockLines) throws -> Data {
+        let rect = CGRect(origin: .zero, size: lines.size).insetBy(dx: -10, dy: -10)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: Int(ceil(rect.width)), height: Int(ceil(rect.height)), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.translateBy(x: 10, y: 10)
+        lines.draw(lines.paintedArea(from: rect.minY, to: rect.maxY).lines, in: context, rect: rect, traitCollection: .current)
+        let data = try XCTUnwrap(context.data)
+        return Data(bytes: data, count: context.bytesPerRow * context.height)
     }
 
     private func heapInUse() -> Int {

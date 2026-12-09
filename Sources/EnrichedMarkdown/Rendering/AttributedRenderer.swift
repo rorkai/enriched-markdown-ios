@@ -12,7 +12,8 @@ final class AttributedRenderer {
         plugins: [any MarkdownRenderPlugin] = [],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
-        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
+        previous: NSAttributedString? = nil
     ) {
         self.config = config
         self.factory = RendererFactory(
@@ -21,7 +22,8 @@ final class AttributedRenderer {
             plugins: plugins,
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
-            codeBlockLayout: codeBlockLayout
+            codeBlockLayout: codeBlockLayout,
+            previous: previous
         )
         self.rootBlockMargins = plugins.reduce(into: [:]) { margins, plugin in
             for type in plugin.rootBlockNodeTypes where margins[type] == nil {

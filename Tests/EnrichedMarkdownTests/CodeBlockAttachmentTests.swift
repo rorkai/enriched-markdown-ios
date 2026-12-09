@@ -977,11 +977,13 @@ final class CodeBlockAttachmentTests: XCTestCase {
         )
     }
 
-    /// Each line of 1,000 that alternate Hebrew and parentheses takes its
-    /// direction from the lines around it, so a cold tile at the end must
-    /// draw them as the whole paragraph sets them.
-    func testTheLastTileOfAParagraphThatAlternatesHebrewAndParenthesesDrawsAsTextKitDrawsIt() throws {
-        let code = (0..<1000).map { $0.isMultiple(of: 2) ? "\u{05D0}\u{05D1} (x" : "(y) \u{05D2}" }.joined(separator: "\u{2028}")
+    /// Each line of 1,000 that alternate an indented Arabic word and a
+    /// number before one takes its direction from the lines around it, so
+    /// a cold tile at the end must draw them as the whole paragraph sets
+    /// them. Shaping each line on its own moves the numbers.
+    func testTheLastTileOfAParagraphThatAlternatesArabicAndNumbersDrawsAsTextKitDrawsIt() throws {
+        let word = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}"
+        let code = (0..<1000).map { $0.isMultiple(of: 2) ? "    \(word)" : " 123 - \(word)" }.joined(separator: "\u{2028}")
         let rendered = render("```\n\(code)\n```")
         let attachment = try XCTUnwrap(attachments(in: rendered).first)
         let (textView, outer) = scrolledTextView(showing: rendered)
@@ -990,6 +992,39 @@ final class CodeBlockAttachmentTests: XCTestCase {
         outer.contentOffset.y = view.frame.maxY - outer.bounds.height
         let visible = try visiblePart(of: pane)
         XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: visible, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
+    /// A damma that is the first glyph of its line used to lose its rise
+    /// and draw on the baseline.
+    func testAMarkThatIsTheFirstGlyphOfItsLineKeepsItsRise() throws {
+        config.codeBlock.font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 30))
+        let rendered = render("```\n\u{0645}\u{064F}\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let (textView, _) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        let visible = try visiblePart(of: pane)
+        XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: visible, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
+    /// A redraw used to shape the tile's short lines again, and a block kept
+    /// its last tile's lines after it left the window.
+    func testATileReusesItsShortLinesNeverShapesALongOneAndLetsThemGoWithTheWindow() throws {
+        let code = (["let a = 1", String(repeating: "b", count: 1200)] + (0..<10).map { "let c\($0) = \($0)" }).joined(separator: "\n")
+        let textView = laidOutTextView(showing: render("```\n\(code)\n```"))
+        let codeView = try XCTUnwrap(textView.firstSubview(of: CodeBlockContentView.self))
+        codeView.layer.displayIfNeeded()
+        let first = codeView.shapedLines
+        XCTAssertEqual(Set(first.keys), Set([0] + Array(2..<12)))
+
+        codeView.setNeedsDisplay()
+        codeView.layer.displayIfNeeded()
+        XCTAssertEqual(Set(codeView.shapedLines.keys), Set(first.keys))
+        for (index, line) in first {
+            XCTAssertTrue(codeView.shapedLines[index]?.line === line.line, "line \(index)")
+        }
+
+        textView.removeFromSuperview()
+        XCTAssertTrue(codeView.shapedLines.isEmpty)
     }
 
     /// Twenty-two stacked accents paint more than a line above their own

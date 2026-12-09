@@ -144,6 +144,17 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
         return code.isEmpty ? "\(opening)\n\(fence)" : "\(opening)\n\(code)\n\(fence)"
     }
 
+    /// The blocks of the code block attachments in `text`, in the order the code blocks appear.
+    static func lines(in text: NSAttributedString) -> [CodeBlockLines] {
+        var blocks: [CodeBlockLines] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let attachment = value as? CodeBlockAttachment {
+                blocks.append(attachment.lines)
+            }
+        }
+        return blocks
+    }
+
     static func attributedCode(_ code: String, style: CodeBlockAttachmentStyle) -> NSMutableAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .left

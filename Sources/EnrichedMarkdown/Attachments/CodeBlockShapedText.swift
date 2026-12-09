@@ -132,9 +132,8 @@ final class CodeBlockGlyphBoxes {
 /// origin, and each glyph keeps its x as a `Float` offset from that origin, which is exact to
 /// about a thousandth of a point. A tile draws only the parts that reach into it.
 ///
-/// Code that streams in renders its block again after every few characters. If a long line or
-/// a paragraph with right-to-left text is already complete, the new block takes the glyphs
-/// that the block before it shaped. The glyphs go when the last block that keeps them goes.
+/// A block that renders again with the same paragraph takes these glyphs from the block that
+/// the previous render made. The glyphs go when the last block that keeps them goes.
 final class CodeBlockShapedText {
     static let partLength = 256
 
@@ -148,6 +147,8 @@ final class CodeBlockShapedText {
         let font: UInt32
         /// The color's index in `colors`, or `UInt32.max` for text without a color.
         let color: UInt32
+
+        var maxX: CGFloat { originX + CGFloat(width) }
     }
 
     /// Each line's measure, or nil for an empty line.
@@ -159,60 +160,46 @@ final class CodeBlockShapedText {
     private let parts: [Part]
     /// Each line's first part, then the end of the last line's parts.
     private let lineParts: [UInt32]
+    /// Whether each line's parts start and end farther right one after another, so a tile
+    /// finds the first part it draws by bisection and stops at the first part past its end.
+    private let isOrdered: [Bool]
     private let fonts: [CTFont]
     private let colors: [UIColor]
 
-    /// Shapes the lines of `code` in `range`, or takes the glyphs of a block that is still alive
-    /// and shaped the same text.
+    /// Shapes `source` and keeps the glyphs of its lines. Each line is copied and released
+    /// before the next one is shaped, so a long paragraph never holds all its lines at once.
     ///
-    /// - Parameter lines: The lines of the text in `range`, counted from the start of `range`.
-    ///   They follow from its line breaks.
-    static func lines(
-        of code: NSAttributedString,
-        in range: NSRange,
-        lines: [NSRange],
-        boxes: CodeBlockGlyphBoxes
-    ) -> CodeBlockShapedRange {
-        autoreleasepool {
-            let source = code.attributedSubstring(from: range)
-            let hash = (source.string as NSString).hash
-            let match = registry.ranges(hash: hash).first { candidate in
-                candidate.range.length == range.length
-                    && autoreleasepool { candidate.code.attributedSubstring(from: candidate.range).isEqual(to: source) }
-            }
-            let text = match?.text ?? CodeBlockShapedText(source: source, lines: lines, boxes: boxes)
-            let shaped = CodeBlockShapedRange(text: text, code: code, range: range)
-            registry.add(shaped, hash: hash)
-            return shaped
-        }
-    }
-
-    private init(source: NSAttributedString, lines ranges: [NSRange], boxes: CodeBlockGlyphBoxes) {
+    /// - Parameter lines: The lines of `source`, which follow from its line breaks.
+    init(shaping source: NSAttributedString, lines ranges: [NSRange], boxes: CodeBlockGlyphBoxes) {
         let typesetter = Self.typesetter(for: source)
-        let lines = ranges.map { range in
-            range.length > 0 ? CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length)) : nil
-        }
-        var builder = Builder(reservingFor: lines.compactMap { $0 })
+        var builder = Builder(expectedGlyphs: source.length)
         var measures: [CodeBlockLineMeasure?] = []
         var lineParts: [UInt32] = []
-        measures.reserveCapacity(lines.count)
-        lineParts.reserveCapacity(lines.count + 1)
-        for line in lines {
-            lineParts.append(UInt32(builder.parts.count))
-            guard let line else {
+        var isOrdered: [Bool] = []
+        measures.reserveCapacity(ranges.count)
+        lineParts.reserveCapacity(ranges.count + 1)
+        isOrdered.reserveCapacity(ranges.count)
+        for range in ranges {
+            let first = builder.parts.count
+            lineParts.append(UInt32(first))
+            guard range.length > 0 else {
                 measures.append(nil)
+                isOrdered.append(true)
                 continue
             }
+            let line = CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length))
             measures.append(CodeBlockLineMeasure(line, boxes: boxes))
             builder.add(line)
+            isOrdered.append(Self.isOrdered(builder.parts[first...]))
         }
         lineParts.append(UInt32(builder.parts.count))
         self.measures = measures
         self.lineParts = lineParts
-        glyphs = builder.glyphs
-        offsets = builder.offsets
-        rises = builder.rises
-        parts = builder.parts
+        self.isOrdered = isOrdered
+        glyphs = builder.glyphs.compacted()
+        offsets = builder.offsets.compacted()
+        rises = builder.rises.compacted()
+        parts = builder.parts.compacted()
         fonts = builder.fonts
         colors = builder.colors
     }
@@ -224,31 +211,52 @@ final class CodeBlockShapedText {
             ?? CTTypesetterCreateWithAttributedString(text)
     }
 
+    private static func isOrdered(_ parts: ArraySlice<Part>) -> Bool {
+        zip(parts, parts.dropFirst()).allSatisfy { $1.originX >= $0.originX && $1.maxX >= $0.maxX }
+    }
+
     /// Draws the parts of line `line` that reach between `minX` and `maxX`, in a context whose
-    /// text matrix flips y, with the baseline at `baseline`.
+    /// text matrix flips y, with the baseline at `baseline`. Parts draw in the order they were
+    /// shaped, so overlapping glyphs paint as they do in the whole line.
     func draw(line: Int, in context: CGContext, baseline: CGFloat, from minX: CGFloat, to maxX: CGFloat, fill: (UIColor?) -> CGColor) {
         context.textPosition = CGPoint(x: 0, y: baseline)
+        let end = Int(lineParts[line + 1])
+        var first = Int(lineParts[line])
+        if isOrdered[line] {
+            var high = end
+            while first < high {
+                let middle = (first + high) / 2
+                if parts[middle].maxX < minX {
+                    first = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+        }
         var positions = [CGPoint](repeating: .zero, count: Self.partLength)
         glyphs.withUnsafeBufferPointer { glyphs in
-            for number in Int(lineParts[line])..<Int(lineParts[line + 1]) {
+            for number in first..<end {
                 let part = parts[number]
-                guard part.originX <= maxX, part.originX + CGFloat(part.width) >= minX else { continue }
+                if isOrdered[line], part.originX > maxX {
+                    break
+                }
+                guard part.originX <= maxX, part.maxX >= minX else { continue }
                 let start = Int(part.start)
-                let end = number + 1 < parts.count ? Int(parts[number + 1].start) : glyphs.count
-                for index in start..<end {
+                let partEnd = number + 1 < parts.count ? Int(parts[number + 1].start) : glyphs.count
+                for index in start..<partEnd {
                     positions[index - start] = CGPoint(
                         x: part.originX + CGFloat(offsets[index]),
                         y: rises.isEmpty ? 0 : CGFloat(rises[index])
                     )
                 }
                 context.setFillColor(fill(part.color == .max ? nil : colors[Int(part.color)]))
-                CTFontDrawGlyphs(fonts[Int(part.font)], glyphs.baseAddress! + start, positions, end - start, context)
+                CTFontDrawGlyphs(fonts[Int(part.font)], glyphs.baseAddress! + start, positions, partEnd - start, context)
             }
         }
     }
 
-    /// Collects the glyphs of each line, run by run, in parts of at most ``partLength``. It
-    /// reserves exactly the room the lines need, because the arrays live as long as the block.
+    /// Collects the glyphs of each line, run by run, in parts of at most ``partLength``. The
+    /// arrays live as long as the block, so the text compacts them once every line is in.
     private struct Builder {
         var glyphs: [CGGlyph] = []
         var offsets: [Float] = []
@@ -260,21 +268,14 @@ final class CodeBlockShapedText {
         private var colorIndices: [UIColor: UInt32] = [:]
         /// The color of the run before, because highlighted code repeats a few colors many times.
         private var lastColor: (color: UIColor, index: UInt32)?
-        private var glyphCapacity = 0
+        private let expectedGlyphs: Int
 
-        init(reservingFor lines: [CTLine]) {
-            var partCount = 0
-            for line in lines {
-                glyphCapacity += CTLineGetGlyphCount(line)
-                let runs = CTLineGetGlyphRuns(line)
-                for index in 0..<CFArrayGetCount(runs) {
-                    let run = unsafeBitCast(CFArrayGetValueAtIndex(runs, index), to: CTRun.self)
-                    partCount += (CTRunGetGlyphCount(run) + CodeBlockShapedText.partLength - 1) / CodeBlockShapedText.partLength
-                }
-            }
-            glyphs.reserveCapacity(glyphCapacity)
-            offsets.reserveCapacity(glyphCapacity)
-            parts.reserveCapacity(partCount)
+        /// Code has about one glyph for each UTF-16 unit, so the arrays start with that room.
+        init(expectedGlyphs: Int) {
+            self.expectedGlyphs = expectedGlyphs
+            glyphs.reserveCapacity(expectedGlyphs)
+            offsets.reserveCapacity(expectedGlyphs)
+            parts.reserveCapacity(expectedGlyphs / CodeBlockShapedText.partLength + 1)
         }
 
         mutating func add(_ line: CTLine) {
@@ -319,13 +320,12 @@ final class CodeBlockShapedText {
                     glyphs.append(runGlyphs[index])
                     offsets.append(Float(positions[index].x - origin))
                     let rise = Float(positions[index].y)
-                    if rise != 0, rises.isEmpty {
-                        rises.reserveCapacity(glyphCapacity)
+                    guard rise != 0 || !rises.isEmpty else { continue }
+                    if rises.isEmpty {
+                        rises.reserveCapacity(max(expectedGlyphs, glyphs.count))
                         rises.append(contentsOf: repeatElement(0, count: glyphs.count - 1))
                     }
-                    if !rises.isEmpty {
-                        rises.append(rise)
-                    }
+                    rises.append(rise)
                 }
                 first = end
             }
@@ -362,54 +362,15 @@ final class CodeBlockShapedText {
             return index
         }
     }
-
-    private static let registry = CodeBlockShapedTextRegistry()
 }
 
-/// The glyphs that a block keeps for a range of its code.
-///
-/// The block keeps this object, and through it the registry finds the glyphs while the block is
-/// alive. The code is the block's own, so the glyphs keep no other block's text alive.
-final class CodeBlockShapedRange {
-    let text: CodeBlockShapedText
-    fileprivate let code: NSAttributedString
-    fileprivate let range: NSRange
-
-    fileprivate init(text: CodeBlockShapedText, code: NSAttributedString, range: NSRange) {
-        self.text = text
-        self.code = code
-        self.range = range
-    }
-}
-
-/// The ranges of code that live blocks shaped, by the hash of their string. A lock guards it,
-/// because blocks render on several queues at once.
-private final class CodeBlockShapedTextRegistry {
-    private struct Reference {
-        weak var range: CodeBlockShapedRange?
-    }
-
-    private var buckets: [Int: [Reference]] = [:]
-    private var additions = 0
-    private let lock = NSLock()
-
-    func ranges(hash: Int) -> [CodeBlockShapedRange] {
-        lock.lock()
-        defer { lock.unlock() }
-        return buckets[hash]?.compactMap(\.range) ?? []
-    }
-
-    func add(_ range: CodeBlockShapedRange, hash: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-        buckets[hash, default: []].removeAll { $0.range == nil }
-        buckets[hash, default: []].append(Reference(range: range))
-        additions += 1
-        if additions % 256 == 0 {
-            buckets = buckets.compactMapValues { references in
-                let alive = references.filter { $0.range != nil }
-                return alive.isEmpty ? nil : alive
-            }
+private extension Array {
+    /// The same elements in storage of their own size, once the array has more than an eighth
+    /// of its room left over.
+    func compacted() -> [Element] {
+        guard capacity - count > count / 8 else { return self }
+        return Array(unsafeUninitializedCapacity: count) { buffer, initialized in
+            initialized = buffer.initialize(fromContentsOf: self)
         }
     }
 }

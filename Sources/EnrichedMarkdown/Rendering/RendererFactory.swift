@@ -7,6 +7,7 @@ final class RendererFactory {
     private let writingDirection: MarkdownWritingDirection
     private let layoutDirection: UIUserInterfaceLayoutDirection
     private let codeBlockLayout: MarkdownCodeBlockLayout
+    private let previous: NSAttributedString?
     private var cache: [NodeType: NodeRenderer] = [:]
     private lazy var childrenOnlyRenderer = ChildrenOnlyRenderer(factory: self)
 
@@ -16,7 +17,8 @@ final class RendererFactory {
         plugins: [any MarkdownRenderPlugin] = [],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
-        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
+        previous: NSAttributedString? = nil
     ) {
         self.config = config
         self.imageRequestHeaders = imageRequestHeaders
@@ -24,6 +26,7 @@ final class RendererFactory {
         self.writingDirection = writingDirection
         self.layoutDirection = layoutDirection
         self.codeBlockLayout = codeBlockLayout
+        self.previous = previous
     }
 
     func renderer(for type: NodeType) -> NodeRenderer {
@@ -116,7 +119,7 @@ final class RendererFactory {
         case .blankLine:
             return BlankLineRenderer(config: config)
         case .codeBlock:
-            return CodeBlockRenderer(factory: self, config: config, plugins: plugins, layout: codeBlockLayout)
+            return CodeBlockRenderer(factory: self, config: config, plugins: plugins, layout: codeBlockLayout, previous: previous)
         case .blockquote, .admonition:
             return BlockquoteRenderer(factory: self, config: config)
         case .unorderedList:
