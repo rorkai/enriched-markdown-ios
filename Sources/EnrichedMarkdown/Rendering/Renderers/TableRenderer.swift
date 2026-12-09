@@ -5,7 +5,7 @@ import UIKit
 final class TableRenderer: NodeRenderer {
     private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
-    private lazy var lineHeight = config.themeLineHeight(of: \.table, whenUnset: 20, includesLeading: false)
+    private lazy var lineHeight = config.themeLineHeight(of: \.table, whenUnset: 20, forTableCells: true)
     private lazy var cellFonts = config.blockFonts {
         Self.cellFont(isHeader: false, style: TableAttachmentStyle(config: $0), config: $0)
     }

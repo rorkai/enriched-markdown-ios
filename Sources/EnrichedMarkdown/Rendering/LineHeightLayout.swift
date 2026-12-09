@@ -37,8 +37,9 @@ struct ThemeLineHeight: Equatable {
     let value: CGFloat
     /// Whether the value holds at the default text size, so it scales with the block's font.
     let isForStandardSize: Bool
-    /// Whether `value` includes the leading that TextKit adds below each line.
-    let includesLeading: Bool
+    /// Whether the lines are a table cell's. A table cell adds the leading that TextKit adds
+    /// below each line on top of `value`, and sets no line closer than its font's height.
+    let isForTableCells: Bool
 
     /// The layout that sets lines of the block's font `value` apart at the size the value
     /// holds, or nil if the font has no height.
@@ -46,14 +47,15 @@ struct ThemeLineHeight: Equatable {
         let reference = isForStandardSize ? fonts.standardFont : fonts.font
         let height = LineHeightLayout.height(of: reference)
         guard height > 0 else { return nil }
-        let leading = includesLeading ? max(reference.leading, 0) : 0
-        let multiple = max(value - leading, 0) / height
+        let leading = isForTableCells ? 0 : max(reference.leading, 0)
+        let given = max(value - leading, 0) / height
+        let multiple = isForTableCells ? max(given, 1) : given
         let fontHeight = LineHeightLayout.height(of: fonts.font)
         return LineHeightLayout(
             multiple: multiple,
             minimum: multiple * fontHeight,
             fontHeight: fontHeight,
-            leading: includesLeading ? max(fonts.font.leading, 0) : nil
+            leading: isForTableCells ? nil : max(fonts.font.leading, 0)
         )
     }
 }
@@ -63,23 +65,25 @@ extension MarkdownStyleConfiguration {
     ///
     /// - Parameters:
     ///   - unset: The line height of an element whose theme gives none.
-    ///   - includesLeading: Whether the line height includes the leading that TextKit adds below
-    ///     each line. Table cells add it on top of the line height, as they always did.
+    ///   - forTableCells: Whether the line height is for table cells. Table cells add the leading
+    ///     that TextKit adds below each line on top of the line height, as they always did, and
+    ///     grow every line to fit its font.
     func themeLineHeight(
         of path: KeyPath<MarkdownStyleConfiguration, some TextStyleRecord>,
         whenUnset unset: CGFloat? = nil,
-        includesLeading: Bool = true
+        forTableCells: Bool = false
     ) -> ThemeLineHeight? {
         let style = self[keyPath: path]
         guard let value = style.lineHeight ?? unset, value > 0 else { return nil }
-        let isForStandardSize = style.lineHeight == nil || style.scalesLineHeightWithFont
-        return ThemeLineHeight(value: value, isForStandardSize: isForStandardSize, includesLeading: includesLeading)
+        let variesWithTextSize = style.lineHeightAtDefaultSize.map { $0.value != style.lineHeight } ?? false
+        let isForStandardSize = style.lineHeight == nil || (style.scalesLineHeightWithFont && !variesWithTextSize)
+        return ThemeLineHeight(value: value, isForStandardSize: isForStandardSize, isForTableCells: forTableCells)
     }
 
     /// The fonts of a block whose text `font` returns in a configuration.
     ///
     /// If the block's style changed its font after the theme resolved, the style keeps no
-    /// default-size font, and the current font stands in.
+    /// default-size font. A text style's font then stands in at the default size.
     func blockFonts(_ font: (MarkdownStyleConfiguration) -> UIFont) -> BlockFonts {
         let current = font(self)
         guard hasDefaultSizeRecords else {
@@ -108,22 +112,25 @@ extension MarkdownStyleConfiguration {
 
     /// The styles with the fonts that the theme gave at the default text size, at that size.
     private var defaultSizeStyles: MarkdownStyleConfiguration {
+        let category = preferredContentSizeCategory
         var styles = self
         styles.preferredContentSizeCategory = .large
-        styles.paragraph.useFontAtDefaultSize()
-        styles.heading1.useFontAtDefaultSize()
-        styles.heading2.useFontAtDefaultSize()
-        styles.heading3.useFontAtDefaultSize()
-        styles.heading4.useFontAtDefaultSize()
-        styles.heading5.useFontAtDefaultSize()
-        styles.heading6.useFontAtDefaultSize()
-        styles.code.useFontAtDefaultSize()
-        styles.codeBlock.useFontAtDefaultSize()
-        styles.blockquote.useFontAtDefaultSize()
-        styles.list.useFontAtDefaultSize()
-        styles.table.useFontAtDefaultSize()
+        styles.paragraph.useFontAtDefaultSize(from: category)
+        styles.heading1.useFontAtDefaultSize(from: category)
+        styles.heading2.useFontAtDefaultSize(from: category)
+        styles.heading3.useFontAtDefaultSize(from: category)
+        styles.heading4.useFontAtDefaultSize(from: category)
+        styles.heading5.useFontAtDefaultSize(from: category)
+        styles.heading6.useFontAtDefaultSize(from: category)
+        styles.code.useFontAtDefaultSize(from: category)
+        styles.codeBlock.useFontAtDefaultSize(from: category)
+        styles.blockquote.useFontAtDefaultSize(from: category)
+        styles.list.useFontAtDefaultSize(from: category)
+        styles.table.useFontAtDefaultSize(from: category)
         if let record = table.headerFontAtDefaultSize {
             styles.table.headerFont = record.value
+        } else {
+            styles.table.headerFont = table.headerFont?.atDefaultTextSize(from: category)
         }
         return styles
     }

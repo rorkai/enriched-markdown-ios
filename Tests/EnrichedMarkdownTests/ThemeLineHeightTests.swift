@@ -7,6 +7,9 @@ import XCTest
 final class ThemeLineHeightTests: XCTestCase {
     private let words = Array(repeating: "The line wraps here", count: 8).joined(separator: " ")
     private let largest = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+    /// Lines of lowered text and raised text in turn, so that a mark below one line meets an
+    /// accent above the next.
+    private let alternatingShiftedLines = ["~g\u{0323}~ ~g\u{0323}~", "^\u{1EAE}^ ^\u{1EAE}^", "~g\u{0323}~ ~g\u{0323}~", "^\u{1EAE}^ ^\u{1EAE}^"]
     private let flush = MarkdownTheme {
         Paragraph().marginBottom(0)
     }
@@ -514,6 +517,54 @@ final class ThemeLineHeightTests: XCTestCase {
         XCTAssertLessThan(ratio, 2, "Flowers took \(ratio) times as long as spaces")
     }
 
+    /// The font repair took whole paragraphs and joined paragraphs up to 1,024 characters apart.
+    /// Japanese next to a Hindi paragraph, or before a Burmese word in its own paragraph, then
+    /// went through the repair too and rendered about ten times slower.
+    func testJapaneseNextToAWordThatNeedsASubstituteRendersAboutAsFastAsAlone() {
+        let config = resolve([.default, flush], at: .large)
+        let sentence = "\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{30C6}\u{30AD}\u{30B9}\u{30C8}\u{3067}\u{3059}\u{3002}"
+        let japanese = String(repeating: sentence, count: 367)
+        let hindi = "\u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940}"
+        let burmese = "\u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}"
+        let paragraphs = { (word: String) in (0..<40).map { _ in "\(japanese.prefix(800))\n\n\(word)" }.joined(separator: "\n\n") }
+        let afterLongParagraph = { (word: String) in "\(japanese.prefix(4_030)) \(word)" }
+
+        for (label, compose, word) in [("paragraphs", paragraphs, hindi), ("one paragraph", afterLongParagraph, burmese)] {
+            let ratio = fastestRender(compose(word), config: config) / fastestRender(compose("word"), config: config)
+            XCTAssertLessThan(ratio, 1.5, "\(label) took \(ratio) times as long as with an English word")
+        }
+    }
+
+    /// A heart with an emoji selector sent its whole paragraph to `fixAttributes(in:)`, which gave
+    /// a snowman with a text presentation selector Hiragino Sans, because Menlo lacks the
+    /// selector. Core Text draws that snowman in Menlo, and Hiragino Sans widened it from 10.23 to
+    /// 17 pt.
+    func testACharacterWithATextSelectorKeepsTheFontThatDrawsIt() throws {
+        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17) }
+        let config = resolve([.default, flush, menlo], at: .large)
+        for markdown in ["\u{2603}\u{FE0E} | X \u{2764}\u{FE0F}", "\u{2603}\u{FE0E}\u{2764}\u{FE0F} | X"] {
+            let text = MarkdownRenderer.render(markdown, config: config)
+            let bar = (text.string as NSString).range(of: "|").location
+            let asked = try XCTUnwrap(text.attribute(.font, at: bar, effectiveRange: nil) as? UIFont)
+            let heart = (text.string as NSString).range(of: "\u{2764}", options: .literal).location
+
+            XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontName, asked.fontName, markdown)
+            XCTAssertNotEqual((text.attribute(.font, at: heart, effectiveRange: nil) as? UIFont)?.fontName, asked.fontName, markdown)
+        }
+    }
+
+    /// Keeping the snowman's font copied all of its attributes over the selector after it, so a
+    /// link that held only the selector lost it.
+    func testATextSelectorInALinkKeepsTheLink() throws {
+        let menlo = MarkdownTheme { Paragraph().font(custom: "Menlo-Regular", size: 17) }
+        let config = resolve([.default, flush, menlo], at: .large)
+        let text = MarkdownRenderer.render("\u{2603}[\u{FE0E}](https://example.com)\u{2764}\u{FE0F}", config: config)
+        let selector = (text.string as NSString).range(of: "\u{FE0E}", options: .literal).location
+
+        XCTAssertNotNil(text.attribute(.link, at: selector, effectiveRange: nil))
+        XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontName, "Menlo-Regular")
+    }
+
     /// Menlo covers a bare arrow, so the scan skipped an arrow with an emoji presentation
     /// selector, which Core Text draws in Apple Color Emoji. Four such lines in 17 pt Menlo then
     /// sat 19.79 pt apart in TextKit 2 and painted over each other.
@@ -565,12 +616,25 @@ final class ThemeLineHeightTests: XCTestCase {
     func testRaisedAndLoweredTextPaintsInsideItsLines() throws {
         let options = MarkdownParsingOptions(superscript: true, subscript: true)
         let shifted = Array(repeating: "~g\u{0323}~ ^\u{1EAE}^ bC", count: 16).joined(separator: " ")
+        let hardBroken = alternatingShiftedLines.joined(separator: "\\\n")
         for size in [UIContentSizeCategory.large, largest] {
             let config = resolve([.default, flush], at: size)
-            for markdown in [shifted, "^\(words)^"] {
+            for markdown in [shifted, hardBroken, "^\(words)^"] {
                 assertLinesPaintApart(MarkdownRenderer.render(markdown, config: config, options: options), "\(markdown.prefix(8)) \(size.rawValue)")
             }
         }
+    }
+
+    func testRaisedAndLoweredTextPaintsInsideTheLinesOfATableCell() throws {
+        let options = MarkdownParsingOptions(superscript: true, subscript: true)
+        let cellLines = alternatingShiftedLines.joined(separator: "\u{2028}")
+        let config = resolve([.default, MarkdownTheme { Table().font(.body).lineHeight(22) }], at: largest)
+        let rendered = MarkdownRenderer.render("| A |\n|---|\n| \(cellLines) |", config: config, options: options)
+
+        let table = try XCTUnwrap(attachments(of: TableAttachment.self, in: rendered).first)
+        let cell = try XCTUnwrap(table.model.rows.last?.first).attributedText
+        let width = table.layout.columnWidths[0] - table.style.cellPaddingHorizontal * 2
+        assertLinesPaintApart(cell, width: width, in: [.stringDrawing], "table cell \(width) pt wide")
     }
 
     func testPlainLinesBeforeInlineCodeKeepTheThemeLineHeight() throws {
@@ -639,6 +703,19 @@ final class ThemeLineHeightTests: XCTestCase {
         XCTAssertLessThanOrEqual(last.baseline - ink.minY, attachment.layout.codeSize.height + 0.01)
     }
 
+    /// The grid of code took only its fonts' heights, so the dot below a g in the code's own font
+    /// painted into the next line.
+    func testACombiningMarkInCodePaintsInsideItsLine() throws {
+        let theme = MarkdownTheme { CodeBlock().lineHeight(19) }
+        let code = ["g\u{0323}", "let", "g\u{0323}"].joined(separator: "\n")
+        for size in [UIContentSizeCategory.large, largest] {
+            let config = resolve([.default, theme], at: size)
+            let scrollable = MarkdownRenderer.render("```\n\(code)\n```", config: config, codeBlockLayout: .scrollable)
+            let attachment = try XCTUnwrap(attachments(of: CodeBlockAttachment.self, in: scrollable).first)
+            assertLinesPaintApart(attachment.attributedCode, "code at \(size.rawValue)")
+        }
+    }
+
     func testMergingAResolvedConfigurationKeepsHowItsLineHeightsScale() throws {
         let theme = MarkdownTheme {
             Paragraph().font(.title2).lineHeight(28).marginBottom(0)
@@ -670,6 +747,40 @@ final class ThemeLineHeightTests: XCTestCase {
                 for (upper, lower) in zip(lines, lines.dropFirst()) {
                     XCTAssertEqual(lower.baseline - upper.baseline, 24, accuracy: 0.01, size.rawValue)
                 }
+            }
+        }
+    }
+
+    func testAPreferredFontSetAfterTheThemeResolvesScalesTheLineHeight() throws {
+        let body = UIFont.preferredFont(forTextStyle: .body, at: largest)
+        let expected = expectedLines(value: 24, font: body, standardFont: UIFont.preferredFont(forTextStyle: .body, at: .large))
+        XCTAssertGreaterThan(expected.pitch, 60)
+        var built = resolve([.default], at: largest)
+        built.paragraph = ElementStyle(font: body, marginBottom: 0, lineHeight: 24)
+        var assigned = resolve([.default, MarkdownTheme { Paragraph().lineHeight(24).marginBottom(0) }], at: largest)
+        assigned.paragraph.font = body
+
+        for (name, config) in [("built", built), ("assigned", assigned)] {
+            let text = MarkdownRenderer.render(words, config: config)
+            for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+                XCTAssertGreaterThan(lines.count, 2, name)
+                for (upper, lower) in zip(lines, lines.dropFirst()) {
+                    XCTAssertEqual(lower.baseline - upper.baseline, expected.pitch, accuracy: 0.01, name)
+                }
+            }
+        }
+    }
+
+    func testAFontTheThemeGivesAtEveryTextSizeKeepsTheLineHeightItGives() {
+        let body = UIFont.preferredFont(forTextStyle: .body, at: largest)
+        let expected = expectedLines(value: 72, font: body, standardFont: body)
+        let config = resolve([MarkdownTheme(content: SameFontParagraph(font: body, lineHeight: 72))], at: largest)
+        let text = MarkdownRenderer.render(words, config: config)
+
+        for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+            XCTAssertGreaterThan(lines.count, 2)
+            for (upper, lower) in zip(lines, lines.dropFirst()) {
+                XCTAssertEqual(lower.baseline - upper.baseline, expected.pitch, accuracy: 0.01)
             }
         }
     }
@@ -723,14 +834,13 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
-    /// A paragraph whose line height the theme derives from the body font at each text size and
-    /// passes on as it is.
+    /// A paragraph whose line height the theme derives from the body font at each text size, as
+    /// themes did before the renderer scaled line heights.
     private struct TraitLineHeightParagraph: MarkdownThemeContent {
         func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
             config.paragraph.font = font
             config.paragraph.lineHeight = ceil(font.lineHeight) + 2
-            config.paragraph.scalesLineHeightWithFont = false
             config.paragraph.marginBottom = 0
         }
     }
@@ -745,6 +855,18 @@ final class ThemeLineHeightTests: XCTestCase {
 
     /// A paragraph whose line height the theme works out for each text size, with a floor that
     /// holds at the smaller sizes, so it equals the value at the default size at several sizes.
+    /// A paragraph in one font and line height at every text size.
+    private struct SameFontParagraph: MarkdownThemeContent {
+        let font: UIFont
+        let lineHeight: CGFloat
+
+        func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
+            config.paragraph.font = font
+            config.paragraph.lineHeight = lineHeight
+            config.paragraph.marginBottom = 0
+        }
+    }
+
     private struct FlooredLineHeightParagraph: MarkdownThemeContent {
         func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
@@ -853,20 +975,35 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
-    /// Asserts that in both text engines the first line paints nothing above the top of the text,
-    /// where a text view clips it, and that no two adjacent lines paint the same pixel.
+    /// The ways the library draws text.
+    private enum TextDrawing: String {
+        case textKit1 = "TextKit 1"
+        case textKit2 = "TextKit 2"
+        /// The way a table cell draws its text.
+        case stringDrawing = "string drawing"
+    }
+
+    /// Asserts that no two adjacent lines of `text` paint the same pixel. In a text engine, it also
+    /// asserts that the first line paints nothing above the top of the text, where a text view
+    /// clips it. A table cell draws into its padding there instead.
     private func assertLinesPaintApart(
         _ text: NSAttributedString,
+        width: CGFloat = 300,
+        in drawings: [TextDrawing] = [.textKit1, .textKit2],
         _ message: String,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        for (engine, lines) in [("TextKit 1", paintedLines(of: text, inTextKit2: false)), ("TextKit 2", paintedLines(of: text, inTextKit2: true))] {
-            XCTAssertGreaterThan(lines.count, 2, "\(engine) \(message)", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(lines.first?.top ?? 0, -0.01, "\(engine) \(message)", file: file, line: line)
+        for drawing in drawings {
+            let lines = paintedLines(of: text, width: width, drawnWith: drawing)
+            let label = "\(drawing.rawValue) \(message)"
+            XCTAssertGreaterThan(lines.count, 2, label, file: file, line: line)
+            if drawing != .stringDrawing {
+                XCTAssertGreaterThanOrEqual(lines.first?.top ?? 0, -0.01, label, file: file, line: line)
+            }
             for (upper, lower) in zip(lines, lines.dropFirst()) {
                 let shared = zip(upper.alpha, lower.alpha).reduce(0) { $0 + ($1.0 > 0 && $1.1 > 0 ? 1 : 0) }
-                XCTAssertEqual(shared, 0, "\(engine) \(message)", file: file, line: line)
+                XCTAssertEqual(shared, 0, label, file: file, line: line)
             }
         }
     }
@@ -879,16 +1016,16 @@ final class ThemeLineHeightTests: XCTestCase {
         let top: CGFloat
     }
 
-    /// The pixels that each line of `text` paints at a width of 300 pt, except lines that hold
-    /// only a line break. A layout manager holds its text storage weakly, so each drawing keeps
-    /// the storage alive.
-    private func paintedLines(of text: NSAttributedString, inTextKit2: Bool) -> [PaintedLine] {
-        let width: CGFloat = 300
+    /// The pixels that each line of `text` paints at `width`, except lines that hold only a line
+    /// break. A layout manager holds its text storage weakly, so each drawing keeps the storage
+    /// alive. String drawing has no line of its own to draw, so it draws the whole text with every
+    /// other line clear, and takes the lines that TextKit 1 breaks.
+    private func paintedLines(of text: NSAttributedString, width: CGFloat, drawnWith drawing: TextDrawing) -> [PaintedLine] {
         let margin: CGFloat = 100
         let scale: CGFloat = 2
         var draws: [(NSRange, (CGContext) -> Void)] = []
         var height: CGFloat = 0
-        if inTextKit2 {
+        if drawing == .textKit2 {
             let storage = NSTextContentStorage()
             let manager = NSTextLayoutManager()
             let container = NSTextContainer(size: CGSize(width: width, height: 0))
@@ -920,7 +1057,16 @@ final class ThemeLineHeightTests: XCTestCase {
             height = manager.usedRect(for: container).height
             manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { _, _, _, glyphs, _ in
                 let range = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-                draws.append((range, { _ in withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: glyphs, at: .zero) } }))
+                guard drawing == .stringDrawing else {
+                    draws.append((range, { _ in withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: glyphs, at: .zero) } }))
+                    return
+                }
+                let alone = NSMutableAttributedString(attributedString: text)
+                alone.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 0, length: range.location))
+                let after = NSRange(location: range.upperBound, length: text.length - range.upperBound)
+                alone.addAttribute(.foregroundColor, value: UIColor.clear, range: after)
+                let bounds = CGRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
+                draws.append((range, { _ in alone.draw(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil) }))
             }
         }
         let pixelWidth = Int(width * scale)

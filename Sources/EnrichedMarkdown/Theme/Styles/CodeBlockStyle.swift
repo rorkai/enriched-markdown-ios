@@ -10,10 +10,12 @@ public struct CodeBlockStyle: Equatable, Sendable {
     public var marginBottom: CGFloat?
     /// The distance from one baseline to the next at the default text size. The renderer keeps
     /// it as a multiple of the font's height, so the lines grow with the font under Dynamic Type.
-    public var lineHeight: CGFloat?
-    /// Whether the renderer scales `lineHeight` with the font. If your theme works out
-    /// `lineHeight` for the trait collection itself, set this to false, and the renderer uses
-    /// the value as it is.
+    public var lineHeight: CGFloat? {
+        didSet { lineHeightAtDefaultSize = nil }
+    }
+    /// Whether the renderer scales `lineHeight` with the font. If your theme gives a different
+    /// line height at the default text size, the renderer takes the value as already scaled and
+    /// uses it as it is. Set this to false to use the value as it is at every size.
     public var scalesLineHeightWithFont = true
     public var padding: CGFloat?
     public var borderColor: UIColor?
@@ -25,6 +27,7 @@ public struct CodeBlockStyle: Equatable, Sendable {
     public var headerForegroundColor: UIColor?
 
     package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
+    package var lineHeightAtDefaultSize: DefaultSizeValue<CGFloat>?
 
     public init(
         font: UIFont? = nil,

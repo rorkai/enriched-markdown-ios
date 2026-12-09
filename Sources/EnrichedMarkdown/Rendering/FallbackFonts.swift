@@ -11,18 +11,20 @@ import UIKit
 /// substitutes for emoji, Chinese and Hebrew are of that kind.
 enum FallbackFonts {
     private static let chunkLength = 512
+    private static let firstChunkLength = 64
     /// How far a substitute may reach past its run's font and still count as fitting. Apple Color
     /// Emoji reaches up to 0.03 pt past the system font at some sizes.
     private static let tolerance: CGFloat = 0.05
 
     /// Writes into `text` the substitute fonts that reach past their run's font.
     ///
-    /// A quick scan finds the paragraphs where a font may reach past. Text keeps its fonts
-    /// everywhere else, even where it lacks glyphs, because a fitting substitute changes nothing
-    /// on screen. Paragraphs found close together are fixed in one call to `fixAttributes(in:)`,
-    /// because each call costs about as much as fixing a few hundred characters. The call runs
-    /// on a copy of whole paragraphs, because Core Text picks a substitute from the text around
-    /// a character. Only the fonts that reach past are copied back.
+    /// A quick scan finds the words where a font may reach past. Text keeps its fonts everywhere
+    /// else, even where it lacks glyphs, because a fitting substitute changes nothing on screen.
+    /// The fonts of a word are picked by `fixAttributes(in:)` on a copy of the whole word, because
+    /// Core Text picks a substitute from the characters around it, and only the fonts that reach
+    /// past are copied back. Words found close together are fixed in one call, because each call
+    /// costs about as much as fixing a few hundred characters. A call joins two words only across
+    /// ASCII text, which the fonts cover and the call passes quickly.
     static func write(into text: NSMutableAttributedString) {
         let whole = NSRange(location: 0, length: text.length)
         guard whole.length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return }
@@ -38,13 +40,13 @@ enum FallbackFonts {
                         guard let found = substitutes.firstReach(
                             past: font, in: rest, characters: characters.baseAddress!, glyphs: glyphs.baseAddress!
                         ) else { break }
-                        let paragraph = (string as NSString).paragraphRange(for: NSRange(location: found, length: 0))
-                        if let last = spans.last, paragraph.location - NSMaxRange(last) < joinedGap {
-                            spans[spans.count - 1].length = NSMaxRange(paragraph) - last.location
+                        let word = wordRange(around: found, in: string)
+                        if let last = spans.last, isASCIIGap(between: last, and: word, of: string, buffer: characters.baseAddress!) {
+                            spans[spans.count - 1].length = NSMaxRange(word) - last.location
                         } else {
-                            spans.append(paragraph)
+                            spans.append(word)
                         }
-                        location = NSMaxRange(paragraph)
+                        location = NSMaxRange(word)
                     }
                 }
             }
@@ -54,8 +56,53 @@ enum FallbackFonts {
         }
     }
 
-    /// The most characters between two paragraphs that are resolved in one call.
+    /// The most characters between two words that are resolved in one call.
     private static let joinedGap = 1_024
+
+    /// The characters around `location` up to a space, a tab or a line break on each side.
+    private static func wordRange(around location: Int, in string: CFString) -> NSRange {
+        let length = CFStringGetLength(string)
+        var start = location
+        while start > 0, !endsWord(CFStringGetCharacterAtIndex(string, start - 1)) {
+            start -= 1
+        }
+        var end = location + 1
+        while end < length, !endsWord(CFStringGetCharacterAtIndex(string, end)) {
+            end += 1
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
+    private static func endsWord(_ character: UniChar) -> Bool {
+        switch character {
+        case 0x09, 0x0A, 0x0D, 0x20, 0x2028, 0x2029:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Whether fewer than ``joinedGap`` characters lie between `first` and `second`, all of them
+    /// ASCII. Reads the characters into `buffer`, which holds ``chunkLength`` of them.
+    private static func isASCIIGap(
+        between first: NSRange,
+        and second: NSRange,
+        of string: CFString,
+        buffer: UnsafeMutablePointer<UniChar>
+    ) -> Bool {
+        let end = second.location
+        guard end - NSMaxRange(first) < joinedGap else { return false }
+        var location = NSMaxRange(first)
+        while location < end {
+            let count = min(chunkLength, end - location)
+            CFStringGetCharacters(string, CFRange(location: location, length: count), buffer)
+            for index in 0..<count where buffer[index] >= 0x80 {
+                return false
+            }
+            location += count
+        }
+        return true
+    }
 
     /// Writes into `span` of `text` the fonts that `fixAttributes(in:)` picks there and that
     /// reach past the font the text asked for. Every other attribute that the call changed, such
@@ -95,10 +142,55 @@ enum FallbackFonts {
                 CFAttributedStringSetAttribute(fixedText, range, fontKey, pickedFont)
             }
         }
+        if reachesPast, CFStringFind(fixed.mutableString, textSelector, []).location != kCFNotFound {
+            keepTextPresentation(in: fixedText, from: original, at: span.location)
+        }
         if reachesPast {
             text.replaceCharacters(in: span, with: fixed)
         }
     }
+
+    /// Sets the fonts of `original` back over each character of `fixed` that a text presentation
+    /// selector follows, with the selector, if the font that `original` asks for has a glyph for
+    /// the character. `fixAttributes(in:)` gives such a character a font that has the selector
+    /// too, although the selector paints nothing and Core Text draws the character in the asked
+    /// font. Other attributes stay as they are, so a link on the selector keeps it. `fixed` is a
+    /// copy of `original` from `location` on.
+    private static func keepTextPresentation(in fixed: CFMutableAttributedString, from original: CFAttributedString, at location: Int) {
+        guard let string = CFAttributedStringGetString(fixed) else { return }
+        let length = CFStringGetLength(string)
+        var characters = [UniChar](repeating: 0, count: length)
+        CFStringGetCharacters(string, CFRange(location: 0, length: length), &characters)
+        var glyphs: [CGGlyph] = [0, 0]
+        for index in characters.indices where characters[index] == 0xFE0E && index > 0 {
+            let isPair = index >= 2 && UTF16.isTrailSurrogate(characters[index - 1]) && isHighSurrogate(characters[index - 2])
+            let base = isPair ? index - 2 : index - 1
+            guard let asked = CFAttributedStringGetAttributes(original, location + base, nil),
+                  let askedFont = (asked as NSDictionary).object(forKey: fontKey) as? UIFont,
+                  let picked = CFAttributedStringGetAttribute(fixed, base, fontKey, nil) as? UIFont,
+                  picked != askedFont
+            else { continue }
+            let covers = characters.withUnsafeBufferPointer { buffer in
+                CTFontGetGlyphsForCharacters(askedFont, buffer.baseAddress! + base, &glyphs, index - base)
+            }
+            guard covers else { continue }
+            var offset = base
+            while offset <= index {
+                var run = CFRange()
+                let font = CFAttributedStringGetAttribute(original, location + offset, fontKey, &run)
+                let end = min(run.location + run.length - location, index + 1)
+                let range = CFRange(location: offset, length: end - offset)
+                if let font {
+                    CFAttributedStringSetAttribute(fixed, range, fontKey, font)
+                } else {
+                    CFAttributedStringRemoveAttribute(fixed, range, fontKey)
+                }
+                offset = end
+            }
+        }
+    }
+
+    private static let textSelector = "\u{FE0E}" as CFString
 
     private static let fontKey = NSAttributedString.Key.font.rawValue as CFString
     private static let paragraphStyleKey = NSAttributedString.Key.paragraphStyle.rawValue as CFString
@@ -191,7 +283,8 @@ enum FallbackFonts {
         }
 
         /// The location of the first character in `range` that may be set in a font reaching
-        /// past `font`, or nil if there is none.
+        /// past `font`, or nil if there is none. The scan restarts after each word it finds, and
+        /// the next such word is often near, so the first chunk it reads is short.
         mutating func firstReach(
             past font: UIFont,
             in range: NSRange,
@@ -200,8 +293,10 @@ enum FallbackFonts {
         ) -> Int? {
             var location = range.location
             let end = NSMaxRange(range)
+            var length = firstChunkLength
             while location < end {
-                var count = min(chunkLength, end - location)
+                var count = min(length, end - location)
+                length = chunkLength
                 CFStringGetCharacters(string, CFRange(location: location, length: count), characters)
                 if count < end - location, count > 1, isHighSurrogate(characters[count - 1]) {
                     count -= 1

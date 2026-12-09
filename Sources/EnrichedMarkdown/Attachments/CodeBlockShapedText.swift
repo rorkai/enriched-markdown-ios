@@ -259,7 +259,7 @@ final class CodeBlockShapedText {
     /// finds the first part it draws by bisection and stops at the first part past its end.
     private let isOrdered: [Bool]
     private let fonts: [CTFont]
-    private let colors: [UIColor]
+    let colors: [UIColor]
 
     /// Shapes the lines `ranges` of `text` with `typesetter` and keeps their glyphs. Each line is
     /// copied and released before the next one is shaped, so a long paragraph never holds all its
@@ -328,8 +328,9 @@ final class CodeBlockShapedText {
     /// A typesetter for `text`, which is the default typesetter if `shapesAlike` says that Core
     /// Text's limit on a long string moves none of the glyphs of `text`.
     static func typesetter(for text: NSAttributedString, shapesAlike: Bool) -> CTTypesetter {
+        let length = text.length
         typesetterCount.withLock { $0 += 1 }
-        typesetLength.withLock { $0 += text.length }
+        typesetLength.withLock { $0 += length }
         if shapesAlike {
             return CTTypesetterCreateWithAttributedString(text)
         }
@@ -338,8 +339,8 @@ final class CodeBlockShapedText {
     }
 
     /// Whether the default typesetter's limit on a long string leaves every glyph of `text` where
-    /// it is. That holds if every character is printable ASCII, a tab or a line break, and the
-    /// attributes of every run pass ``shapesPlainCharactersAlike(_:)``.
+    /// it is. That holds if every character is printable ASCII, a tab or a line break, and every
+    /// run has a style that ``CodeBlockRunStyles`` says shapes alike.
     static func shapesAlikeWithoutLimit(_ text: NSAttributedString) -> Bool {
         let length = text.length
         guard length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return false }
@@ -365,38 +366,6 @@ final class CodeBlockShapedText {
     /// Whether `character` is printable ASCII, a tab or a line break.
     static func isPlainCharacter(_ character: UniChar) -> Bool {
         (0x20...0x7E).contains(character) || character == 0x09 || character == 0x0A || character == 0x0D
-    }
-
-    /// The font families whose printable ASCII the default typesetter sets as the unbounded one
-    /// does in a long string, at every weight and in italic, measured on iOS 26.1, 26.5 and 27.2
-    /// (2026-12-09). The font's tables do not tell. Thonburi and Courier both have a `morx` table,
-    /// and only Thonburi joins "fi" in a long string once the limit is lifted.
-    private static let plainFamilies: Set<String> = ["Menlo", ".AppleSystemUIFontMonospaced"]
-
-    /// Attributes that change where Core Text puts glyphs or which glyphs it picks. A kern, a
-    /// tracking and a right-to-left embedding each set a long line differently under the limit.
-    private static let shapingAttributes: [NSAttributedString.Key] = [
-        .kern, .tracking, .writingDirection, .verticalGlyphForm,
-        NSAttributedString.Key(kCTLanguageAttributeName as String),
-        NSAttributedString.Key(kCTGlyphInfoAttributeName as String),
-        NSAttributedString.Key(kCTRunDelegateAttributeName as String),
-        NSAttributedString.Key(kCTRubyAnnotationAttributeName as String),
-        NSAttributedString.Key(kCTSuperscriptAttributeName as String),
-        NSAttributedString.Key(kCTHorizontalInVerticalFormsAttributeName as String)
-    ]
-
-    /// Whether the default typesetter's limit on a long string leaves printable ASCII with
-    /// `attributes` as the unbounded typesetter sets it. That holds for Menlo and the system
-    /// monospaced font with no feature settings, if no attribute asks for more than the default
-    /// ligatures or for a shaping change such as a kern or a language. Any other font can ligate
-    /// or kern in a way that the limit skips, and text without a font falls back to Helvetica.
-    static func shapesPlainCharactersAlike(_ attributes: NSDictionary) -> Bool {
-        guard let font = attributes[NSAttributedString.Key.font] as? UIFont,
-              plainFamilies.contains(CTFontCopyFamilyName(font) as String),
-              CTFontCopyAttribute(font, kCTFontFeatureSettingsAttribute) == nil,
-              (attributes[NSAttributedString.Key.ligature] as? Int ?? 1) <= 1
-        else { return false }
-        return !shapingAttributes.contains { attributes[$0] != nil }
     }
 
     private static func isOrdered(_ parts: ArraySlice<Part>) -> Bool {
@@ -457,6 +426,10 @@ final class CodeBlockShapedText {
         /// about a third of packing a highlighted block. Highlighted code reuses a few color
         /// objects, and `colors` keeps each one alive.
         private var colorIndices: [ObjectIdentifier: UInt32] = [:]
+        /// Colors by value. A color equal to one in `colors` but in an object of its own is found
+        /// here. Its identity is not recorded, because the object is not kept and its address could
+        /// later belong to another color.
+        private var colorValueIndices: [UIColor: UInt32] = [:]
         /// The color of the run before, because highlighted code repeats a few colors many times.
         private var lastColor: (color: UIColor, index: UInt32)?
         private let expectedGlyphs: Int
@@ -564,12 +537,15 @@ final class CodeBlockShapedText {
             if let last = lastColor, last.color === color {
                 return last.index
             }
-            let index = colorIndices[ObjectIdentifier(color)] ?? {
-                let index = UInt32(colors.count)
+            let index: UInt32
+            if let known = colorIndices[ObjectIdentifier(color)] ?? colorValueIndices[color] {
+                index = known
+            } else {
+                index = UInt32(colors.count)
                 colorIndices[ObjectIdentifier(color)] = index
+                colorValueIndices[color] = index
                 colors.append(color)
-                return index
-            }()
+            }
             lastColor = (color, index)
             return index
         }

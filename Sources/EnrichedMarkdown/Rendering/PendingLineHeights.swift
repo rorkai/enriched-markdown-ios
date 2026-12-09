@@ -119,6 +119,11 @@ struct PendingLineHeights {
     /// tall, unless the paragraph holds something taller than the block's font. Then every line
     /// takes the height of its fonts, because TextKit has no way to size one line apart from the
     /// others in its paragraph.
+    ///
+    /// The glyphs of a raised or lowered run can reach past its font. TextKit puts each line's
+    /// baseline above that line's descent, so if the paragraph holds such a run, the minimum also
+    /// fits the highest glyph above the deepest descent, and the glyph that reaches farthest below
+    /// its own font's descent.
     private static func setLineHeight(
         in text: NSMutableAttributedString,
         paragraph: NSRange,
@@ -129,6 +134,10 @@ struct PendingLineHeights {
         var minimum = layout.minimum
         if let leading = layout.leading, let textLeading = fonts.sharedLeading {
             minimum += leading - textLeading
+        }
+        if fonts.hasShiftedRun {
+            let ink = RunMetrics.ink(of: text, in: content)
+            minimum = max(minimum, ink.ascent + fonts.descent + ink.overhang)
         }
         minimum = max(minimum, 0)
         let isExact = layout.multiple < 1 && !fonts.hasAttachment && fonts.height <= layout.fontHeight + 0.5
@@ -144,12 +153,17 @@ struct PendingLineHeights {
 
     /// Sets every line of the code in `range` to one height. The height is a line of the block's
     /// font at the theme's line height, or a line of the tallest font in the code if that is
-    /// taller, so its glyphs never reach into the next line.
+    /// taller, so its glyphs never reach into the next line. A combining mark can reach past its
+    /// font, so if a line holds one, the height also fits the ink of such lines below the
+    /// font's ascent, or below their ink if it reaches higher.
     private static func setCodeLineHeight(in text: NSMutableAttributedString, range: NSRange, layout: LineHeightLayout) {
         let fonts = RunMetrics(of: text, in: range)
         var height = layout.minimum
         if fonts.height > layout.fontHeight + 0.5 {
             height = max(height, max(layout.multiple, 1) * fonts.height)
+        }
+        if let ink = RunMetrics.inkOfLinesWithMarks(in: text, range: range) {
+            height = max(height, max(ink.ascent, fonts.ascent) + fonts.descent + ink.overhang)
         }
         guard height > 0 else { return }
         let style = ParagraphStyleHelpers.getOrCreateParagraphStyle(in: text, at: range.location)
@@ -220,6 +234,8 @@ struct RunMetrics {
     private(set) var sharedLeading: CGFloat?
     /// Whether the text holds an attachment.
     private(set) var hasAttachment = false
+    /// Whether a run of the text has a baseline offset.
+    private(set) var hasShiftedRun = false
 
     private static let fontKey = NSAttributedString.Key.font.rawValue as NSString
     private static let baselineOffsetKey = NSAttributedString.Key.baselineOffset.rawValue as NSString
@@ -232,6 +248,7 @@ struct RunMetrics {
         var firstLeading: CGFloat?
         var leadingsDiffer = false
         var hasAttachment = false
+        var hasShiftedRun = false
         let attributed = text as CFAttributedString
         let end = NSMaxRange(range)
         var location = range.location
@@ -246,6 +263,7 @@ struct RunMetrics {
             let offset = (attributes.object(forKey: Self.baselineOffsetKey) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
             ascent = max(ascent, font.ascender + offset)
             descent = max(descent, -font.descender - offset)
+            hasShiftedRun = hasShiftedRun || offset != 0
             let leading = max(font.leading, 0)
             if let firstLeading {
                 leadingsDiffer = leadingsDiffer || abs(firstLeading - leading) > 0.01
@@ -257,6 +275,87 @@ struct RunMetrics {
         self.descent = descent
         self.sharedLeading = leadingsDiffer ? nil : firstLeading
         self.hasAttachment = hasAttachment
+        self.hasShiftedRun = hasShiftedRun
+    }
+
+    /// How far the glyphs that Core Text shapes for `range` of `text` reach above the baseline,
+    /// and how far the deepest of them reaches below its run's descent. Core Text places the
+    /// glyphs at their baseline offsets. The overhang is 0 if every glyph stays above its run's
+    /// descent.
+    static func ink(of text: NSAttributedString, in range: NSRange) -> (ascent: CGFloat, overhang: CGFloat) {
+        let line = CTLineCreateWithAttributedString(text.attributedSubstring(from: range))
+        var ascent: CGFloat = 0
+        var overhang: CGFloat = 0
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard count > 0, let font = attributes.object(forKey: kCTFontAttributeName) as? UIFont else { continue }
+            let offset = (attributes.object(forKey: baselineOffsetKey) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var bounds = [CGRect](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            CTFontGetBoundingRectsForGlyphs(font as CTFont, .default, glyphs, &bounds, count)
+            let runDescent = -font.descender - offset
+            for index in 0..<count where !bounds[index].isEmpty {
+                ascent = max(ascent, bounds[index].maxY + positions[index].y)
+                overhang = max(overhang, -(bounds[index].minY + positions[index].y) - runDescent)
+            }
+        }
+        return (ascent, overhang)
+    }
+
+    /// The ink of the lines of `range` that hold a combining mark, as `ink(of:in:)` measures it,
+    /// or nil if no line holds one. Only those lines are shaped, because shaping every line of
+    /// long code costs more than the layout, and glyphs without marks stay inside their fonts.
+    static func inkOfLinesWithMarks(in text: NSAttributedString, range: NSRange) -> (ascent: CGFloat, overhang: CGFloat)? {
+        let string = text.string as NSString
+        let chunkLength = 256
+        var ink: (ascent: CGFloat, overhang: CGFloat)?
+        var lineStart = range.location
+        var holdsMark = false
+        var previous: unichar = 0
+        func endLine(at location: Int) {
+            if holdsMark, location > lineStart {
+                let line = Self.ink(of: text, in: NSRange(location: lineStart, length: location - lineStart))
+                ink = (max(ink?.ascent ?? 0, line.ascent), max(ink?.overhang ?? 0, line.overhang))
+            }
+            lineStart = location + 1
+            holdsMark = false
+        }
+        withUnsafeTemporaryAllocation(of: unichar.self, capacity: chunkLength) { characters in
+            var location = range.location
+            while location < NSMaxRange(range) {
+                let count = min(chunkLength, NSMaxRange(range) - location)
+                string.getCharacters(characters.baseAddress!, range: NSRange(location: location, length: count))
+                for index in 0..<count {
+                    let character = characters[index]
+                    switch character {
+                    case 0x0A, 0x0D, 0x2028, 0x2029:
+                        endLine(at: location + index)
+                    case 0x0300... where !holdsMark:
+                        holdsMark = isMark(character, after: previous)
+                    default:
+                        break
+                    }
+                    previous = character
+                }
+                location += count
+            }
+        }
+        endLine(at: NSMaxRange(range))
+        return ink
+    }
+
+    /// Whether the UTF-16 unit `character`, after `previous`, ends a combining mark.
+    private static func isMark(_ character: unichar, after previous: unichar) -> Bool {
+        var value = UInt32(character)
+        if UTF16.isTrailSurrogate(character) {
+            guard UTF16.isLeadSurrogate(previous) else { return false }
+            value = 0x10000 + ((UInt32(previous) - 0xD800) << 10) + (value - 0xDC00)
+        }
+        return Unicode.Scalar(value).map(CharacterSet.nonBaseCharacters.contains) ?? false
     }
 
     /// The height from the lowest point of a run to the highest.
