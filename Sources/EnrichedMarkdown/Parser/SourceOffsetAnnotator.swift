@@ -46,7 +46,7 @@ package enum SourceOffsetAnnotator {
         if let value = sourceRangeValue(of: node) {
             attributes[MarkdownAttribute.sourceRange] = value
         }
-        if let position = MarkdownSourcePosition(of: node) {
+        if let position = MarkdownSourcePosition.of(node) {
             attributes[MarkdownAttribute.sourcePosition] = position
         }
     }

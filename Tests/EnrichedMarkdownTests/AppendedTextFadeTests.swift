@@ -42,13 +42,14 @@ final class AppendedTextFadeTests: XCTestCase {
     private func starts(
         _ previous: String,
         _ next: String,
-        fades: [(start: Int, sourceStart: Int)] = []
+        fades: [(start: Int, sourceStart: Int)] = [],
+        options: MarkdownParsingOptions = AppendedTextFadeTests.options
     ) -> [Int] {
-        let previousText = MarkdownRenderer.render(previous, config: Self.config, options: Self.options)
+        let previousText = MarkdownRenderer.render(previous, config: Self.config, options: options)
         return AppendedTextFade.starts(
             of: fades + [(previousText.length, previous.utf8.count)],
             from: previousText,
-            to: MarkdownRenderer.render(next, config: Self.config, options: Self.options)
+            to: MarkdownRenderer.render(next, config: Self.config, options: options)
         )
     }
 
@@ -70,6 +71,13 @@ final class AppendedTextFadeTests: XCTestCase {
 
     func testAFadeKeepsItsLettersThroughAReparse() {
         XCTAssertEqual(starts("Start **bold", "Start **bold** next", fades: [(10, 10)]), [8, 10])
+    }
+
+    func testCompletingAnEscapeAddsOnlyTheEscapedCharacter() {
+        var options = Self.options
+        options.admonitions = true
+        let previous = "[r]\n\n> [!NOTE]\n> \\"
+        XCTAssertEqual(starts(previous, previous + "#\n\n[r]: /url", options: options), [7])
     }
 
     func testClosingALinkAddsOnlyTheWordsAfterIt() {

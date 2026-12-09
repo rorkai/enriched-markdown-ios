@@ -33,6 +33,21 @@ enum MarkdownParserBridge {
         }
     }
 
+    /// The md4c flags that a parse with `options` passes to md4c.
+    static func md4cFlagMask(for options: MarkdownParsingOptions) -> UInt32 {
+        em_md4c_flag_mask(
+            options.underline ? 1 : 0,
+            options.latexMathEnabled ? 1 : 0,
+            options.superscript ? 1 : 0,
+            options.subscript ? 1 : 0,
+            options.highlight ? 1 : 0,
+            options.hardSoftBreaks ? 1 : 0,
+            options.permissiveAutolinks ? 1 : 0,
+            options.preserveBlankLines ? 1 : 0,
+            options.admonitions ? 1 : 0
+        )
+    }
+
     private static func isBlank(_ markdown: String) -> Bool {
         markdown.isEmpty || markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

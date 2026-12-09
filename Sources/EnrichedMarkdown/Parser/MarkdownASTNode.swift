@@ -51,7 +51,9 @@ public struct MarkdownASTNode: Sendable, Equatable {
     public let children: [MarkdownASTNode]
     /// Where the parser copied a text node's content from, in content order, if the parse options
     /// ask for it. Text the parser makes up, such as code indentation and line ends, has no span.
-    /// An image, a table, a thematic break or a code block holds one empty span where it opens.
+    /// If a backslash escapes the first character of a text node, its spans start with an empty
+    /// span at the backslash. An image, a table, a thematic break or a code block holds one empty
+    /// span where it opens.
     /// Equality ignores the spans.
     package var sourceSpans: [MarkdownSourceSpan] = []
 

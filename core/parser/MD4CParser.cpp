@@ -89,6 +89,9 @@ public:
     uint32_t offset;
     if (recordsSourceSpans && sourceOffset(text, size, offset)) {
       auto contentStart = static_cast<uint32_t>(currentText.size());
+      if (contentStart == 0 && isEscaped(offset)) {
+        currentSpans.push_back({0, offset - 1, 0});
+      }
       if (!currentSpans.empty() && currentSpans.back().contentStart + currentSpans.back().length == contentStart &&
           currentSpans.back().sourceStart + currentSpans.back().length == offset) {
         currentSpans.back().length += static_cast<uint32_t>(size);
@@ -97,6 +100,18 @@ public:
       }
     }
     currentText.append(text, size);
+  }
+
+  // Whether an odd run of backslashes right before the input byte at offset escapes it.
+  bool isEscaped(uint32_t offset) const {
+    if (!std::ispunct(static_cast<unsigned char>(inputText[offset]))) {
+      return false;
+    }
+    uint32_t backslashes = 0;
+    while (backslashes < offset && inputText[offset - backslashes - 1] == '\\') {
+      backslashes++;
+    }
+    return backslashes % 2 == 1;
   }
 
   static void noteOpener(MD_OFFSET offset, void *userdata) {
@@ -887,6 +902,37 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
   impl_->inputSize = markdown.size();
   impl_->recordsSourceSpans = md4cFlags.sourceSpans;
 
+  unsigned flags = md4cFlagMask(md4cFlags, isGFM);
+
+  // Configure MD4C parser with callbacks
+  MD_PARSER parser = {
+      0, // abi_version
+      flags,   &Impl::enterBlock, &Impl::leaveBlock, &Impl::enterSpan, &Impl::leaveSpan, &Impl::text,
+      nullptr, // debug_log
+      nullptr  // syntax
+  };
+
+  // Parse the markdown
+  int result = md_parse_with_openers(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser,
+                                     md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr, impl_.get());
+
+  if (result != 0) {
+    // Parsing failed, return empty document
+    return std::make_shared<MarkdownASTNode>(NodeType::Document);
+  }
+
+  impl_->flushText();
+
+  if (impl_->root) {
+    promoteDisplayMathFromParagraphs(*impl_->root);
+    wrapListItemInlineRuns(*impl_->root);
+    promoteVideosFromListItems(*impl_->root);
+  }
+
+  return impl_->root ? impl_->root : std::make_shared<MarkdownASTNode>(NodeType::Document);
+}
+
+unsigned MD4CParser::md4cFlagMask(const Md4cFlags &md4cFlags, bool isGFM) {
   unsigned flags = MD_FLAG_NOHTMLSPANS | MD_FLAG_SPOILERS;
   if (isGFM) {
     flags |= MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_TASKLISTS;
@@ -918,33 +964,7 @@ std::shared_ptr<MarkdownASTNode> MD4CParser::parse(const std::string &markdown, 
   if (md4cFlags.admonitions) {
     flags |= MD_FLAG_ADMONITIONS;
   }
-
-  // Configure MD4C parser with callbacks
-  MD_PARSER parser = {
-      0, // abi_version
-      flags,   &Impl::enterBlock, &Impl::leaveBlock, &Impl::enterSpan, &Impl::leaveSpan, &Impl::text,
-      nullptr, // debug_log
-      nullptr  // syntax
-  };
-
-  // Parse the markdown
-  int result = md_parse_with_openers(markdown.c_str(), static_cast<MD_SIZE>(markdown.size()), &parser,
-                                     md4cFlags.sourceSpans ? &Impl::noteOpener : nullptr, impl_.get());
-
-  if (result != 0) {
-    // Parsing failed, return empty document
-    return std::make_shared<MarkdownASTNode>(NodeType::Document);
-  }
-
-  impl_->flushText();
-
-  if (impl_->root) {
-    promoteDisplayMathFromParagraphs(*impl_->root);
-    wrapListItemInlineRuns(*impl_->root);
-    promoteVideosFromListItems(*impl_->root);
-  }
-
-  return impl_->root ? impl_->root : std::make_shared<MarkdownASTNode>(NodeType::Document);
+  return flags;
 }
 
 // Static member definitions

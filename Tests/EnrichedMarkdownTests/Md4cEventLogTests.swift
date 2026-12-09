@@ -26,7 +26,7 @@ private struct WidthCases: Decodable {
 /// md4c this package last synced, so the package's md4c patch cannot change md4c's output whether
 /// a caller passes the opener callback or not.
 final class Md4cEventLogTests: XCTestCase {
-    private static let rendererFlags: UInt32 = 0x10F4C
+    private static let rendererFlags = MarkdownParserBridge.md4cFlagMask(for: .commonMark)
     private static let modes = [MD4C_EVENT_LOG_PARSE, MD4C_EVENT_LOG_NULL_OPENER, MD4C_EVENT_LOG_OPENERS]
 
     private func fixture() throws -> Fixture {
@@ -96,15 +96,20 @@ final class Md4cEventLogTests: XCTestCase {
         XCTAssertEqual(changed, [], "\(changed.count) documents report other events than recorded")
     }
 
-    func testTheFixtureNamesTheCommitItWasRecordedFrom() throws {
-        let revision = try fixture().md4cRevision
-        XCTAssertEqual(revision.count, 40)
-        XCTAssertTrue(revision.allSatisfy(\.isHexDigit), revision)
+    func testTheFixtureNamesTheCommitTheGeneratorRecordsFrom() throws {
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/md4c-event-logs.mjs")
+        let source = try String(contentsOf: script, encoding: .utf8)
+        let declaration = "export const md4cRevision = '"
+        let line = try XCTUnwrap(source.split(separator: "\n").first { $0.hasPrefix(declaration) })
+        let pin = line.dropFirst(declaration.count).prefix { $0 != "'" }
+        XCTAssertEqual(try fixture().md4cRevision, String(pin))
     }
 
     func testTheFixtureRecordsTheFlagsTheRendererPassesByDefault() throws {
         let fixture = try fixture()
-        let flagSet = try XCTUnwrap(fixture.flags.firstIndex(of: Self.rendererFlags))
+        let flagSet = try XCTUnwrap(fixture.flags.firstIndex(of: Self.rendererFlags), "\(Self.rendererFlags)")
         let autolink = try XCTUnwrap(fixture.cases.first { $0.markdown == "www.example.com" })
         XCTAssertNotNil(Parser.shared.parseMarkdown(autolink.markdown, options: MarkdownParsingOptions()).first(ofType: .link))
         XCTAssertTrue(autolink.logs[flagSet].contains("enter A "), autolink.logs[flagSet])

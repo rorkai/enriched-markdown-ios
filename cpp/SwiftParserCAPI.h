@@ -19,6 +19,10 @@ EMCParseResult *em_parse_markdown_with_source_spans(const char *markdown, int un
                                                     int hardSoftBreaks, int permissiveAutolinks,
                                                     int preserveBlankLines, int admonitions, int sourceSpans);
 
+// The MD_FLAG_* mask that em_parse_markdown passes to md4c for these options.
+unsigned em_md4c_flag_mask(int underline, int latexMath, int superscript, int subscript, int highlight,
+                           int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines, int admonitions);
+
 void em_parse_result_release(EMCParseResult *result);
 
 const void *em_ast_root(const EMCParseResult *result);

@@ -18,17 +18,21 @@ final class MarkdownSourcePosition: NSObject {
     /// The offset of the first source byte that produced the run.
     let start: Int
 
-    init?(of node: MarkdownASTNode) {
+    /// The position of `node`, or `nil` if the parse recorded no source spans for it. A render
+    /// without the fade records none, so it creates no position objects.
+    static func of(_ node: MarkdownASTNode) -> MarkdownSourcePosition? {
         if node.type == .text {
             guard let first = node.sourceSpans.first else { return nil }
-            kind = .text(node.sourceSpans)
-            start = first.sourceStart
-        } else {
-            guard let opener = (node.sourceSpans.first ?? node.children.first?.sourceSpans.first)?.sourceStart
-            else { return nil }
-            kind = .opener(opener)
-            start = opener
+            return MarkdownSourcePosition(kind: .text(node.sourceSpans), start: first.sourceStart)
         }
+        guard let opener = (node.sourceSpans.first ?? node.children.first?.sourceSpans.first)?.sourceStart
+        else { return nil }
+        return MarkdownSourcePosition(kind: .opener(opener), start: opener)
+    }
+
+    private init(kind: Kind, start: Int) {
+        self.kind = kind
+        self.start = start
     }
 
     override func isEqual(_ object: Any?) -> Bool {

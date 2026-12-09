@@ -32,6 +32,21 @@ const Markdown::MarkdownASTNode *asNode(const void *node) {
   return static_cast<const Markdown::MarkdownASTNode *>(node);
 }
 
+Markdown::Md4cFlags md4cFlags(int underline, int latexMath, int superscript, int subscript, int highlight,
+                              int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines, int admonitions) {
+  Markdown::Md4cFlags flags;
+  flags.underline = underline != 0;
+  flags.latexMath = latexMath != 0;
+  flags.superscript = superscript != 0;
+  flags.subscript = subscript != 0;
+  flags.highlight = highlight != 0;
+  flags.hardSoftBreaks = hardSoftBreaks != 0;
+  flags.permissiveAutolinks = permissiveAutolinks != 0;
+  flags.preserveBlankLines = preserveBlankLines != 0;
+  flags.admonitions = admonitions != 0;
+  return flags;
+}
+
 } // namespace
 
 extern "C" {
@@ -52,16 +67,8 @@ EMCParseResult *em_parse_markdown_with_source_spans(const char *markdown, int un
     return nullptr;
   }
 
-  Markdown::Md4cFlags flags;
-  flags.underline = underline != 0;
-  flags.latexMath = latexMath != 0;
-  flags.superscript = superscript != 0;
-  flags.subscript = subscript != 0;
-  flags.highlight = highlight != 0;
-  flags.hardSoftBreaks = hardSoftBreaks != 0;
-  flags.permissiveAutolinks = permissiveAutolinks != 0;
-  flags.preserveBlankLines = preserveBlankLines != 0;
-  flags.admonitions = admonitions != 0;
+  auto flags = md4cFlags(underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, permissiveAutolinks,
+                         preserveBlankLines, admonitions);
   flags.sourceSpans = sourceSpans != 0;
 
   Markdown::MD4CParser parser;
@@ -69,6 +76,13 @@ EMCParseResult *em_parse_markdown_with_source_spans(const char *markdown, int un
   result->root = parser.parse(markdown ? std::string(markdown) : "", flags);
   result->sourceSpans = parser.takeSourceSpans();
   return result;
+}
+
+unsigned em_md4c_flag_mask(int underline, int latexMath, int superscript, int subscript, int highlight,
+                           int hardSoftBreaks, int permissiveAutolinks, int preserveBlankLines, int admonitions) {
+  return Markdown::MD4CParser::md4cFlagMask(md4cFlags(underline, latexMath, superscript, subscript, highlight,
+                                                      hardSoftBreaks, permissiveAutolinks, preserveBlankLines,
+                                                      admonitions));
 }
 
 void em_parse_result_release(EMCParseResult *result) {

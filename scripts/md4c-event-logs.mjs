@@ -19,6 +19,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 const packageDir = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const fixture = path.join(packageDir, 'Tests/EnrichedMarkdownTests/Fixtures/md4c-event-logs.json');
@@ -254,9 +255,17 @@ export function eventLogs(logger, documents, flags) {
   return logs;
 }
 
+function requestedRevision() {
+  try {
+    return parseArgs({ args: process.argv.slice(2), options: { revision: { type: 'string' } } }).values.revision;
+  } catch (error) {
+    console.error(`${error.message}. Pass the md4c commit to record from as --revision <commit>.`);
+    process.exit(2);
+  }
+}
+
 function main() {
-  const argument = process.argv.indexOf('--revision');
-  const revision = commit(argument > 0 ? process.argv[argument + 1] : md4cRevision);
+  const revision = commit(requestedRevision() ?? md4cRevision);
   const temporary = mkdtempSync(path.join(tmpdir(), 'md4c-event-logs-'));
   try {
     const logger = buildLogger(md4cSources(revision, temporary), temporary);

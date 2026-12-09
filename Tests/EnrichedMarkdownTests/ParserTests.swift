@@ -101,9 +101,6 @@ final class ParserTests: XCTestCase {
     /// The fade of streamed text reads these spans. The parser core comes from upstream, so a sync
     /// that drops this fork's change to it fails here first.
     func testTextNodesRecordWhereTheParserCopiedThem() {
-        func spans(_ node: MarkdownASTNode?) -> [[Int]]? {
-            node?.sourceSpans.map { [$0.contentStart, $0.contentLength, $0.sourceStart, $0.sourceLength] }
-        }
         var options = MarkdownParsingOptions.commonMark
         options.sourceSpans = true
         let source = "- ```\n  one\n  two\n  ```\n\n![](a&b.png) ![][p]\n\né😀 x\n\n[p]: /pic.png"
@@ -115,6 +112,19 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(ast.all(ofType: .image).map(spans), [[[0, 0, 25, 0]], [[0, 0, 38, 0]]])
         XCTAssertEqual(spans(ast.all(ofType: .text).last), [[0, 5, 46, 8]])
         XCTAssertEqual(spans(parser.parseMarkdown(source).first(ofType: .text)), [])
+    }
+
+    func testTextThatStartsWithAnEscapedCharacterRecordsItsBackslash() {
+        var options = MarkdownParsingOptions.commonMark
+        options.sourceSpans = true
+
+        XCTAssertEqual(spans(parser.parseMarkdown("> \\# x", options: options).first(ofType: .text)), [[0, 0, 2, 0], [0, 3, 3, 3]])
+        XCTAssertEqual(spans(parser.parseMarkdown("\\\\# x", options: options).first(ofType: .text)), [[0, 0, 0, 0], [0, 4, 1, 4]])
+        XCTAssertEqual(spans(parser.parseMarkdown("a \\# x", options: options).first(ofType: .text)), [[0, 2, 0, 2], [2, 3, 3, 3]])
+    }
+
+    private func spans(_ node: MarkdownASTNode?) -> [[Int]]? {
+        node?.sourceSpans.map { [$0.contentStart, $0.contentLength, $0.sourceStart, $0.sourceLength] }
     }
 
     /// md4c reports where these open. A sync that drops this fork's change to md4c fails here.

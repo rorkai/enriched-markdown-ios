@@ -33,9 +33,10 @@ struct SourceSpan {
     uint32_t length;
 };
 
-// Where each text node's content came from in the input, in content order. An image, a table, a
-// thematic break or a code block holds one zero-length span where md4c reports that it opens, so
-// it keeps that position whatever text it gains.
+// Where each text node's content came from in the input, in content order. If a backslash escapes
+// the first character of a text node, its spans start with a zero-length span at the backslash. An
+// image, a table, a thematic break or a code block holds one zero-length span where md4c reports
+// that it opens, so it keeps that position whatever text it gains.
 using SourceSpans = std::unordered_map<const MarkdownASTNode *, std::vector<SourceSpan>>;
 
 class MD4CParser {
@@ -52,6 +53,9 @@ public:
     // The spans of the last parse, if its flags turned sourceSpans on. Nodes keep their layout,
     // so a parse without spans costs what it did before.
     SourceSpans takeSourceSpans();
+
+    // The MD_FLAG_* mask that parse() passes to md4c for these flags.
+    static unsigned md4cFlagMask(const Md4cFlags& flags, bool isGFM = true);
 
 private:
     class Impl;
