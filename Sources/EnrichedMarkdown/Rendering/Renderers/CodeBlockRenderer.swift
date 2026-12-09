@@ -72,7 +72,6 @@ final class CodeBlockRenderer: NodeRenderer {
         context.setBlockStyle(font: font, color: color, blockType: .codeBlock)
 
         let padding = blockStyle.padding ?? 0
-        let lineHeight = blockStyle.lineHeight ?? 0
         let marginTop = blockStyle.marginTop ?? 0
         let marginBottom = blockStyle.marginBottom ?? 0
 
@@ -124,7 +123,7 @@ final class CodeBlockRenderer: NodeRenderer {
         baseStyle.tailIndent = -padding
         output.addAttribute(.paragraphStyle, value: baseStyle, range: contentRange)
 
-        if lineHeight > 0 {
+        if let lineHeight = ThemeLineHeight(blockStyle, in: config) {
             ParagraphStyleHelpers.applyLineHeight(to: output, range: contentRange, lineHeight: lineHeight)
         }
 

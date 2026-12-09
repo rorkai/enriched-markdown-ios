@@ -144,6 +144,12 @@ public struct MarkdownStyleConfiguration: Equatable, Sendable {
         }
     }
 
+    /// The body font at the text size the styles were resolved for. Text that the theme gives
+    /// no font draws in it, so its size matches the line heights the renderer scales.
+    package var bodyFont: UIFont {
+        UIFont.preferredFont(forTextStyle: .body, at: preferredContentSizeCategory)
+    }
+
     public mutating func setHeadingStyle(_ style: ElementStyle, for level: Int) {
         switch level {
         case 1: heading1 = style

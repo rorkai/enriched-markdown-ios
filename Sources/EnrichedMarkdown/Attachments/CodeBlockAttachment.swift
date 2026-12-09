@@ -10,6 +10,10 @@ struct CodeBlockAttachmentStyle: Equatable {
     var cornerRadius: CGFloat
     var padding: CGFloat
     var lineHeight: CGFloat = 0
+    /// The text style the theme made `font` from, which the font does not keep once monospaced.
+    var textStyle: UIFont.TextStyle?
+    /// The text size the theme made `font` for.
+    var contentSizeCategory: UIContentSizeCategory = .unspecified
     var marginTop: CGFloat = 0
     var marginBottom: CGFloat = 0
     var headerForegroundColor: UIColor?
@@ -28,7 +32,11 @@ struct CodeBlockAttachmentStyle: Equatable {
         padding = decoration.codeBlockPadding
 
         let style = config.codeBlock
-        if let value = style.font { font = value }
+        contentSizeCategory = config.preferredContentSizeCategory
+        if let value = style.font {
+            font = value
+            textStyle = style.textStyle
+        }
         if let value = style.foregroundColor { textColor = value }
         if let value = style.lineHeight { lineHeight = value }
         if let value = style.marginTop { marginTop = value }
@@ -170,11 +178,13 @@ final class CodeBlockAttachment: NSTextAttachment, MarkdownPluginAttachment, Hor
             .paragraphStyle: paragraphStyle
         ])
         if style.lineHeight > 0 {
-            ParagraphStyleHelpers.applyLineHeight(
-                to: output,
-                range: NSRange(location: 0, length: output.length),
-                lineHeight: style.lineHeight
+            let lineHeight = ThemeLineHeight(
+                style.lineHeight,
+                styleFont: style.font,
+                textStyle: style.textStyle,
+                contentSizeCategory: style.contentSizeCategory
             )
+            ParagraphStyleHelpers.applyLineHeight(to: output, range: NSRange(location: 0, length: output.length), lineHeight: lineHeight)
         }
         return output
     }

@@ -276,9 +276,10 @@ final class RenderPluginTests: XCTestCase {
         let plain = render("plain text", plugins: [mathStubPlugin])
         let withAttachment = render("with $x$ math", plugins: [mathStubPlugin])
 
-        XCTAssertEqual(paragraphStyle(in: plain.text)?.maximumLineHeight, 20)
+        let leading = max((plain.text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.leading ?? 0, 0)
+        XCTAssertEqual(paragraphStyle(in: plain.text)?.maximumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
         XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.maximumLineHeight, 0)
-        XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.minimumLineHeight, 20)
+        XCTAssertEqual(paragraphStyle(in: withAttachment.text)?.minimumLineHeight ?? 0, 20 - leading, accuracy: 0.001)
 
         // Blocks that re-apply their own line height keep the exemption.
         config.blockquote.lineHeight = 20

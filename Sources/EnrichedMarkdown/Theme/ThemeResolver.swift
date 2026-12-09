@@ -8,6 +8,14 @@ public enum ThemeFontSpec: Equatable, Sendable {
     case system(size: CGFloat, weight: UIFont.Weight, design: UIFontDescriptor.SystemDesign)
     case custom(name: String, size: CGFloat)
 
+    /// The text style the font grows with under Dynamic Type, or nil for a font of fixed size.
+    var textStyle: UIFont.TextStyle? {
+        if case let .textStyle(style) = self {
+            return style
+        }
+        return nil
+    }
+
     func resolve(traitCollection: UITraitCollection) -> UIFont {
         switch self {
         case let .custom(name, size):
