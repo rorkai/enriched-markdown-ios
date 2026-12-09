@@ -225,6 +225,41 @@ final class CodeBlockLinesTests: XCTestCase {
         XCTAssertEqual(lines.shapedLineCount, 1)
     }
 
+    /// A long line that streamed in after an equal one used to shape glyphs of its own, because
+    /// only glyphs shaped in the same render were shared, so eight equal lines kept eight copies.
+    func testEqualLongLinesThatStreamInShareTheirGlyphs() {
+        let line = String(repeating: "let value = 1; ", count: 100)
+        let half = String(line.prefix(line.count / 2))
+        var previous: NSAttributedString?
+        var block: CodeBlockLines?
+        for count in 1...8 {
+            for last in [half, line] {
+                let rendered = render((Array(repeating: line, count: count - 1) + [last]).joined(separator: "\n"), after: previous)
+                previous = rendered.text
+                block = rendered.block
+            }
+        }
+
+        XCTAssertEqual(block?.count, 8)
+        XCTAssertEqual(block?.shapedTexts.count, 1)
+    }
+
+    /// Long log lines that differ only in a request ID have the same `NSString` hash, so each
+    /// line was compared with every line before it, and 4,000 of them took 1 s instead of 0.2 s.
+    func testLongLinesWithTheSameStringHashTakeTimeInProportionToTheirCount() {
+        let start = "{\"level\":\"info\",\"service\":\"api\",\"path\":\"/v1/projects\",\"request\":\""
+        let end = "\",\"message\":\"" + String(repeating: "x", count: 1200) + "\"}"
+        func build(lineCount: Int) -> Double {
+            let text = code((0..<lineCount).map { start + String(format: "%08d", $0) + end }.joined(separator: "\n"))
+            return fastest { _ = CodeBlockLines(attributedCode: text) }
+        }
+        let lines = [start + "00000001" + end, start + "00000002" + end] as [NSString]
+        XCTAssertEqual(lines[0].hash, lines[1].hash)
+
+        let ratio = build(lineCount: 2_000) / build(lineCount: 250)
+        XCTAssertLessThan(ratio, 12, "8 times the lines took \(ratio) times as long")
+    }
+
     /// A streamed render kept the render before it alive through the renderer that read it, so
     /// a long stream kept every text and code block it made.
     func testAStreamedRenderKeepsNoEarlierRenderAlive() {

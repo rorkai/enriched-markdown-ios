@@ -182,7 +182,8 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
 
     /// The code view covers only what the tile's lines paint. Glyphs that
     /// overhang their line still draw inside the block, and a narrow block
-    /// keeps a small buffer.
+    /// keeps a small buffer. An enclosing scroll view hides the block only
+    /// if it clips its content.
     private func updateTile() {
         let content = CGRect(origin: .zero, size: scrollView.contentSize)
         guard !content.isEmpty else { return }
@@ -190,14 +191,16 @@ final class CodeBlockAttachmentView: UIView, UIScrollViewDelegate, UIContextMenu
         if let window {
             visible = visible.intersection(scrollView.convert(window.bounds, from: window))
         }
-        if let enclosingScrollView {
+        if let enclosingScrollView, enclosingScrollView.clipsToBounds {
             visible = visible.intersection(scrollView.convert(enclosingScrollView.bounds, from: enclosingScrollView))
         }
         visible = visible.intersection(content)
         guard !visible.isEmpty else {
-            codeView.releaseShapedLines()
+            codeView.showsCode = false
+            tile = .null
             return
         }
+        codeView.showsCode = true
 
         let margin = Self.tileMargin
         if tile.contains(visible), tile.height <= visible.height + margin * 2, tile.width <= visible.width + margin * 2 {
@@ -349,6 +352,15 @@ final class CodeBlockContentView: UIView {
     let lines: CodeBlockLines
     /// The lines that paint inside the view, as the tile last found them.
     var paintedLines: [Int] = []
+    /// Whether any of the block is in sight. While none is, a pending draw draws nothing, so it
+    /// shapes no lines, and the view keeps none.
+    var showsCode = true {
+        didSet {
+            if !showsCode {
+                shapedLines.removeAll()
+            }
+        }
+    }
     /// The short lines that the last draw shaped. The view keeps them only while the block is
     /// on screen, because a chat keeps every block it showed.
     private(set) var shapedLines = CodeBlockLines.ShapedLines()
@@ -366,20 +378,14 @@ final class CodeBlockContentView: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
+        guard showsCode, let context = UIGraphicsGetCurrentContext() else { return }
         lines.draw(paintedLines, in: context, rect: rect, traitCollection: traitCollection, reusing: &shapedLines)
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            releaseShapedLines()
+            shapedLines.removeAll()
         }
-    }
-
-    /// Lets the lines go once the block scrolls out of sight. The drawn tile stays, and a draw
-    /// after the block comes back shapes the lines again.
-    func releaseShapedLines() {
-        shapedLines.removeAll()
     }
 }

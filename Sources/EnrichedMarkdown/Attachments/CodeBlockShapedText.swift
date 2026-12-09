@@ -1,4 +1,5 @@
 import CoreText
+import os
 import UIKit
 
 /// How a line shaped by Core Text sizes and paints, measured once when its block renders.
@@ -20,12 +21,14 @@ struct CodeBlockLineMeasure {
 
     /// Measures the ink of a glyph exactly only where it can reach past the ink found so far or
     /// past the end of the line, which the bounding box of its font tells. The ink starts at the
-    /// first glyph that paints, so indentation adds none. Above and below the baseline, the ink
-    /// reaches as far as each run's font box from its highest and lowest glyph.
+    /// origin of the first glyph that paints, or farther left if its box reaches there, so
+    /// indentation adds none. Above and below the baseline, the ink reaches as far as each run's
+    /// font box from its highest and lowest glyph.
     ///
+    /// Core Text reports the glyph boxes of some fonts, such as PingFang, at twice their size, so
+    /// a box's left edge can sit right of the first painted pixel. The glyph's origin does not.
     /// If the line has right-to-left text or a font that `text` does not ask for, the ink starts
-    /// at the line's start. Core Text reports the glyph boxes of some substituted fonts, such as
-    /// PingFang, at twice their size, so their left edge can sit right of the first painted pixel.
+    /// at the line's start.
     ///
     /// - Parameter text: The text that Core Text shaped `line` from.
     init(_ line: CTLine, text: NSAttributedString, cache: CodeBlockShapingCache) {
@@ -102,7 +105,7 @@ struct CodeBlockLineMeasure {
                 }
                 let rect = cache.box(of: glyph, in: font)
                 guard !rect.isEmpty else { continue }
-                minX = min(minX, position.x + rect.minX)
+                minX = min(minX, position.x + min(rect.minX, 0))
                 maxX = max(maxX, position.x + rect.maxX)
                 isPainted = true
             }
@@ -243,6 +246,8 @@ final class CodeBlockShapedText {
 
     /// Each line's measure, or nil for an empty line.
     let measures: [CodeBlockLineMeasure?]
+    /// The hash of the characters that the glyphs were shaped from, from ``hash(of:)``.
+    let sourceHash: Int
     private let glyphs: [CGGlyph]
     private let offsets: [Float]
     /// Each glyph's height above the baseline, or empty when every glyph sits on it.
@@ -259,8 +264,11 @@ final class CodeBlockShapedText {
     /// Shapes `source` and keeps the glyphs of its lines. Each line is copied and released
     /// before the next one is shaped, so a long paragraph never holds all its lines at once.
     ///
-    /// - Parameter lines: The lines of `source`, which follow from its line breaks.
-    init(shaping source: NSAttributedString, lines ranges: [NSRange], cache: CodeBlockShapingCache) {
+    /// - Parameters:
+    ///   - lines: The lines of `source`, which follow from its line breaks.
+    ///   - sourceHash: The hash of `source` from ``hash(of:)``.
+    init(shaping source: NSAttributedString, lines ranges: [NSRange], sourceHash: Int, cache: CodeBlockShapingCache) {
+        self.sourceHash = sourceHash
         let typesetter = Self.typesetter(for: source)
         var builder = Builder(expectedGlyphs: source.length)
         var measures: [CodeBlockLineMeasure?] = []
@@ -293,10 +301,31 @@ final class CodeBlockShapedText {
         colors = builder.colors
     }
 
+    /// A hash of every UTF-16 unit of `text`. `NSString` hashes only the ends of a long string.
+    static func hash(of text: NSAttributedString) -> Int {
+        var hasher = Hasher()
+        hasher.combine(text.length)
+        guard text.length > 0, let string = CFAttributedStringGetString(text as CFAttributedString) else { return hasher.finalize() }
+        if let characters = CFStringGetCharactersPtr(string) {
+            hasher.combine(bytes: UnsafeRawBufferPointer(start: UnsafeRawPointer(characters), count: text.length * MemoryLayout<UniChar>.stride))
+        } else {
+            withUnsafeTemporaryAllocation(of: UniChar.self, capacity: text.length) { characters in
+                CFStringGetCharacters(string, CFRange(location: 0, length: text.length), characters.baseAddress!)
+                hasher.combine(bytes: UnsafeRawBufferPointer(characters))
+            }
+        }
+        return hasher.finalize()
+    }
+
+    /// How many typesetters code blocks have made. A test reads it to see that a redraw shapes
+    /// nothing again.
+    static let typesetterCount = OSAllocatedUnfairLock(initialState: 0)
+
     /// A typesetter that shapes all of `text` as TextKit 2 does. By default Core Text limits how
     /// much work it does on a long string, and then stacks marks lower than TextKit 2.
     static func typesetter(for text: NSAttributedString) -> CTTypesetter {
-        CTTypesetterCreateWithAttributedStringAndOptions(text, [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary)
+        typesetterCount.withLock { $0 += 1 }
+        return CTTypesetterCreateWithAttributedStringAndOptions(text, [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary)
             ?? CTTypesetterCreateWithAttributedString(text)
     }
 

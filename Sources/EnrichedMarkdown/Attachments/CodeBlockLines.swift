@@ -27,7 +27,10 @@ final class CodeBlockLines {
     /// The length in UTF-16 code units above which a left-to-right line keeps its glyphs.
     static let longLineLength = 1000
 
-    /// The width of the widest line without its trailing whitespace, and the bottom of the last line.
+    /// The width of the widest line without its trailing whitespace, and the bottom of the last
+    /// line. A line keeps its baseline above the descent of the fonts that the code asks for, so
+    /// the height also covers how far a deeper font that Core Text substitutes on the last line
+    /// reaches below it.
     let size: CGSize
 
     var count: Int { metrics.count }
@@ -133,7 +136,13 @@ final class CodeBlockLines {
         shapedLines = build.shapedLines
         overhang = metrics.lazy.map(\.overhang).max() ?? 0
         shapedLineCount = build.shapedLineCount
-        size = CGSize(width: metrics.lazy.map(\.width).max() ?? 0, height: tops[tops.count - 1])
+        var bottom = tops[tops.count - 1]
+        if let last = metrics.last, last.length > 0 {
+            let range = NSRange(location: last.location, length: last.length)
+            let fonts = ShapingFonts(of: attributedCode, in: range, unsetFont: CodeBlockAttachmentStyle.defaultFont)
+            bottom += max(fonts.descent - fonts.requestedDescent, 0)
+        }
+        size = CGSize(width: metrics.lazy.map(\.width).max() ?? 0, height: bottom)
     }
 
     /// A line as its fonts and its paragraph's line height limits size it, before it is measured.
@@ -296,7 +305,9 @@ private extension CodeBlockLines {
         private(set) var shapedLines: [(text: Int32, line: Int32)] = []
         private(set) var shapedLineCount = 0
         private var textIndices: [ObjectIdentifier: Int32] = [:]
-        private var shapedBySource: [NSAttributedString: CodeBlockShapedText] = [:]
+        /// The glyphs that this block keeps, by the hash of the characters they were shaped
+        /// from, with where those characters are in `code`.
+        private var shapedByHash: [Int: [(text: CodeBlockShapedText, range: NSRange)]] = [:]
         /// Short lines in a row. One typesetter measures them together.
         private var span: [Int] = []
         private let cache = CodeBlockShapingCache()
@@ -343,7 +354,12 @@ private extension CodeBlockLines {
             }
             if !previous.shapedLines.isEmpty, previous.shapedLines[match.line].text >= 0 {
                 let kept = previous.shapedLines[match.line]
-                keep(previous.shapedTexts[Int(kept.text)], line: Int(kept.line), as: index)
+                let text = previous.shapedTexts[Int(kept.text)]
+                let isFirstUse = textIndices[ObjectIdentifier(text)] == nil
+                keep(text, line: Int(kept.line), as: index)
+                if isFirstUse, text.measures.count == 1 {
+                    shapedByHash[text.sourceHash, default: []].append((text, NSRange(location: breaks[index].location, length: breaks[index].length)))
+                }
             }
         }
 
@@ -365,18 +381,24 @@ private extension CodeBlockLines {
         }
 
         /// Shapes `range` and keeps the glyphs of its lines. Lines with the same characters and
-        /// attributes share one copy of their glyphs.
+        /// attributes share one copy of their glyphs, including glyphs that the previous render
+        /// shaped. Lines are found by a hash of all their characters, because long lines of a log
+        /// that differ only in the middle share their `NSString` hash.
         private mutating func shape(_ range: NSRange, lines numbers: Range<Int>) {
             let source = code.attributedSubstring(from: range)
+            let hash = CodeBlockShapedText.hash(of: source)
             let text: CodeBlockShapedText
-            if let known = shapedBySource[source] {
-                text = known
+            let known = shapedByHash[hash]?.first { candidate in
+                candidate.range.length == range.length && code.attributedSubstring(from: candidate.range).isEqual(to: source)
+            }
+            if let known {
+                text = known.text
             } else {
                 let ranges = numbers.map { NSRange(location: breaks[$0].location - range.location, length: breaks[$0].length) }
                 text = autoreleasepool {
-                    CodeBlockShapedText(shaping: source, lines: ranges, cache: cache)
+                    CodeBlockShapedText(shaping: source, lines: ranges, sourceHash: hash, cache: cache)
                 }
-                shapedBySource[source] = text
+                shapedByHash[hash, default: []].append((text, range))
                 shapedLineCount += ranges.count { $0.length > 0 }
             }
             for (line, index) in numbers.enumerated() {

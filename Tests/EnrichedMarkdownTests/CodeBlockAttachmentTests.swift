@@ -818,9 +818,14 @@ final class CodeBlockAttachmentTests: XCTestCase {
     }
 
     /// A text view in a scroll view the size of the window, the way a chat shows a long message.
-    private func scrolledTextView(showing rendered: NSAttributedString) -> (textView: MarkdownTextView, scrollView: UIScrollView) {
+    private func scrolledTextView(
+        showing rendered: NSAttributedString,
+        height: CGFloat = 844,
+        clipsToBounds: Bool = true
+    ) -> (textView: MarkdownTextView, scrollView: UIScrollView) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let scrollView = UIScrollView(frame: window.bounds)
+        let scrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: height))
+        scrollView.clipsToBounds = clipsToBounds
         window.addSubview(scrollView)
         window.makeKeyAndVisible()
         self.window = window
@@ -1007,6 +1012,18 @@ final class CodeBlockAttachmentTests: XCTestCase {
         XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: visible, reference: ReferenceText(attachment.attributedCode)), 0.02)
     }
 
+    /// Core Text reports PingFang's glyph boxes too far right, so a tile that started at the
+    /// box cut the left of a CJK glyph after indentation.
+    func testAnIndentedPingFangGlyphKeepsItsLeftEdge() throws {
+        config.codeBlock.font = try XCTUnwrap(UIFont(name: "PingFangSC-Regular", size: 40))
+        let rendered = render("```\n    \u{4F60}\n```")
+        let attachment = try XCTUnwrap(attachments(in: rendered).first)
+        let (textView, _) = scrolledTextView(showing: rendered)
+        let pane = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self)?.firstSubview(of: UIScrollView.self))
+        let visible = try visiblePart(of: pane)
+        XCTAssertLessThan(paneDifference(of: attachment, in: pane, within: visible, reference: ReferenceText(attachment.attributedCode)), 0.02)
+    }
+
     /// A damma that is the first glyph of its line used to lose its rise
     /// and draw on the baseline.
     func testAMarkThatIsTheFirstGlyphOfItsLineKeepsItsRise() throws {
@@ -1029,20 +1046,15 @@ final class CodeBlockAttachmentTests: XCTestCase {
         let first = codeView.shapedLines
         XCTAssertEqual(Set(first.keys), Set([0] + Array(2..<12)))
 
+        let typesetters = CodeBlockShapedText.typesetterCount.withLock { $0 }
         codeView.setNeedsDisplay()
         codeView.layer.displayIfNeeded()
+        XCTAssertEqual(CodeBlockShapedText.typesetterCount.withLock { $0 }, typesetters)
         XCTAssertEqual(Set(codeView.shapedLines.keys), Set(first.keys))
         for (index, line) in first {
             XCTAssertTrue(codeView.shapedLines[index]?.line === line.line, "line \(index)")
         }
         XCTAssertTrue(codeView.paintedLines.contains(1))
-        var shaped = codeView.shapedLines
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: Int(codeView.bounds.width), height: Int(codeView.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        let traits = codeView.traitCollection
-        XCTAssertEqual(codeView.lines.draw(codeView.paintedLines, in: context, rect: codeView.bounds, traitCollection: traits, reusing: &shaped), 0)
 
         textView.removeFromSuperview()
         XCTAssertTrue(codeView.shapedLines.isEmpty)
@@ -1063,6 +1075,49 @@ final class CodeBlockAttachmentTests: XCTestCase {
         let blockBottom = scrollView.convert(block.bounds, from: block).maxY
         scrollView.contentOffset.y = blockBottom + 10
         XCTAssertTrue(codeView.shapedLines.isEmpty)
+    }
+
+    /// A draw that was pending when the block scrolled out of sight shaped the tile's lines
+    /// again and kept them, and the block drew nothing new when it came back.
+    func testAPendingDrawWhileTheBlockIsHiddenShapesNothing() throws {
+        let code = (0..<12).map { "let c\($0) = \($0)" }.joined(separator: "\n")
+        let after = Array(repeating: "A paragraph after the block.", count: 40).joined(separator: "\n\n")
+        let (textView, scrollView) = scrolledTextView(showing: render("```\n\(code)\n```\n\n\(after)"))
+        scrollView.frame.size.height = 160
+        let codeView = try XCTUnwrap(textView.firstSubview(of: CodeBlockContentView.self))
+        codeView.layer.displayIfNeeded()
+        let block = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        let blockBottom = scrollView.convert(block.bounds, from: block).maxY
+
+        codeView.setNeedsDisplay()
+        scrollView.contentOffset.y = blockBottom + 10
+        let typesetters = CodeBlockShapedText.typesetterCount.withLock { $0 }
+        codeView.layer.displayIfNeeded()
+        XCTAssertEqual(CodeBlockShapedText.typesetterCount.withLock { $0 }, typesetters)
+        XCTAssertTrue(codeView.shapedLines.isEmpty)
+
+        scrollView.contentOffset.y = 0
+        codeView.layer.displayIfNeeded()
+        XCTAssertFalse(codeView.shapedLines.isEmpty)
+    }
+
+    /// A scroll view that does not clip, as SwiftUI's scrollClipDisabled() makes it, still
+    /// shows a block below its bounds, and the block used to draw none of its lines there.
+    func testABlockBelowAScrollViewThatDoesNotClipDrawsItsLines() throws {
+        let before = Array(repeating: "A paragraph before the block.", count: 8).joined(separator: "\n\n")
+        let code = (0..<12).map { "let c\($0) = \($0)" }.joined(separator: "\n")
+        let shown = render("\(before)\n\n```\n\(code)\n```")
+        let (textView, scrollView) = scrolledTextView(showing: shown, height: 160, clipsToBounds: false)
+        let block = try XCTUnwrap(textView.firstSubview(of: CodeBlockAttachmentView.self))
+        XCTAssertGreaterThan(scrollView.convert(block.bounds, from: block).minY, 200)
+
+        scrollView.contentOffset.y = 1
+        let codeView = try XCTUnwrap(textView.firstSubview(of: CodeBlockContentView.self))
+        XCTAssertEqual(codeView.paintedLines.count, 12)
+        codeView.setNeedsDisplay()
+        codeView.layer.displayIfNeeded()
+        let ink = inkBounds(size: codeView.bounds.size, scale: 2) { codeView.layer.render(in: $0) }
+        XCTAssertGreaterThan(ink.height, codeView.bounds.height / 2)
     }
 
     /// Twenty-two stacked accents paint more than a line above their own
