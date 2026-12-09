@@ -110,6 +110,7 @@ final class TableAttachmentTests: XCTestCase {
         | 😀 | y | [😀](https://example.org/smile) |
         | \(chinese) | z | [👩🏽‍💻](https://example.org/coder) |
         | [link](https://example.org) | [w](https://example.org/w) | x |
+        | [A](https://example.org/a)I | | |
         | مرحبا بالعالم | v | |
         | [مرحبا](https://example.org/ar) | t | |
         | ตอนนี้ฉันกำลังเรียนรู้ | ภาษา[ไทย](https://example.org/th) | |
@@ -183,7 +184,8 @@ final class TableAttachmentTests: XCTestCase {
         }
     }
 
-    /// Taps nine pixels of each link's drawn text, from its top to its bottom.
+    /// Taps nine pixels of the drawn text of each link and of each run without one, from its top
+    /// to its bottom.
     private func assertLinksOpenWhereTheirTextIsDrawn(in grid: TableGridView, of table: TableAttachment, _ label: String) {
         for (row, cells) in table.model.rows.enumerated() {
             for (column, cell) in cells.enumerated() {
@@ -191,7 +193,6 @@ final class TableAttachmentTests: XCTestCase {
                 let textRect = Self.textRect(row: row, column: column, in: table)
                 let style = table.style
                 text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, range, _ in
-                    guard let link else { return }
                     let onlyLink = NSMutableAttributedString(attributedString: text)
                     onlyLink.removeAttribute(.link, range: NSRange(location: 0, length: text.length))
                     onlyLink.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 0, length: range.location))
@@ -202,12 +203,12 @@ final class TableAttachmentTests: XCTestCase {
                     )
                     let cellRect = textRect.insetBy(dx: -style.cellPaddingHorizontal, dy: -style.cellPaddingVertical)
                     let ink = Self.inkPoints(in: cellRect) { onlyLink.draw(with: textRect, options: Self.drawing, context: nil) }
-                    XCTAssertFalse(ink.isEmpty, "\(link)")
+                    XCTAssertTrue(link == nil || !ink.isEmpty, "\(String(describing: link))")
                     for sample in 0..<(ink.isEmpty ? 0 : 9) {
                         let tap = ink[sample * (ink.count - 1) / 8]
                         XCTAssertEqual(
                             grid.linkURL(at: tap)?.absoluteString,
-                            "\(link)",
+                            link.map { "\($0)" },
                             "tap at \(tap) in row \(row), column \(column) \(label)"
                         )
                     }

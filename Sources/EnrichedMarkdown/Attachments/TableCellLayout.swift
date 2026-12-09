@@ -24,15 +24,17 @@ final class TableCellLayout {
         layoutManager.ensureLayout(for: layoutManager.documentRange)
     }
 
-    /// The link whose text is drawn nearest to `point`, if it is drawn within 4 points of it. The
-    /// point is relative to the top left corner of the text.
+    /// The link whose text is drawn nearest to `point`, if it is drawn within 4 points of it and
+    /// the point is not on text without a link. The point is relative to the top left corner of
+    /// the text.
     func link(near point: CGPoint) -> URL? {
-        var nearest: (distance: CGFloat, value: Any)?
+        var nearest: (distance: CGFloat, value: Any?)?
         text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            guard let value, let segments = textRange(for: range) else { return }
+            guard let segments = textRange(for: range) else { return }
+            let reach: CGFloat = value == nil ? 0 : 4
             layoutManager.enumerateTextSegments(in: segments, type: .standard, options: .rangeNotRequired) { _, segment, _, _ in
                 let distance = distance(from: point, to: segment)
-                if segment.insetBy(dx: -4, dy: -4).contains(point), distance < nearest?.distance ?? .infinity {
+                if segment.insetBy(dx: -reach, dy: -reach).contains(point), distance < nearest?.distance ?? .infinity {
                     nearest = (distance, value)
                 }
                 return true
