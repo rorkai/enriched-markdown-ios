@@ -16,11 +16,7 @@ final class ListItemRenderer: NodeRenderer {
         let nestingLevel = currentDepth - 1
         let isTask = node.attribute("isTask") == "true"
         let isChecked = isTask && node.attribute("taskChecked") == "true"
-        // Claimed before rendering children so indices follow document order.
-        let taskIndex = context.taskItemIndex
-        if isTask {
-            context.taskItemIndex += 1
-        }
+        let taskIndex = isTask ? context.recordTaskItem(node) : nil
 
         let startLocation = output.length
         factory.renderChildren(of: node, into: output, context: context)
@@ -53,7 +49,7 @@ final class ListItemRenderer: NodeRenderer {
             lineHeight: lineHeight
         )
 
-        if isTask {
+        if let taskIndex {
             applyTaskItemStyling(
                 to: output,
                 itemRange: itemRange,

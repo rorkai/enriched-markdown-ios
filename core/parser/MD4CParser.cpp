@@ -1,5 +1,6 @@
 #include "MD4CParser.hpp"
 #include "../md4c/md4c.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
@@ -28,6 +29,7 @@ public:
   bool recordsSourceSpans = false;
   bool hasOpener = false;
   uint32_t opener = 0;
+  uint32_t textEnd = 0;
   bool inHtmlBlock = false;
   std::string htmlBlockContent;
 
@@ -38,6 +40,8 @@ public:
   static const std::string ATTR_LANGUAGE;
   static const std::string ATTR_IS_TASK;
   static const std::string ATTR_TASK_CHECKED;
+  static const std::string ATTR_TASK_MARK_OFFSET;
+  static const std::string ATTR_TASK_CONTENT_END;
   static const std::string ATTR_START;
   static const std::string ATTR_BLANK_LINE_COUNT;
   static const std::string ATTR_ADMONITION_TYPE;
@@ -55,6 +59,7 @@ public:
     currentSpans.clear();
     sourceSpans.clear();
     hasOpener = false;
+    textEnd = 0;
     inHtmlBlock = false;
     htmlBlockContent.clear();
   }
@@ -231,6 +236,8 @@ public:
           if (li->is_task) {
             node->setAttribute(ATTR_IS_TASK, "true");
             node->setAttribute(ATTR_TASK_CHECKED, (li->task_mark == 'x' || li->task_mark == 'X') ? "true" : "false");
+            node->setAttribute(ATTR_TASK_MARK_OFFSET, std::to_string(li->task_mark_offset));
+            impl->textEnd = std::max(impl->textEnd, static_cast<uint32_t>(li->task_mark_offset + 2));
           }
         }
         impl->pushNode(node);
@@ -360,6 +367,11 @@ public:
       return 0;
     }
 
+    if (type == MD_BLOCK_LI && !impl->nodeStack.empty() && impl->nodeStack.back()->type == NodeType::ListItem &&
+        impl->nodeStack.back()->attributes.count(ATTR_IS_TASK) > 0) {
+      impl->nodeStack.back()->setAttribute(ATTR_TASK_CONTENT_END, std::to_string(impl->textEnd));
+    }
+
     if (type != MD_BLOCK_DOC && !impl->nodeStack.empty()) {
       impl->popNode();
     }
@@ -484,6 +496,10 @@ public:
     if (!userdata || !text || size == 0)
       return 0;
     auto *impl = static_cast<Impl *>(userdata);
+    uint32_t offset;
+    if (impl->sourceOffset(text, size, offset)) {
+      impl->textEnd = std::max(impl->textEnd, offset + static_cast<uint32_t>(size));
+    }
 
     if (type == MD_TEXT_SOFTBR) {
       impl->addInlineNode(std::make_shared<MarkdownASTNode>(NodeType::SoftBreak));
@@ -975,6 +991,8 @@ const std::string MD4CParser::Impl::ATTR_FENCE_CHAR = "fenceChar";
 const std::string MD4CParser::Impl::ATTR_LANGUAGE = "language";
 const std::string MD4CParser::Impl::ATTR_IS_TASK = "isTask";
 const std::string MD4CParser::Impl::ATTR_TASK_CHECKED = "taskChecked";
+const std::string MD4CParser::Impl::ATTR_TASK_MARK_OFFSET = "taskMarkOffset";
+const std::string MD4CParser::Impl::ATTR_TASK_CONTENT_END = "taskContentEnd";
 const std::string MD4CParser::Impl::ATTR_START = "start";
 const std::string MD4CParser::Impl::ATTR_BLANK_LINE_COUNT = "count";
 const std::string MD4CParser::Impl::ATTR_ADMONITION_TYPE = "admonitionType";

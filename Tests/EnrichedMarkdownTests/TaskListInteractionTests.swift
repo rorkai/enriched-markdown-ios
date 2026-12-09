@@ -14,43 +14,43 @@ final class TaskListInteractionTests: XCTestCase {
 
     // MARK: - Source toggling
 
-    func testTogglingSourceChecksTargetItem() {
-        let source = "- [ ] first\n- [ ] second"
-
-        let result = TaskListInteraction.togglingSource(source, index: 1, checked: true)
-
-        XCTAssertEqual(result, "- [ ] first\n- [x] second")
+    func testSettingTaskChecksTargetItem() {
+        XCTAssertEqual(settingTask(1, checked: true, in: "- [ ] first\n- [ ] second"), "- [ ] first\n- [x] second")
     }
 
-    func testTogglingSourceUnchecksTargetItem() {
-        let source = "- [x] first\n- [X] second"
-
-        let result = TaskListInteraction.togglingSource(source, index: 0, checked: false)
-
-        XCTAssertEqual(result, "- [ ] first\n- [X] second")
+    func testSettingTaskUnchecksTargetItem() {
+        XCTAssertEqual(settingTask(0, checked: false, in: "- [x] first\n- [X] second"), "- [ ] first\n- [X] second")
     }
 
-    func testTogglingSourcePreservesMarkerAndIndent() {
-        let source = "* [ ] star\n  + [ ] nested plus"
-
-        let result = TaskListInteraction.togglingSource(source, index: 1, checked: true)
-
-        XCTAssertEqual(result, "* [ ] star\n  + [x] nested plus")
+    func testSettingTaskPreservesMarkerAndIndent() {
+        XCTAssertEqual(settingTask(1, checked: true, in: "* [ ] star\n  + [ ] nested plus"), "* [ ] star\n  + [x] nested plus")
     }
 
-    func testTogglingSourceSkipsNonTaskLines() {
-        let source = "- plain item\n- [ ] task"
-
-        let result = TaskListInteraction.togglingSource(source, index: 0, checked: true)
-
-        XCTAssertEqual(result, "- plain item\n- [x] task")
+    func testSettingTaskSkipsNonTaskLines() {
+        XCTAssertEqual(settingTask(0, checked: true, in: "- plain item\n- [ ] task"), "- plain item\n- [x] task")
     }
 
-    func testTogglingSourceIgnoresOutOfRangeIndex() {
-        let source = "- [ ] only"
+    func testSettingTaskIgnoresOutOfRangeIndex() {
+        XCTAssertNil(settingTask(1, checked: true, in: "- [ ] only"))
+        XCTAssertNil(settingTask(-1, checked: true, in: "- [ ] only"))
+    }
 
-        XCTAssertEqual(TaskListInteraction.togglingSource(source, index: 1, checked: true), source)
-        XCTAssertEqual(TaskListInteraction.togglingSource(source, index: -1, checked: true), source)
+    func testSettingTaskCountsOnlyTheTasksTheParserFinds() {
+        let markdown = "```\n- [ ] example\n```\n\n> - [ ] quoted\n\n1. [ ] first\n\n- [ ] bullet"
+
+        XCTAssertEqual(
+            settingTask(0, checked: true, in: markdown),
+            "```\n- [ ] example\n```\n\n> - [x] quoted\n\n1. [ ] first\n\n- [ ] bullet"
+        )
+        XCTAssertEqual(
+            settingTask(2, checked: true, in: markdown),
+            "```\n- [ ] example\n```\n\n> - [ ] quoted\n\n1. [ ] first\n\n- [x] bullet"
+        )
+    }
+
+    private func settingTask(_ index: Int, checked: Bool, in markdown: String) -> String? {
+        let rendered = MarkdownRenderer.render(markdown, config: config, options: .commonMark, imageRequestHeaders: [:], plugins: [])
+        return TaskListInteraction.settingTask(index, checked: checked, in: markdown, sourceMap: rendered.sourceMap)
     }
 
     // MARK: - Rendered index attribute

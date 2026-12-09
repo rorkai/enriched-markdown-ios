@@ -119,72 +119,75 @@ enum TaskListInteraction {
         return result
     }
 
-    /// The marker pattern matches the React Native package's, so source
-    /// indices line up with the renderer's document-order task indices.
-    private static let taskMarkerRegex = try? NSRegularExpression(
-        pattern: "^([ \\t]*[-*+][ \\t]+)\\[[ xX]\\]",
-        options: [.anchorsMatchLines]
-    )
-
-    /// Rewrites the `index`-th task marker in the markdown source.
-    static func togglingSource(_ markdown: String, index: Int, checked: Bool) -> String {
-        let markers = taskMarkerRanges(in: markdown)
-        guard markers.indices.contains(index) else { return markdown }
-        return settingTaskMarker(in: markers[index], of: markdown, checked: checked)
+    /// A checkbox tap on the text rendered from `markdown`.
+    struct Tap {
+        let markdown: String
+        let sourceMap: SourceMap
+        let index: Int
+        let checked: Bool
     }
 
-    /// Rewrites the `index`-th task marker in `shown`, the source of the text on screen, and the
-    /// same task in `pending`, a newer source that has not rendered yet.
+    /// `markdown` with the checkbox of task `index` set to `checked`, or `nil` if `sourceMap`, the
+    /// map of a render of `markdown`, has no offset for that task.
+    static func settingTask(_ index: Int, checked: Bool, in markdown: String, sourceMap: SourceMap) -> String? {
+        guard sourceMap.taskItems.indices.contains(index), let item = sourceMap.taskItems[index],
+              (0..<markdown.utf8.count).contains(item.markOffset)
+        else { return nil }
+        let mark = markdown.utf8.index(markdown.utf8.startIndex, offsetBy: item.markOffset)
+        guard checkStates.contains(markdown.utf8[mark]) else { return nil }
+        var result = markdown
+        result.replaceSubrange(mark..<markdown.utf8.index(after: mark), with: checked ? "x" : " ")
+        return result
+    }
+
+    /// The index in `markdown` of the task that `tap` hit, or `nil` if `markdown` may not hold it.
     ///
-    /// The marker in `pending` is the same task if `pending` matches `shown` through the end of
-    /// the tapped task's line, apart from the checkbox states up to it. Text appended below that
-    /// line, or revised there, does not matter. Otherwise `pending` comes back unchanged, because
-    /// a task inserted or edited above can move the tapped one to another ordinal or offset.
-    static func togglingSource(
-        _ shown: String,
-        carryingInto pending: String?,
-        index: Int,
-        checked: Bool
-    ) -> (shown: String, pending: String?) {
-        let markers = taskMarkerRanges(in: shown)
-        guard markers.indices.contains(index) else { return (shown, pending) }
-        let marker = markers[index]
-        let toggled = settingTaskMarker(in: marker, of: shown, checked: checked)
-        guard let pending else { return (toggled, nil) }
-        if pending.utf8.elementsEqual(shown.utf8) {
-            return (toggled, toggled)
+    /// `sourceMap` is the map of a render of `markdown`. The task is there if the parser puts a
+    /// task at the same check character offset in both sources, that item's text ends at the same
+    /// offset in both, and both sources have the same bytes up to that end. Check characters at
+    /// offsets where both parses put a task may differ. Text after the item may differ too, so a
+    /// tap carries into appended or revised text below it. An edit above the item, or to the item
+    /// itself, keeps the tap out of `markdown`.
+    static func taskIndex(of tap: Tap, in markdown: String, sourceMap: SourceMap) -> Int? {
+        guard tap.sourceMap.taskItems.indices.contains(tap.index), let tapped = tap.sourceMap.taskItems[tap.index],
+              let index = sourceMap.taskItems.firstIndex(where: { $0?.markOffset == tapped.markOffset }),
+              sourceMap.taskItems[index]?.contentEnd == tapped.contentEnd
+        else { return nil }
+        let end = tapped.contentEnd
+        let pendingMarks = Set(sourceMap.taskItems.lazy.compactMap { $0?.markOffset }.filter { $0 < end })
+        let marks = tap.sourceMap.taskItems.compactMap { $0?.markOffset }.filter { pendingMarks.contains($0) }.sorted()
+        return hasSameBytes(tap.markdown, markdown, before: end, apartFromChecksAt: marks) ? index : nil
+    }
+
+    /// Whether `lhs` and `rhs` have the same UTF-8 bytes, which canonically equal strings may not.
+    static func hasSameBytes(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.count == rhs.utf8.count && hasSameBytes(lhs, rhs, before: lhs.utf8.count, apartFromChecksAt: [])
+    }
+
+    private static let checkStates: Set<UInt8> = [UInt8(ascii: " "), UInt8(ascii: "x"), UInt8(ascii: "X")]
+
+    /// Whether `lhs` and `rhs` have the same UTF-8 bytes before `end`. At each offset in `marks`,
+    /// sorted, any two check characters match.
+    private static func hasSameBytes(_ lhs: String, _ rhs: String, before end: Int, apartFromChecksAt marks: [Int]) -> Bool {
+        var lhs = lhs
+        var rhs = rhs
+        return lhs.withUTF8 { lhs in
+            rhs.withUTF8 { rhs in
+                guard lhs.count >= end, rhs.count >= end else { return false }
+                var start = 0
+                for mark in marks {
+                    guard hasSameBytes(lhs, rhs, in: start..<mark),
+                          checkStates.contains(lhs[mark]), checkStates.contains(rhs[mark])
+                    else { return false }
+                    start = mark + 1
+                }
+                return hasSameBytes(lhs, rhs, in: start..<end)
+            }
         }
-        let checkboxes = Set(markers[...index].map { NSMaxRange($0) - 2 })
-        guard matches(pending, shown, through: marker, ignoring: checkboxes) else { return (toggled, pending) }
-        return (toggled, settingTaskMarker(in: marker, of: pending, checked: checked))
     }
 
-    /// Whether `pending` has the same UTF-16 code units as `shown` up to the end of the line that
-    /// holds `marker` in `shown`. At the offsets in `checkboxes` any checkbox state matches.
-    private static func matches(_ pending: String, _ shown: String, through marker: NSRange, ignoring checkboxes: Set<Int>) -> Bool {
-        let shownText = shown as NSString
-        let pendingText = pending as NSString
-        let end = NSMaxRange(shownText.lineRange(for: NSRange(location: marker.location, length: 0)))
-        guard pendingText.length >= end else { return false }
-        for offset in 0..<end {
-            let unit = pendingText.character(at: offset)
-            if unit == shownText.character(at: offset) { continue }
-            guard checkboxes.contains(offset), checkboxStates.contains(unit) else { return false }
-        }
-        return true
-    }
-
-    private static let checkboxStates: Set<unichar> = [0x20, 0x78, 0x58]
-
-    /// The UTF-16 range of each task marker in `markdown`, from the list marker through `]`.
-    private static func taskMarkerRanges(in markdown: String) -> [NSRange] {
-        guard let regex = taskMarkerRegex else { return [] }
-        return regex.matches(in: markdown, range: NSRange(location: 0, length: (markdown as NSString).length)).map(\.range)
-    }
-
-    private static func settingTaskMarker(in marker: NSRange, of markdown: String, checked: Bool) -> String {
-        let nsMarkdown = markdown as NSString
-        let listMarker = nsMarkdown.substring(with: NSRange(location: marker.location, length: marker.length - 3))
-        return nsMarkdown.replacingCharacters(in: marker, with: "\(listMarker)[\(checked ? "x" : " ")]")
+    private static func hasSameBytes(_ lhs: UnsafeBufferPointer<UInt8>, _ rhs: UnsafeBufferPointer<UInt8>, in range: Range<Int>) -> Bool {
+        guard let lhsStart = lhs.baseAddress, let rhsStart = rhs.baseAddress, !range.isEmpty else { return true }
+        return memcmp(lhsStart + range.lowerBound, rhsStart + range.lowerBound, range.count) == 0
     }
 }

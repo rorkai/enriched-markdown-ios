@@ -53,19 +53,19 @@ final class MarkdownRenderStore: ObservableObject {
     /// that schedule already moved the tracked source on.
     private var renderedInputs: MarkdownRenderInputs?
 
-    /// The inputs of the render in flight, or nil when none is. A checkbox
-    /// toggle drops that render so it cannot revert the toggle, and then
-    /// schedules these inputs again, so a newer style such as the other
-    /// appearance still lands.
-    private var pendingInputs: MarkdownRenderInputs?
+    /// The checkbox taps made since the render in flight started, or nil when
+    /// no render is in flight. When it lands, each tap carries into its result
+    /// if `TaskListInteraction.taskIndex(of:in:sourceMap:)` finds the tapped
+    /// task there, so the render does not revert it.
+    private var pendingTaps: [TaskListInteraction.Tap]?
 
     /// The caller's markdown as last scheduled. A schedule for the same base
     /// re-renders `currentMarkdown` instead — toggles survive style/flag
     /// re-renders — while a new base always wins.
     private var baseMarkdown: String?
 
-    /// `baseMarkdown` plus any checkbox toggles applied since, tracked
-    /// synchronously (unlike `source`, which waits for the render).
+    /// `baseMarkdown` plus the checkbox taps applied since. A tap made while
+    /// this markdown renders reaches it when the render lands.
     private var currentMarkdown: String?
 
     /// Ordinals (see `SpoilerInteraction.spoilerRanges`) of spoilers revealed
@@ -87,7 +87,7 @@ final class MarkdownRenderStore: ObservableObject {
             attributedText = NSAttributedString()
             source = nil
             renderedInputs = nil
-            pendingInputs = nil
+            pendingTaps = nil
             baseMarkdown = nil
             currentMarkdown = nil
             revealedSpoilers = []
@@ -96,7 +96,7 @@ final class MarkdownRenderStore: ObservableObject {
         if inputs == renderedInputs, markdown == baseMarkdown {
             // Drops a render for other inputs that this one has superseded.
             coordinator.invalidate()
-            pendingInputs = nil
+            pendingTaps = nil
             return
         }
         let resolved = markdown == baseMarkdown ? (currentMarkdown ?? markdown) : markdown
@@ -108,7 +108,7 @@ final class MarkdownRenderStore: ObservableObject {
         let plugins = inputs.plugins.values
         // render adjusts the options itself; the source keeps the adjusted ones for copying.
         let effectiveOptions = MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
-        pendingInputs = inputs
+        pendingTaps = pendingTaps ?? []
 
         coordinator.scheduleRender {
             MarkdownRenderer.render(
@@ -124,10 +124,24 @@ final class MarkdownRenderStore: ObservableObject {
         } apply: { [weak self] result in
             guard let self else { return }
             objectWillChange.send()
-            attributedText = SpoilerInteraction.revealing(in: result.text, ordinals: revealedSpoilers) ?? result.text
-            source = RenderedSource(markdown: resolved, options: effectiveOptions, sourceMap: result.sourceMap)
+            var text = result.text
+            var markdown = resolved
+            for tap in pendingTaps ?? [] {
+                let sourceMap = result.sourceMap
+                guard let index = TaskListInteraction.taskIndex(of: tap, in: markdown, sourceMap: sourceMap),
+                      let toggled = TaskListInteraction.togglingItem(in: text, index: index, checked: tap.checked, config: inputs.config),
+                      let carried = TaskListInteraction.settingTask(index, checked: tap.checked, in: markdown, sourceMap: sourceMap)
+                else { continue }
+                if let current = currentMarkdown, TaskListInteraction.hasSameBytes(current, markdown) {
+                    currentMarkdown = carried
+                }
+                text = toggled
+                markdown = carried
+            }
+            attributedText = SpoilerInteraction.revealing(in: text, ordinals: revealedSpoilers) ?? text
+            source = RenderedSource(markdown: markdown, options: effectiveOptions, sourceMap: result.sourceMap)
             renderedInputs = inputs
-            pendingInputs = nil
+            pendingTaps = nil
         }
     }
 
@@ -159,7 +173,7 @@ final class MarkdownRenderStore: ObservableObject {
             sourceMap: rendered.sourceMap
         )
         renderedInputs = inputs
-        pendingInputs = nil
+        pendingTaps = nil
         baseMarkdown = inputs.markdown
         currentMarkdown = inputs.markdown
         revealedSpoilers = []
@@ -176,12 +190,9 @@ final class MarkdownRenderStore: ObservableObject {
         revealedSpoilers.insert(ordinal)
     }
 
-    /// Flips one task item's checked state in place: rendered text and
-    /// tracked source, no re-parse. Drops any in-flight render so a stale
-    /// result can't revert the toggle, then schedules its inputs again, so a
-    /// style change it carried is not lost. The pending source keeps the
-    /// toggle only where `TaskListInteraction.togglingSource(_:carryingInto:index:checked:)`
-    /// finds the same task in it.
+    /// Sets one task item's checked state in the rendered text and its
+    /// source, without a re-parse. If a render is in flight, the tap carries
+    /// into its result when it lands, as `pendingTaps` describes.
     func applyTaskListToggle(index: Int, checked: Bool, config: MarkdownStyleConfiguration) {
         guard let toggled = TaskListInteraction.togglingItem(
             in: attributedText,
@@ -190,28 +201,22 @@ final class MarkdownRenderStore: ObservableObject {
             config: config
         ) else { return }
 
-        coordinator.invalidate()
         objectWillChange.send()
         attributedText = toggled
-        if let shown = source {
-            let toggledSources = TaskListInteraction.togglingSource(
-                shown.markdown,
-                carryingInto: currentMarkdown,
-                index: index,
-                checked: checked
-            )
-            source = RenderedSource(markdown: toggledSources.shown, options: shown.options, sourceMap: shown.sourceMap)
-            currentMarkdown = toggledSources.pending
+        guard let shown = source else { return }
+        let tap = TaskListInteraction.Tap(markdown: shown.markdown, sourceMap: shown.sourceMap, index: index, checked: checked)
+        pendingTaps?.append(tap)
+        guard let markdown = TaskListInteraction.settingTask(index, checked: checked, in: shown.markdown, sourceMap: shown.sourceMap)
+        else { return }
+        if let current = currentMarkdown, TaskListInteraction.hasSameBytes(current, shown.markdown) {
+            currentMarkdown = markdown
         }
-        if let pending = pendingInputs {
-            pendingInputs = nil
-            schedule(pending)
-        }
+        source = RenderedSource(markdown: markdown, options: shown.options, sourceMap: shown.sourceMap)
     }
 
     func invalidate() {
         coordinator.invalidate()
-        pendingInputs = nil
+        pendingTaps = nil
     }
 
     private func isBlank(_ markdown: String) -> Bool {

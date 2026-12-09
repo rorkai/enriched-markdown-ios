@@ -72,7 +72,6 @@ package final class RenderContext {
     var listDepth = 0
     var listType: ListType = .unordered
     var listItemNumber = 0
-    var taskItemIndex = 0
     var rendersBlockImage = false
     /// Set once a superscript or subscript run is rendered, so the post-pass
     /// that scales them runs only on documents that have any.
@@ -94,6 +93,11 @@ package final class RenderContext {
         let location = output.length
         output.append(NSAttributedString(string: string, attributes: attributes))
         sourceMap.record(node, in: NSRange(location: location, length: output.length - location))
+    }
+
+    /// Records the task list item that `node` renders, and returns its index in document order.
+    func recordTaskItem(_ node: MarkdownASTNode) -> Int {
+        sourceMap.recordTaskItem(node)
     }
 
     /// Inserts `string` into `output` at `location` and shifts the recorded runs after it.
