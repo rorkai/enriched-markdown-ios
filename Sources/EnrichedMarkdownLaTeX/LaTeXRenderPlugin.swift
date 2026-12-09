@@ -104,6 +104,7 @@ public extension MarkdownRenderer {
         config: MarkdownStyleConfiguration,
         options: MarkdownParsingOptions = .commonMark,
         imageRequestHeaders: [String: String] = [:],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         accessibilityLabel: String = "Math: {speech}",
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight
@@ -113,6 +114,7 @@ public extension MarkdownRenderer {
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: imageSourceResolver,
             accessibilityLabel: LaTeXRenderPlugin.label(template: accessibilityLabel),
             writingDirection: writingDirection,
             layoutDirection: layoutDirection
@@ -124,6 +126,7 @@ public extension MarkdownRenderer {
         config: MarkdownStyleConfiguration,
         options: MarkdownParsingOptions = .commonMark,
         imageRequestHeaders: [String: String] = [:],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         accessibilityLabel: @escaping (String) -> String,
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight
@@ -133,6 +136,7 @@ public extension MarkdownRenderer {
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: imageSourceResolver,
             plugins: [LaTeXRenderPlugin(accessibilityLabel: accessibilityLabel)],
             writingDirection: writingDirection,
             layoutDirection: layoutDirection

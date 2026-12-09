@@ -18,6 +18,7 @@ struct MarkdownRenderInputs: Equatable {
     var config: MarkdownStyleConfiguration
     var options: MarkdownParsingOptions = .commonMark
     var imageRequestHeaders: [String: String] = [:]
+    var imageSourceResolver = MarkdownImageSourceResolverReference()
     var plugins = RenderPluginList()
     var writingDirection: MarkdownWritingDirection = .firstStrong
     var layoutDirection: LayoutDirection = .leftToRight
@@ -131,6 +132,7 @@ final class MarkdownRenderStore: ObservableObject {
                 config: inputs.config,
                 options: inputs.options,
                 imageRequestHeaders: inputs.imageRequestHeaders,
+                imageSourceResolver: inputs.imageSourceResolver.resolver,
                 plugins: plugins,
                 writingDirection: inputs.writingDirection,
                 layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
@@ -163,6 +165,7 @@ final class MarkdownRenderStore: ObservableObject {
             config: inputs.config,
             options: inputs.options,
             imageRequestHeaders: inputs.imageRequestHeaders,
+            imageSourceResolver: inputs.imageSourceResolver.resolver,
             plugins: plugins,
             writingDirection: inputs.writingDirection,
             layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),

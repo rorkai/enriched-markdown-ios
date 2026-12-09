@@ -7,10 +7,23 @@ private final class MockImageDownloader: ImageDownloading {
     var requestedHeaders: [[String: String]] = []
     var stubbedImage: UIImage?
 
+    var loadedSources: [String] = []
+    var stubbedNotice: String?
+
     func download(url: String, headers: [String: String], completion: @escaping (UIImage?) -> Void) {
         requestedURLs.append(url)
         requestedHeaders.append(headers)
         completion(stubbedImage)
+    }
+
+    func load(
+        source: String,
+        headers: [String: String],
+        resolver: any MarkdownImageSourceResolver,
+        completion: @escaping (ImageLoadResult) -> Void
+    ) {
+        loadedSources.append(source)
+        completion(stubbedNotice.map(ImageLoadResult.notice) ?? .image(stubbedImage))
     }
 }
 
@@ -32,6 +45,37 @@ final class MarkdownImageAttachmentTests: XCTestCase {
         )
 
         XCTAssertEqual(downloader.requestedURLs, [url])
+        XCTAssertEqual(downloader.loadedSources, [])
+    }
+
+    func testAttachmentWithAResolverShowsItsNoticeInPlaceOfTheImage() {
+        let downloader = MockImageDownloader()
+        downloader.stubbedNotice = "Couldn't load this image"
+        let url = "https://example.com/\(#function).png"
+
+        let attachment = MarkdownImageAttachment.attachment(
+            for: url,
+            config: makeConfig(),
+            isInline: false,
+            altText: "diagram",
+            sourceResolver: StubImageSourceResolver(.notice("unused")),
+            downloader: downloader
+        )
+        awaitMainQueue()
+        let bounds = attachment.attachmentBounds(
+            for: nil,
+            proposedLineFragment: CGRect(x: 0, y: 0, width: 300, height: 20),
+            glyphPosition: .zero,
+            characterIndex: 0
+        )
+        let drawn = attachment.image(forBounds: bounds, textContainer: nil, characterIndex: 0)
+
+        XCTAssertEqual(downloader.requestedURLs, [])
+        XCTAssertEqual(downloader.loadedSources, [url])
+        XCTAssertEqual(attachment.accessibilityLabel, "Couldn't load this image")
+        XCTAssertLessThanOrEqual(bounds.width, 300)
+        XCTAssertLessThan(bounds.height, attachment.cachedHeight)
+        XCTAssertEqual(drawn?.size, bounds.size)
     }
 
     func testInlineAttachmentUsesLoadedImageForDisplay() {

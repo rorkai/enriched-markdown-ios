@@ -27,4 +27,11 @@ enum ImageCacheKey {
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         return url + "|" + hex
     }
+
+    /// The key for an image that a `MarkdownImageSourceResolver` loads. It is
+    /// apart from `requestKey`, so the bitmaps scaled from an image loaded
+    /// without a resolver never show in place of a resolver's answer.
+    static func resolvedRequestKey(url: String, headers: [String: String]) -> String {
+        "resolved:" + requestKey(url: url, headers: headers)
+    }
 }

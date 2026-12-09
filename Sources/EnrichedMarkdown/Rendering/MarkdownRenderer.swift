@@ -9,12 +9,14 @@ package struct RenderedMarkdown {
 public enum MarkdownRenderer {
     /// `layoutDirection` is what `.firstStrong` paragraphs without a strong
     /// character follow; pass the hosting view's resolved direction.
-    /// `codeHighlighter` colors code as `.markdownCodeHighlighter` does.
+    /// `codeHighlighter` colors code as `.markdownCodeHighlighter` does, and
+    /// `imageSourceResolver` decides images as `.markdownImageSourceResolver` does.
     public static func render(
         _ markdown: String,
         config: MarkdownStyleConfiguration,
         options: MarkdownParsingOptions = .commonMark,
         imageRequestHeaders: [String: String] = [:],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
         codeBlockLayout: MarkdownCodeBlockLayout = .wrapping,
@@ -25,6 +27,7 @@ public enum MarkdownRenderer {
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: imageSourceResolver,
             plugins: codeHighlighter.map { [CodeHighlightingPlugin(highlighter: $0)] } ?? [],
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
@@ -39,6 +42,7 @@ public enum MarkdownRenderer {
         config: MarkdownStyleConfiguration,
         options: MarkdownParsingOptions,
         imageRequestHeaders: [String: String],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         plugins: [any MarkdownRenderPlugin],
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
@@ -50,6 +54,7 @@ public enum MarkdownRenderer {
         let renderer = AttributedRenderer(
             config: config,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: imageSourceResolver,
             plugins: plugins,
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,

@@ -15,6 +15,16 @@ final class MarkdownImageAttachment: NSTextAttachment {
         return cache
     }()
 
+    /// Images that a `MarkdownImageSourceResolver` loaded. They are apart from
+    /// `originalImageCache`, so no source loaded without a resolver can reach
+    /// them, whatever it is.
+    static let resolvedImageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 50
+        cache.totalCostLimit = 20 * 1024 * 1024
+        return cache
+    }()
+
     /// Bitmaps already scaled into a box. Entries are whole decoded images, so
     /// the cache is bounded by bytes rather than by count alone: an inline
     /// square and a full-width block box differ by two orders of magnitude.
@@ -27,6 +37,9 @@ final class MarkdownImageAttachment: NSTextAttachment {
 
     let imageURL: String
     let requestHeaders: [String: String]
+    /// Decides the URL that loads the image or the notice that replaces it,
+    /// when the view has one.
+    let sourceResolver: (any MarkdownImageSourceResolver)?
     let isInline: Bool
     /// Inline images are a square of this size. For a block image it is the
     /// box height used until the container width is known.
@@ -46,6 +59,13 @@ final class MarkdownImageAttachment: NSTextAttachment {
 
     private var originalImage: UIImage?
     private var loadedImage: UIImage?
+    /// The traits the document rendered with, kept only with a resolver, to
+    /// draw a notice in.
+    private let noticeTraits: UITraitCollection?
+    /// What the resolver shows in place of the image, once it answers with a
+    /// notice.
+    private var notice: MarkdownImageNotice?
+    private var noticeImage: (size: CGSize, image: UIImage)?
     private weak var textContainer: NSTextContainer?
     /// The box last handed to the layout manager, so a finishing load can tell
     /// whether the box is about to change, and the drawing has a box to use
@@ -65,6 +85,7 @@ final class MarkdownImageAttachment: NSTextAttachment {
         isInline: Bool,
         altText: String,
         requestHeaders: [String: String] = [:],
+        sourceResolver: (any MarkdownImageSourceResolver)? = nil,
         downloader: ImageDownloading = ImageDownloader.shared
     ) -> MarkdownImageAttachment {
         MarkdownImageAttachment(
@@ -73,7 +94,10 @@ final class MarkdownImageAttachment: NSTextAttachment {
             isInline: isInline,
             altText: altText,
             requestHeaders: requestHeaders,
-            requestKey: ImageCacheKey.requestKey(url: url, headers: requestHeaders),
+            sourceResolver: sourceResolver,
+            requestKey: sourceResolver == nil
+                ? ImageCacheKey.requestKey(url: url, headers: requestHeaders)
+                : ImageCacheKey.resolvedRequestKey(url: url, headers: requestHeaders),
             downloader: downloader
         )
     }
@@ -84,11 +108,14 @@ final class MarkdownImageAttachment: NSTextAttachment {
         isInline: Bool,
         altText: String,
         requestHeaders: [String: String],
+        sourceResolver: (any MarkdownImageSourceResolver)?,
         requestKey: String,
         downloader: ImageDownloading
     ) {
         imageURL = url
         self.requestHeaders = requestHeaders
+        self.sourceResolver = sourceResolver
+        noticeTraits = sourceResolver == nil ? nil : config.renderTraits
         self.requestKey = requestKey
         self.isInline = isInline
         self.downloader = downloader
@@ -118,8 +145,11 @@ final class MarkdownImageAttachment: NSTextAttachment {
     ) -> CGRect {
         adopt(textContainer)
 
+        let width = lineFragmentRect.width > 0 ? lineFragmentRect.width : cachedHeight
+
         if isInline {
-            let size = cachedHeight
+            let noticeSize = notice?.size(maxWidth: width)
+            let size = max(cachedHeight, noticeSize?.height ?? 0)
             var appliedFont: UIFont?
             if let textStorage = textStorage(from: textContainer),
                charIndex >= 0,
@@ -133,10 +163,13 @@ final class MarkdownImageAttachment: NSTextAttachment {
             } else {
                 verticalOffset = (lineFragmentRect.height - size) / 2
             }
-            return CGRect(x: 0, y: verticalOffset, width: size, height: size)
+            return CGRect(x: 0, y: verticalOffset, width: noticeSize?.width ?? size, height: size)
         }
 
-        let width = lineFragmentRect.width > 0 ? lineFragmentRect.width : cachedHeight
+        if let notice {
+            return CGRect(origin: .zero, size: notice.size(maxWidth: width))
+        }
+
         let box = CGSize(width: width, height: sizing.boxHeight(width: width, intrinsicSize: originalImage?.size))
         lastLaidOutBox = box
         return CGRect(origin: .zero, size: box)
@@ -148,6 +181,15 @@ final class MarkdownImageAttachment: NSTextAttachment {
         characterIndex charIndex: Int
     ) -> UIImage? {
         adopt(textContainer)
+
+        if let notice {
+            if let noticeImage, noticeImage.size == imageBounds.size {
+                return noticeImage.image
+            }
+            let image = notice.image(size: imageBounds.size)
+            noticeImage = (imageBounds.size, image)
+            return image
+        }
 
         if let originalImage, imageBounds.width > 0 {
             bounds = imageBounds
@@ -173,9 +215,32 @@ final class MarkdownImageAttachment: NSTextAttachment {
 
     private func startDownloadingImage() {
         guard !imageURL.isEmpty else { return }
+        if let sourceResolver {
+            downloader.load(source: imageURL, headers: requestHeaders, resolver: sourceResolver) { [weak self] result in
+                switch result {
+                case .image(let image):
+                    self?.handleLoadedImage(image)
+                case .notice(let text):
+                    self?.showNotice(text)
+                }
+            }
+            return
+        }
         downloader.download(url: imageURL, headers: requestHeaders) { [weak self] image in
             self?.handleLoadedImage(image)
         }
+    }
+
+    private func showNotice(_ text: String) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.showNotice(text) }
+            return
+        }
+        guard let noticeTraits else { return }
+        notice = MarkdownImageNotice(text: text, traits: noticeTraits, isInline: isInline)
+        accessibilityLabel = text
+        refreshDisplay()
+        notifyLayoutObserver()
     }
 
     private func handleLoadedImage(_ image: UIImage?) {

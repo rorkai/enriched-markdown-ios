@@ -7,6 +7,23 @@ import UIKit
 /// synchronously on the calling queue.
 protocol ImageDownloading: AnyObject {
     func download(url: String, headers: [String: String], completion: @escaping (UIImage?) -> Void)
+
+    /// Loads the image at `source` from the URL that `resolver` answers, or
+    /// completes with the notice it answers instead.
+    func load(
+        source: String,
+        headers: [String: String],
+        resolver: any MarkdownImageSourceResolver,
+        completion: @escaping (ImageLoadResult) -> Void
+    )
+}
+
+/// How loading an image that a resolver decides ends.
+enum ImageLoadResult {
+    /// The image, or nil when it did not load.
+    case image(UIImage?)
+    /// The text the resolver shows in place of the image.
+    case notice(String)
 }
 
 final class ImageDownloader: ImageDownloading {
@@ -15,24 +32,58 @@ final class ImageDownloader: ImageDownloading {
     private let session: URLSession
     /// No URL cache: it keys by URL alone and would mix header sets.
     private let headerSession: URLSession
+    /// Images that a resolver's URLs loaded, stored under the source the
+    /// markdown gives, so a URL signed again finds them. It is apart from the
+    /// session's cache, so an image cached while no resolver was installed
+    /// never shows without the resolver's answer. It opens on the first
+    /// resolved load, so an app without a resolver never creates it.
+    private let resolvedCache: () -> URLCache
     private var inFlightRequests: [String: [(UIImage?) -> Void]] = [:]
+    /// Loads waiting on a resolver's answer, apart per resolver, so a view
+    /// never takes the answer of a resolver it does not have.
+    private var inFlightResolutions: [ResolutionKey: [(ImageLoadResult) -> Void]] = [:]
+    /// The notices each resolver answered, by request key, so a render shows
+    /// them as at once as a cached image. They go with their resolver.
+    private let notices = NSMapTable<AnyObject, ResolverNotices>(
+        keyOptions: [.weakMemory, .objectPointerPersonality],
+        valueOptions: .strongMemory
+    )
     private let lock = NSLock()
 
-    private init() {
-        let cache = URLCache(
-            memoryCapacity: 10 * 1024 * 1024,
-            diskCapacity: 100 * 1024 * 1024
+    private static let sharedResolvedCache = URLCache(
+        memoryCapacity: 0,
+        diskCapacity: 100 * 1024 * 1024,
+        directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("EnrichedMarkdownResolvedImages", isDirectory: true)
+    )
+
+    private convenience init() {
+        self.init(
+            sessionCache: URLCache(
+                memoryCapacity: 10 * 1024 * 1024,
+                diskCapacity: 100 * 1024 * 1024
+            ),
+            resolvedCache: { ImageDownloader.sharedResolvedCache }
         )
-        session = URLSession(configuration: Self.makeConfiguration(cache: cache))
-        headerSession = URLSession(configuration: Self.makeConfiguration(cache: nil))
     }
 
-    private static func makeConfiguration(cache: URLCache?) -> URLSessionConfiguration {
+    /// - Parameter protocolClasses: Replaces the sessions' protocol classes,
+    ///   so tests can answer requests. Nil keeps the system's.
+    init(sessionCache: URLCache, resolvedCache: @escaping () -> URLCache, protocolClasses: [AnyClass]? = nil) {
+        session = URLSession(configuration: Self.makeConfiguration(cache: sessionCache, protocolClasses: protocolClasses))
+        headerSession = URLSession(configuration: Self.makeConfiguration(cache: nil, protocolClasses: protocolClasses))
+        self.resolvedCache = resolvedCache
+    }
+
+    private static func makeConfiguration(cache: URLCache?, protocolClasses: [AnyClass]?) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
         configuration.urlCache = cache
         configuration.requestCachePolicy = .returnCacheDataElseLoad
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 30
+        if let protocolClasses {
+            configuration.protocolClasses = protocolClasses
+        }
         return configuration
     }
 
@@ -103,5 +154,121 @@ final class ImageDownloader: ImageDownloading {
         DispatchQueue.main.async {
             callbacks.forEach { $0(image) }
         }
+    }
+
+    /// The completion runs on the main queue, except a hit in the memory
+    /// cache or a notice the resolver already answered, which completes
+    /// synchronously on the calling queue.
+    func load(
+        source: String,
+        headers: [String: String],
+        resolver: any MarkdownImageSourceResolver,
+        completion: @escaping (ImageLoadResult) -> Void
+    ) {
+        guard !source.isEmpty else {
+            completion(.image(nil))
+            return
+        }
+
+        let headers = ImageCacheKey.normalizedHeaders(headers)
+        let requestKey = ImageCacheKey.resolvedRequestKey(url: source, headers: headers)
+        let key = ResolutionKey(resolver: ObjectIdentifier(resolver), requestKey: requestKey)
+        lock.lock()
+        if let notice = notices.object(forKey: resolver)?.bySource[requestKey] {
+            lock.unlock()
+            completion(.notice(notice))
+            return
+        }
+        if var existing = inFlightResolutions[key] {
+            existing.append(completion)
+            inFlightResolutions[key] = existing
+            lock.unlock()
+            return
+        }
+        if let cached = MarkdownImageAttachment.resolvedImageCache.object(forKey: requestKey as NSString) {
+            lock.unlock()
+            completion(.image(cached))
+            return
+        }
+        inFlightResolutions[key] = [completion]
+        lock.unlock()
+
+        // The resolved cache keys by URL alone, so it serves only requests without headers.
+        let cacheRequest = headers.isEmpty ? Self.networkRequest(for: source) : nil
+        Task {
+            if let cacheRequest,
+               let cached = resolvedCache().cachedResponse(for: cacheRequest),
+               let image = ImageDecoder.decodeDownsampled(cached.data) {
+                finishResolution(.image(image), for: key)
+                return
+            }
+            switch await resolver.imageSource(for: source) {
+            case .notice(let text):
+                keep(text, for: requestKey, from: resolver)
+                finishResolution(.notice(text), for: key)
+            case .url(let url):
+                let image = await fetch(url, headers: headers, storingUnder: cacheRequest)
+                finishResolution(.image(image), for: key)
+            }
+        }
+    }
+
+    private func fetch(_ url: URL, headers: [String: String], storingUnder cacheRequest: URLRequest?) async -> UIImage? {
+        guard Self.networkRequest(for: url.absoluteString) != nil else {
+            return LocalImageLoader.load(url.absoluteString)
+        }
+        var request = URLRequest(url: url)
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        guard let (data, response) = try? await headerSession.data(for: request),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              let image = ImageDecoder.decodeDownsampled(data) else {
+            return nil
+        }
+        let cacheControl = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
+        if let cacheRequest, !cacheControl.contains("no-store") {
+            resolvedCache().storeCachedResponse(CachedURLResponse(response: response, data: data), for: cacheRequest)
+        }
+        return image
+    }
+
+    private func keep(_ notice: String, for requestKey: String, from resolver: any MarkdownImageSourceResolver) {
+        lock.lock()
+        defer { lock.unlock() }
+        let kept = notices.object(forKey: resolver) ?? ResolverNotices()
+        kept.bySource[requestKey] = notice
+        notices.setObject(kept, forKey: resolver)
+    }
+
+    private func finishResolution(_ result: ImageLoadResult, for key: ResolutionKey) {
+        if case .image(let image?) = result {
+            MarkdownImageAttachment.resolvedImageCache.setObject(image, forKey: key.requestKey as NSString, cost: image.byteCost)
+        }
+        lock.lock()
+        let callbacks = inFlightResolutions.removeValue(forKey: key) ?? []
+        lock.unlock()
+        DispatchQueue.main.async {
+            callbacks.forEach { $0(result) }
+        }
+    }
+
+    private struct ResolutionKey: Hashable {
+        let resolver: ObjectIdentifier
+        let requestKey: String
+    }
+
+    private final class ResolverNotices {
+        var bySource: [String: String] = [:]
+    }
+
+    /// A request for `source` when it is an http or https URL.
+    private static func networkRequest(for source: String) -> URLRequest? {
+        guard let url = URL(string: source),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        return URLRequest(url: url)
     }
 }

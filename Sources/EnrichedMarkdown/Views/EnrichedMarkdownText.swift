@@ -16,6 +16,7 @@ public struct EnrichedMarkdownText: View {
     @Environment(\.markdownSelectable) private var isSelectionEnabled
     @Environment(\.markdownSelectionColor) private var selectionColor
     @Environment(\.markdownImageRequestHeaders) private var imageRequestHeaders
+    @Environment(\.markdownImageSourceResolver) private var imageSourceResolver
     @Environment(\.markdownRenderPlugins) private var renderPlugins
     @Environment(\.markdownTaskListItemToggleHandler) private var onTaskListItemToggle
     @Environment(\.markdownTaskListItemToggleEnabled) private var isTaskListToggleEnabled
@@ -70,6 +71,7 @@ public struct EnrichedMarkdownText: View {
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: MarkdownImageSourceResolverReference(resolver: imageSourceResolver),
             plugins: RenderPluginList(values: renderPlugins),
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,

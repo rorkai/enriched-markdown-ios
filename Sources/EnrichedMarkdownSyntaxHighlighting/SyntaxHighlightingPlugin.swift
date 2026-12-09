@@ -42,6 +42,7 @@ public extension MarkdownRenderer {
         config: MarkdownStyleConfiguration,
         options: MarkdownParsingOptions = .commonMark,
         imageRequestHeaders: [String: String] = [:],
+        imageSourceResolver: (any MarkdownImageSourceResolver)? = nil,
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
         codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
@@ -51,6 +52,7 @@ public extension MarkdownRenderer {
             config: config,
             options: options,
             imageRequestHeaders: imageRequestHeaders,
+            imageSourceResolver: imageSourceResolver,
             plugins: [.treeSitter],
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,

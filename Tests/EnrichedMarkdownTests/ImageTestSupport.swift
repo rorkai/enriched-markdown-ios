@@ -12,10 +12,65 @@ final class DeferredImageDownloader: ImageDownloading {
         completions.append(completion)
     }
 
+    func load(
+        source: String,
+        headers: [String: String],
+        resolver: any MarkdownImageSourceResolver,
+        completion: @escaping (ImageLoadResult) -> Void
+    ) {
+        completions.append { completion(.image($0)) }
+    }
+
     func complete(with image: UIImage?) {
         let pending = completions
         completions = []
         pending.forEach { $0(image) }
+    }
+}
+
+/// Answers every source the same way and records which sources it was asked about.
+final class StubImageSourceResolver: MarkdownImageSourceResolver, @unchecked Sendable {
+    private let answer: MarkdownImageSource
+    private let lock = NSLock()
+    private var asked: [String] = []
+
+    init(_ answer: MarkdownImageSource) {
+        self.answer = answer
+    }
+
+    var askedSources: [String] {
+        lock.withLock { asked }
+    }
+
+    func imageSource(for source: String) async -> MarkdownImageSource {
+        lock.withLock { asked.append(source) }
+        return answer
+    }
+}
+
+/// Holds every answer until the test gives one.
+final class GatedImageSourceResolver: MarkdownImageSourceResolver, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<MarkdownImageSource, Never>] = []
+    private var given: MarkdownImageSource?
+
+    func imageSource(for source: String) async -> MarkdownImageSource {
+        await withCheckedContinuation { continuation in
+            let answer: MarkdownImageSource? = lock.withLock {
+                if given == nil { waiting.append(continuation) }
+                return given
+            }
+            if let answer { continuation.resume(returning: answer) }
+        }
+    }
+
+    func answer(_ source: MarkdownImageSource) {
+        let resumed: [CheckedContinuation<MarkdownImageSource, Never>] = lock.withLock {
+            given = source
+            defer { waiting = [] }
+            return waiting
+        }
+        resumed.forEach { $0.resume(returning: source) }
     }
 }
 
