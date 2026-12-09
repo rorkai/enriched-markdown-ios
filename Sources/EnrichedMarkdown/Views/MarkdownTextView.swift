@@ -473,12 +473,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
     /// decoration views tile; nil leaves them covering the whole document.
     private(set) weak var enclosingScrollView: UIScrollView?
     private var scrollObservation: NSKeyValueObservation?
-    /// The frame both decoration views have.
-    private var decorationTile: CGRect = .zero
-
-    /// Points drawn beyond the visible region on each side, so ordinary
-    /// scrolling reuses a tile and a re-tile happens once per margin.
-    static let decorationTileMargin: CGFloat = 600
+    /// The part of this view both decoration views cover.
+    private var decorationTile = DecorationTile()
 
     private func observeEnclosingScrollView() {
         var view = superview
@@ -491,24 +487,6 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         scrollObservation = found?.observe(\.contentOffset, options: []) { [weak self] _, _ in
             self?.updateDecorationFrames()
         }
-    }
-
-    /// A tile around the visible region, kept until the region leaves it or
-    /// the tile outgrows its budget; the whole document outside a scroll
-    /// view. Two full-height decoration bitmaps cost hundreds of megabytes
-    /// on a long document and a full repaint per display; a tile costs a
-    /// screen or two.
-    private func decorationTileFrame() -> CGRect {
-        guard let scrollView = enclosingScrollView else { return bounds }
-        let visible = convert(scrollView.bounds, from: scrollView).intersection(bounds)
-        // Off screen, or not laid out yet: nothing to show until that changes.
-        guard !visible.isEmpty else { return decorationTile }
-
-        let margin = Self.decorationTileMargin
-        if decorationTile.contains(visible), decorationTile.height <= visible.height + margin * 2 {
-            return decorationTile.intersection(bounds)
-        }
-        return visible.insetBy(dx: 0, dy: -margin).integral.intersection(bounds)
     }
 }
 
@@ -562,14 +540,24 @@ private extension MarkdownTextView {
     }
 
     func updateDecorationFrames() {
-        let tile = decorationTileFrame()
-        guard tile != decorationTile else { return }
-        decorationTile = tile
-        for view in [backgroundDecorationView, foregroundDecorationView] {
-            view.frame = tile
-            // `.redraw` repaints on a size change only; a moved tile shows
-            // other paragraphs.
-            view.setNeedsDisplay()
+        let visible = enclosingScrollView.map { convert($0.bounds, from: $0).intersection(bounds) }
+        let moved = decorationTile.move(
+            showing: visible,
+            in: bounds,
+            animationDuration: UIView.inheritedAnimationDuration,
+            now: CACurrentMediaTime()
+        )
+        guard moved else { return }
+        // The views draw for their new frame at once, so an animated frame
+        // would stretch that drawing over the old one and put markers
+        // between lines until the animation ends.
+        UIView.performWithoutAnimation {
+            for view in [backgroundDecorationView, foregroundDecorationView] {
+                view.frame = decorationTile.frame
+                // `.redraw` repaints on a size change only; a moved tile shows
+                // other paragraphs.
+                view.setNeedsDisplay()
+            }
         }
         if fadesInAppendedText {
             appendedTextFade.subviewsDidMove()

@@ -296,7 +296,7 @@ extension MarkdownTextViewTests {
     func testDecorationsCoverTheDocumentOutsideAScrollView() {
         let textView = listTextView(items: 400)
 
-        XCTAssertGreaterThan(textView.bounds.height, MarkdownTextView.decorationTileMargin * 3)
+        XCTAssertGreaterThan(textView.bounds.height, DecorationTile.margin * 3)
         XCTAssertEqual(decorationFrames(of: textView), [textView.bounds, textView.bounds])
     }
 
@@ -315,7 +315,7 @@ extension MarkdownTextViewTests {
         scrollView.contentSize = textView.bounds.size
         textView.layoutIfNeeded()
 
-        let margin = MarkdownTextView.decorationTileMargin
+        let margin = DecorationTile.margin
         let initial = CGRect(x: 0, y: 0, width: 390, height: 844 + margin)
         XCTAssertEqual(decorationFrames(of: textView), [initial, initial])
 
@@ -340,7 +340,7 @@ extension MarkdownTextViewTests {
 
     /// The tile around the visible region of a scroll view at `offset`.
     private func tile(scrolledTo offset: CGFloat) -> CGRect {
-        let margin = MarkdownTextView.decorationTileMargin
+        let margin = DecorationTile.margin
         return CGRect(x: 0, y: offset - margin, width: 390, height: 844 + margin * 2)
     }
 
@@ -382,6 +382,49 @@ extension MarkdownTextViewTests {
         plain.addSubview(container)
         window.layoutIfNeeded()
         XCTAssertEqual(decorationFrames(of: textView), [textView.bounds, textView.bounds])
+    }
+
+    /// A list that resizes its cells inside a spring animation also moves its
+    /// content offset inside it. The decoration views draw for their new
+    /// frame at once, so an animated frame would stretch that drawing over
+    /// the old one.
+    func testDecorationsDoNotAnimateWhenAnAnimationMovesTheTile() {
+        let textView = listTextView(items: 400)
+        let scrollView = scrollViewInWindow()
+        scrollView.addSubview(textView)
+        scrollView.contentSize = textView.bounds.size
+        textView.layoutIfNeeded()
+
+        UIView.animate(withDuration: 10) {
+            scrollView.contentOffset = CGPoint(x: 0, y: 4000)
+        }
+
+        let decorations = textView.subviews.compactMap { $0 as? MarkdownDecorationView }
+        XCTAssertEqual(decorations.count, 2)
+        XCTAssertEqual(decorations.compactMap { $0.layer.animationKeys() }, [])
+        XCTAssertEqual(decorationFrames(of: textView), [tile(scrolledTo: 4000), tile(scrolledTo: 4000)])
+    }
+
+    /// An animated scroll shows every offset on its way, so the tile spans
+    /// the region it starts from and the one it ends at until the animation
+    /// is over, even when a layout pass comes in meanwhile.
+    func testDecorationsCoverEveryOffsetAnAnimatedScrollShows() {
+        let textView = listTextView(items: 400)
+        let scrollView = scrollViewInWindow()
+        scrollView.addSubview(textView)
+        scrollView.contentSize = textView.bounds.size
+        textView.layoutIfNeeded()
+
+        let start = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let end = CGRect(x: 0, y: 1500, width: 390, height: 844)
+        UIView.animate(withDuration: 10) {
+            scrollView.contentOffset = end.origin
+        }
+        XCTAssertTrue(decorationFrames(of: textView).allSatisfy { $0.contains(start) && $0.contains(end) })
+
+        textView.setNeedsLayout()
+        textView.layoutIfNeeded()
+        XCTAssertTrue(decorationFrames(of: textView).allSatisfy { $0.contains(start) && $0.contains(end) })
     }
 
     /// The decoration views are subviews of a scroll view, so their frames
