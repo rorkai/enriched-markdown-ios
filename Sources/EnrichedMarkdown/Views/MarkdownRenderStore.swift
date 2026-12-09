@@ -7,6 +7,8 @@ import UIKit
 struct RenderedSource: Equatable {
     let markdown: String
     let options: MarkdownParsingOptions
+    /// Where each run of the rendered text came from in `markdown`.
+    var sourceMap = SourceMap()
 }
 
 /// What a render depends on, as one value so a change to any of it
@@ -122,8 +124,8 @@ final class MarkdownRenderStore: ObservableObject {
         } apply: { [weak self] result in
             guard let self else { return }
             objectWillChange.send()
-            attributedText = SpoilerInteraction.revealing(in: result, ordinals: revealedSpoilers) ?? result
-            source = RenderedSource(markdown: resolved, options: effectiveOptions)
+            attributedText = SpoilerInteraction.revealing(in: result.text, ordinals: revealedSpoilers) ?? result.text
+            source = RenderedSource(markdown: resolved, options: effectiveOptions, sourceMap: result.sourceMap)
             renderedInputs = inputs
             pendingInputs = nil
         }
@@ -140,7 +142,7 @@ final class MarkdownRenderStore: ObservableObject {
         let plugins = inputs.plugins.values
 
         coordinator.invalidate()
-        attributedText = MarkdownRenderer.render(
+        let rendered = MarkdownRenderer.render(
             inputs.markdown,
             config: inputs.config,
             options: inputs.options,
@@ -150,9 +152,11 @@ final class MarkdownRenderStore: ObservableObject {
             layoutDirection: UIUserInterfaceLayoutDirection(inputs.layoutDirection),
             codeBlockLayout: inputs.codeBlockLayout
         )
+        attributedText = rendered.text
         source = RenderedSource(
             markdown: inputs.markdown,
-            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins)
+            options: MarkdownRenderer.effectiveParsingOptions(inputs.options, plugins: plugins),
+            sourceMap: rendered.sourceMap
         )
         renderedInputs = inputs
         pendingInputs = nil
@@ -187,12 +191,15 @@ final class MarkdownRenderStore: ObservableObject {
         coordinator.invalidate()
         objectWillChange.send()
         attributedText = toggled
+        if let shown = source {
+            source = RenderedSource(
+                markdown: TaskListInteraction.togglingSource(shown.markdown, index: index, checked: checked),
+                options: shown.options,
+                sourceMap: shown.sourceMap
+            )
+        }
         if let markdown = currentMarkdown {
-            let updatedSource = TaskListInteraction.togglingSource(markdown, index: index, checked: checked)
-            currentMarkdown = updatedSource
-            if let options = source?.options {
-                source = RenderedSource(markdown: updatedSource, options: options)
-            }
+            currentMarkdown = TaskListInteraction.togglingSource(markdown, index: index, checked: checked)
         }
         if let pending = pendingInputs {
             pendingInputs = nil

@@ -156,17 +156,17 @@ final class SourceOffsetAnnotatorTests: XCTestCase {
         XCTAssertLessThan(elapsed, 0.05, "annotating 2,048 rules after a 128 KiB line took \(elapsed) s")
     }
 
-    func testARenderWithoutTheFadeCreatesNoSourcePositions() {
+    func testARenderWithoutTheFadeRecordsNoSourcePositions() {
         let markdown = "# Title\n\nSome *styled* text and a [link](https://example.com).\n\n---\n\n![image](a.png)"
         let config = MarkdownStyleConfiguration.baseline()
         var options = MarkdownParsingOptions.commonMark
-        let withoutFade = SourcePositionAllocations.count {
-            _ = MarkdownRenderer.render(markdown, config: config, options: options)
+        func positions() -> Int {
+            MarkdownRenderer.render(markdown, config: config, options: options, imageRequestHeaders: [:], plugins: [])
+                .sourceMap.runs.filter { $0.position != nil }.count
         }
+        let withoutFade = positions()
         options.sourceSpans = true
-        let withFade = SourcePositionAllocations.count {
-            _ = MarkdownRenderer.render(markdown, config: config, options: options)
-        }
+        let withFade = positions()
 
         XCTAssertEqual(withoutFade, 0)
         XCTAssertGreaterThan(withFade, 0)
@@ -196,31 +196,5 @@ final class SourceOffsetAnnotatorTests: XCTestCase {
         let tailRange = range(of: tail)
         XCTAssertEqual(tailRange?.start, 6)
         XCTAssertEqual(tailRange?.end, 16)
-    }
-}
-
-/// Counts the `MarkdownSourcePosition` objects that a closure creates. The class gets an
-/// `allocWithZone:` that counts each call before it creates the instance as the runtime would.
-private enum SourcePositionAllocations {
-    private static var total = 0
-    private static let counting: Void = {
-        let allocate: @convention(block) (AnyClass, OpaquePointer?) -> UnsafeMutableRawPointer? = { type, _ in
-            total += 1
-            return class_createInstance(type, 0).map { Unmanaged.passRetained($0 as AnyObject).toOpaque() }
-        }
-        let added = class_addMethod(
-            object_getClass(MarkdownSourcePosition.self),
-            NSSelectorFromString("allocWithZone:"),
-            imp_implementationWithBlock(allocate),
-            "@@:^v"
-        )
-        precondition(added)
-    }()
-
-    static func count(during body: () -> Void) -> Int {
-        counting
-        let before = total
-        body()
-        return total - before
     }
 }

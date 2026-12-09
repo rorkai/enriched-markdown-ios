@@ -21,7 +21,13 @@ final class CodeBlockAttachmentTests: XCTestCase {
     }
 
     private func render(_ markdown: String, layout: MarkdownCodeBlockLayout = .scrollable) -> NSAttributedString {
-        MarkdownRenderer.render(markdown, config: config, codeBlockLayout: layout)
+        renderWithSourceMap(markdown, layout: layout).text
+    }
+
+    private func renderWithSourceMap(_ markdown: String, layout: MarkdownCodeBlockLayout = .scrollable) -> RenderedMarkdown {
+        MarkdownRenderer.render(
+            markdown, config: config, options: .commonMark, imageRequestHeaders: [:], plugins: [], codeBlockLayout: layout
+        )
     }
 
     private func attachments(in rendered: NSAttributedString) -> [CodeBlockAttachment] {
@@ -190,10 +196,11 @@ final class CodeBlockAttachmentTests: XCTestCase {
     }
 
     func testCopyAsMarkdownReconstructsTheBlock() {
-        let rendered = render("before\n\n\(python)\n\nafter")
+        let rendered = renderWithSourceMap("before\n\n\(python)\n\nafter")
         let markdown = MarkdownExtractor.markdown(
-            for: NSRange(location: 0, length: rendered.length),
-            in: rendered,
+            for: NSRange(location: 0, length: rendered.text.length),
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: nil
         )
         XCTAssertEqual(markdown?.trimmingCharacters(in: .newlines), "before\n\n\(python)\n\nafter")
@@ -201,27 +208,28 @@ final class CodeBlockAttachmentTests: XCTestCase {
 
     func testPartialSelectionSpanningTheBlockSlicesTheSource() {
         let source = "first line\n\n\(python)\n\nlast line"
-        let rendered = render(source)
-        let string = rendered.string as NSString
+        let rendered = renderWithSourceMap(source)
+        let string = rendered.text.string as NSString
         let start = string.range(of: "line").location
         let end = NSMaxRange(string.range(of: "last"))
         let markdown = MarkdownExtractor.markdown(
             for: NSRange(location: start, length: end - start),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
         XCTAssertEqual(markdown, "line\n\n\(python)\n\nlast")
     }
 
     func testPlainTextAndHTMLFlavorsCarryTheCode() {
-        let rendered = render("before\n\n```html\n<b>&</b>\n```\n\nafter")
-        let full = NSRange(location: 0, length: rendered.length)
-        let plain = MarkdownTextView.plainText(of: rendered, in: full)
+        let rendered = renderWithSourceMap("before\n\n```html\n<b>&</b>\n```\n\nafter")
+        let full = NSRange(location: 0, length: rendered.text.length)
+        let plain = MarkdownTextView.plainText(of: rendered.text, in: full)
         XCTAssertTrue(plain.hasPrefix("before\n"), plain)
         XCTAssertTrue(plain.contains("\n<b>&</b>\n"), plain)
         XCTAssertFalse(plain.contains("\u{FFFC}"), plain)
 
-        let html = MarkdownHTMLGenerator.generateHTML(from: rendered, in: full, config: config)
+        let html = MarkdownHTMLGenerator.generateHTML(from: rendered.text, sourceMap: rendered.sourceMap, in: full, config: config)
         XCTAssertTrue(html.contains("<pre dir=\"ltr\""), html)
         XCTAssertTrue(html.contains("&lt;b&gt;&amp;&lt;/b&gt;</code></pre>"), html)
     }

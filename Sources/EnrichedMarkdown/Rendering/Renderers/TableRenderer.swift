@@ -21,13 +21,12 @@ final class TableRenderer: NodeRenderer {
             _ = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: output.length,
-                marginTop: style.marginTop
+                marginTop: style.marginTop,
+                context: context
             )
         }
         let attachment = TableAttachment(model: model, style: style)
-        var attributes: [NSAttributedString.Key: Any] = [.attachment: attachment]
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: [.attachment: attachment], of: node, to: output)
         output.append(NSAttributedString(string: "\n"))
         ParagraphStyleHelpers.applyBlockSpacingAfter(to: output, marginBottom: style.marginBottom)
     }
@@ -46,9 +45,9 @@ final class TableRenderer: NodeRenderer {
                     let isHeader = sectionIsHead || cellNode.type == .tableHeaderCell
                     let rendered = renderCell(cellNode, isHeader: isHeader, style: style)
                     cells.append(TableCellModel(
-                        attributedText: rendered,
-                        plainText: rendered.string,
-                        markdownText: MarkdownExtractor.inlineMarkdown(for: rendered),
+                        attributedText: rendered.text,
+                        plainText: rendered.text.string,
+                        markdownText: MarkdownExtractor.inlineMarkdown(for: rendered.text, sourceMap: rendered.sourceMap),
                         isHeader: isHeader
                     ))
                     if sectionIsHead, columnAlignments.count < cells.count {
@@ -70,7 +69,7 @@ final class TableRenderer: NodeRenderer {
         _ cellNode: MarkdownASTNode,
         isHeader: Bool,
         style: TableAttachmentStyle
-    ) -> NSAttributedString {
+    ) -> RenderedMarkdown {
         let cellOutput = NSMutableAttributedString()
         let cellContext = RenderContext()
         cellContext.setBlockStyle(
@@ -78,11 +77,11 @@ final class TableRenderer: NodeRenderer {
             color: isHeader ? style.headerTextColor : style.textColor
         )
         factory.renderChildren(of: cellNode, into: cellOutput, context: cellContext)
-        trimTrailingWhitespace(in: cellOutput)
+        trimTrailingWhitespace(in: cellOutput, context: cellContext)
         applyParagraphStyle(align: cellNode.attribute("align"), style: style, to: cellOutput)
         BaselineShiftRenderer.applyShifts(to: cellOutput, context: cellContext, config: config)
         factory.applyWritingDirection(to: cellOutput)
-        return cellOutput
+        return RenderedMarkdown(text: cellOutput, sourceMap: cellContext.sourceMap)
     }
 
     private func cellFont(isHeader: Bool, style: TableAttachmentStyle) -> UIFont {
@@ -119,11 +118,11 @@ final class TableRenderer: NodeRenderer {
         )
     }
 
-    private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString) {
+    private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString, context: RenderContext) {
         while cellOutput.length > 0,
               let scalar = Unicode.Scalar((cellOutput.string as NSString).character(at: cellOutput.length - 1)),
               CharacterSet.whitespacesAndNewlines.contains(scalar) {
-            cellOutput.deleteCharacters(in: NSRange(location: cellOutput.length - 1, length: 1))
+            context.deleteCharacters(of: cellOutput, from: cellOutput.length - 1)
         }
     }
 }

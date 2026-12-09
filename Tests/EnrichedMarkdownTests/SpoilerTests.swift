@@ -57,7 +57,10 @@ final class SpoilerTests: XCTestCase {
     // MARK: - Reveal
 
     func testRevealingRestoresColorAndKeepsMarkerForCopy() throws {
-        let rendered = MarkdownRenderer.render("||hidden|| shown", config: config)
+        let render = MarkdownRenderer.render(
+            "||hidden|| shown", config: config, options: .commonMark, imageRequestHeaders: [:], plugins: []
+        )
+        let rendered = render.text
 
         let revealed = try XCTUnwrap(SpoilerInteraction.revealing(in: rendered, ordinals: [0]))
 
@@ -65,7 +68,9 @@ final class SpoilerTests: XCTestCase {
         XCTAssertNil(try attribute(MarkdownAttribute.spoilerOriginalColors, onWord: "hidden", in: revealed))
         XCTAssertEqual(try color(onWord: "hidden", in: revealed), config.paragraph.foregroundColor)
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: revealed, in: try rangeOfWord("hidden", in: revealed)),
+            MarkdownExtractor.extractMarkdown(
+                from: revealed, sourceMap: render.sourceMap, in: try rangeOfWord("hidden", in: revealed)
+            ),
             "||hidden||"
         )
     }
@@ -436,15 +441,18 @@ final class SpoilerTests: XCTestCase {
     }
 
     func testConcealedLinkStillCopiesAsMarkdownAndHTML() throws {
-        let rendered = MarkdownRenderer.render("See ||[press](https://swmansion.com)|| now.", config: config)
+        let render = MarkdownRenderer.render(
+            "See ||[press](https://swmansion.com)|| now.", config: config, options: .commonMark, imageRequestHeaders: [:], plugins: []
+        )
+        let rendered = render.text
         let range = try rangeOfWord("press", in: rendered)
 
         XCTAssertEqual(
-            MarkdownExtractor.extractMarkdown(from: rendered, in: range),
+            MarkdownExtractor.extractMarkdown(from: rendered, sourceMap: render.sourceMap, in: range),
             "||[press](https://swmansion.com)||"
         )
         XCTAssertTrue(
-            MarkdownHTMLGenerator.generateHTML(from: rendered, in: range, config: config)
+            MarkdownHTMLGenerator.generateHTML(from: rendered, sourceMap: render.sourceMap, in: range, config: config)
                 .contains("href=\"https://swmansion.com\"")
         )
     }

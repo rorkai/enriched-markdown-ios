@@ -30,6 +30,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
 
     /// The markdown behind `renderedText`, if the caller passed it.
     private var renderedMarkdown: String?
+    /// Where each run of `renderedText` came from in `renderedMarkdown`.
+    private var renderedSourceMap = SourceMap()
 
     private struct CachedFit {
         let width: CGFloat
@@ -285,7 +287,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         let plain = Self.plainText(of: attributedText, in: clamped)
         var html = ""
         traitCollection.performAsCurrent {
-            html = MarkdownHTMLGenerator.generateHTML(from: attributedText, in: clamped, config: styleConfig)
+            html = MarkdownHTMLGenerator.generateHTML(from: attributedText, sourceMap: renderedSourceMap, in: clamped, config: styleConfig)
         }
         pasteboard.items = [[
             "public.utf8-plain-text": plain,
@@ -309,8 +311,9 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         return plain
     }
 
-    /// Pass the `markdown` that `attributedText` came from so that appended text can fade in.
-    func setMarkdownAttributedText(_ attributedText: NSAttributedString, markdown: String? = nil) {
+    /// Pass the `markdown` that `attributedText` came from, and the source map of its render, so
+    /// that appended text can fade in.
+    func setMarkdownAttributedText(_ attributedText: NSAttributedString, markdown: String? = nil, sourceMap: SourceMap = SourceMap()) {
         // Identity first, and not as an optimization: the round trip through
         // `attributedText` does not compare equal to what was set, so the
         // guard below lets every update through and re-assigns the whole
@@ -322,6 +325,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
                 appendedTextFade.sameTextDidRender(markdown: renderedMarkdown, to: markdown)
             }
             renderedMarkdown = markdown
+            renderedSourceMap = sourceMap
             return
         }
         carryScrollOffsets(from: renderedText, to: attributedText)
@@ -329,6 +333,7 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
         let previousMarkdown = renderedMarkdown
         renderedText = attributedText
         renderedMarkdown = markdown
+        renderedSourceMap = sourceMap
         cachedFit = nil
         trailingSpacing = TrailingSpacing.read(from: attributedText)
         self.attributedText = attributedText
@@ -337,7 +342,8 @@ final class MarkdownTextView: UITextView, SelectionHandleTouchReporting, Markdow
                 from: previousText,
                 markdown: previousMarkdown,
                 to: attributedText,
-                markdown: markdown
+                markdown: markdown,
+                sourceMap: sourceMap
             )
         }
         adoptImageAttachments(in: attributedText)

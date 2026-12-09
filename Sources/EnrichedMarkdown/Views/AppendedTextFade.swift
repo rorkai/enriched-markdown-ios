@@ -45,7 +45,8 @@ final class AppendedTextFade {
         from previous: NSAttributedString,
         markdown previousMarkdown: String?,
         to next: NSAttributedString,
-        markdown nextMarkdown: String?
+        markdown nextMarkdown: String?,
+        sourceMap: SourceMap
     ) {
         dropFinishedFades()
         guard previous.length > 0, let previousMarkdown, let nextMarkdown,
@@ -58,7 +59,8 @@ final class AppendedTextFade {
         var starts = Self.starts(
             of: fades.map { ($0.start, $0.sourceStart) } + [(previous.length, sourceStart)],
             from: previous,
-            to: next
+            to: next,
+            sourceMap: sourceMap
         )
         let added = starts.removeLast()
         var end = added
@@ -163,7 +165,7 @@ final class AppendedTextFade {
     }
 
     /// Where each fade starts in `next`, given where it started in `previous` and the markdown
-    /// length it began after.
+    /// length it began after. `sourceMap` is the source map of `next`.
     ///
     /// A fade that starts before the first character where `previous` and `next` differ keeps its
     /// start. Past that, a character is new to a fade if the first markdown byte that produced it
@@ -175,15 +177,17 @@ final class AppendedTextFade {
     static func starts(
         of fades: [(start: Int, sourceStart: Int)],
         from previous: NSAttributedString,
-        to next: NSAttributedString
+        to next: NSAttributedString,
+        sourceMap: SourceMap
     ) -> [Int] {
         let text = next.string as NSString
         let unchanged = commonPrefixLength(previous.string as NSString, text)
         return fades.map { fade in
             guard fade.start >= unchanged else { return characterBoundary(atOrAfter: fade.start, in: text) }
-            let end = next.end(ofTextBefore: fade.sourceStart)
+            let end = sourceMap.end(ofTextBefore: fade.sourceStart, in: text)
             let start = end < unchanged
-                ? next.firstCharacterWithSourcePosition(in: NSRange(location: end, length: unchanged - end)) ?? unchanged
+                ? sourceMap.firstCharacterWithSourcePosition(in: NSRange(location: end, length: unchanged - end))
+                    ?? unchanged
                 : end
             return characterBoundary(atOrAfter: start, in: text)
         }

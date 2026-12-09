@@ -23,11 +23,11 @@ final class CodeBlockRenderer: NodeRenderer {
         case .wrapping:
             renderWrapping(node: node, into: output, context: context)
         case .scrollable:
-            renderScrollable(node: node, into: output)
+            renderScrollable(node: node, into: output, context: context)
         }
     }
 
-    private func renderScrollable(node: MarkdownASTNode, into output: NSMutableAttributedString) {
+    private func renderScrollable(node: MarkdownASTNode, into output: NSMutableAttributedString, context: RenderContext) {
         let style = CodeBlockAttachmentStyle(config: config)
         var code = node.flattenedText()
         while code.hasSuffix("\n") {
@@ -56,12 +56,11 @@ final class CodeBlockRenderer: NodeRenderer {
             _ = ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: output.length,
-                marginTop: style.marginTop
+                marginTop: style.marginTop,
+                context: context
             )
         }
-        var attributes: [NSAttributedString.Key: Any] = [.attachment: attachment]
-        SourceOffsetAnnotator.tagSourceRange(in: &attributes, of: node)
-        output.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+        context.append("\u{FFFC}", attributes: [.attachment: attachment], of: node, to: output)
         output.append(NSAttributedString(string: "\n"))
         ParagraphStyleHelpers.applyBlockSpacingAfter(to: output, marginBottom: style.marginBottom)
     }
@@ -83,7 +82,8 @@ final class CodeBlockRenderer: NodeRenderer {
         blockStart += ParagraphStyleHelpers.applyBlockSpacingBefore(
             to: output,
             at: blockStart,
-            marginTop: marginTop
+            marginTop: marginTop,
+            context: context
         )
 
         if padding > 0 {

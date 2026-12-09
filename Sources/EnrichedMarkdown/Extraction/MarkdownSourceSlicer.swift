@@ -1,8 +1,8 @@
 import UIKit
 
 /// Maps a rendered-text selection back to a verbatim slice of the original
-/// markdown source, using the `MarkdownAttribute.sourceRange` byte offsets
-/// the renderer copies onto text runs.
+/// markdown source, using the byte ranges that the render's `SourceMap`
+/// records for each node's text.
 ///
 /// The slice is the byte union of the selected runs' source ranges, expanded
 /// outward over adjacent syntax the selection visually includes: inline
@@ -18,11 +18,12 @@ enum MarkdownSourceSlicer {
     static func slice(
         for selection: NSRange,
         in attributedText: NSAttributedString,
+        sourceMap: SourceMap,
         source: String,
         options: MarkdownParsingOptions
     ) -> String? {
         let bytes = Array(source.utf8)
-        guard let runs = mappedRuns(in: selection, of: attributedText, sourceByteCount: bytes.count),
+        guard let runs = mappedRuns(in: selection, of: attributedText, sourceMap: sourceMap, sourceByteCount: bytes.count),
               let firstRun = runs.first,
               let lastRun = runs.last else {
             return nil
@@ -76,25 +77,25 @@ private extension MarkdownSourceSlicer {
     static func mappedRuns(
         in selection: NSRange,
         of attributedText: NSAttributedString,
+        sourceMap: SourceMap,
         sourceByteCount: Int
     ) -> [MappedRun]? {
         let string = attributedText.string as NSString
-        let fullRange = NSRange(location: 0, length: attributedText.length)
         var runs: [MappedRun] = []
         var failed = false
 
-        attributedText.enumerateAttributes(in: selection, options: []) { attrs, runRange, stop in
+        sourceMap.enumerateRuns(of: attributedText, in: selection) { attrs, runRange, source in
+            guard !failed else { return }
             if attrs[.attachment] != nil {
                 // Attachments map all-or-nothing: their placeholder is a
                 // single character, so the node range is never narrowed.
-                guard let value = attrs[MarkdownAttribute.sourceRange] as? NSValue,
-                      value.rangeValue.length > 0,
-                      NSMaxRange(value.rangeValue) <= sourceByteCount else {
+                guard let sourceRange = source?.sourceRange,
+                      sourceRange.length > 0,
+                      NSMaxRange(sourceRange) <= sourceByteCount else {
                     failed = true
-                    stop.pointee = true
                     return
                 }
-                let nodeRange = value.rangeValue.location..<NSMaxRange(value.rangeValue)
+                let nodeRange = sourceRange.location..<NSMaxRange(sourceRange)
                 runs.append(MappedRun(
                     byteRange: nodeRange,
                     nodeByteRange: nodeRange,
@@ -107,20 +108,12 @@ private extension MarkdownSourceSlicer {
             if isInvisible(text) {
                 return
             }
-            guard let value = attrs[MarkdownAttribute.sourceRange] as? NSValue else {
+            guard let source, let sourceRange = source.sourceRange else {
                 failed = true
-                stop.pointee = true
                 return
             }
 
-            let sourceRange = value.rangeValue
-            var nodeRange = NSRange()
-            _ = attributedText.attribute(
-                MarkdownAttribute.sourceRange,
-                at: runRange.location,
-                longestEffectiveRange: &nodeRange,
-                in: fullRange
-            )
+            let nodeRange = source.range
             let prefix = NSRange(
                 location: nodeRange.location,
                 length: runRange.location - nodeRange.location
@@ -133,7 +126,6 @@ private extension MarkdownSourceSlicer {
             let end = NSMaxRange(sourceRange) - string.substring(with: suffix).utf8.count
             guard start < end, end <= sourceByteCount else {
                 failed = true
-                stop.pointee = true
                 return
             }
             runs.append(MappedRun(

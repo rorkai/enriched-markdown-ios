@@ -17,6 +17,16 @@ final class MarkdownSourceSlicerTests: XCTestCase {
         config = MarkdownStyleConfiguration.baseline()
     }
 
+    private func render(
+        _ source: String,
+        options: MarkdownParsingOptions = .commonMark,
+        codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
+    ) -> RenderedMarkdown {
+        MarkdownRenderer.render(
+            source, config: config, options: options, imageRequestHeaders: [:], plugins: [], codeBlockLayout: codeBlockLayout
+        )
+    }
+
     /// Copy-as-Markdown result for the rendered selection matching
     /// `substring`, with the source available for slicing.
     private func copyMarkdown(
@@ -26,15 +36,15 @@ final class MarkdownSourceSlicerTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> String? {
-        let rendered = MarkdownRenderer.render(source, config: config, options: options)
-        let range = (rendered.string as NSString).range(of: substring)
+        let rendered = render(source, options: options)
+        let range = (rendered.text.string as NSString).range(of: substring)
         XCTAssertNotEqual(
             range.location, NSNotFound,
-            "substring '\(substring)' not found in rendered output '\(rendered.string)'",
+            "substring '\(substring)' not found in rendered output '\(rendered.text.string)'",
             file: file, line: line
         )
         guard range.location != NSNotFound else { return nil }
-        return MarkdownExtractor.markdown(for: range, in: rendered, sourceMarkdown: source, options: options)
+        return MarkdownExtractor.markdown(for: range, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source, options: options)
     }
 
     // MARK: - Verbatim slices
@@ -240,8 +250,8 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
     func testEscapedPrefixKeepsLaterSlicesAnchored() {
         let source = "x\\*b\n\nb\n\nZZZ"
-        let rendered = MarkdownRenderer.render(source, config: config)
-        let nsString = rendered.string as NSString
+        let rendered = render(source)
+        let nsString = rendered.text.string as NSString
         let firstParagraphEnd = NSMaxRange(nsString.range(of: "x*b"))
         let secondB = nsString.range(
             of: "b",
@@ -254,7 +264,8 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
         let markdown = MarkdownExtractor.markdown(
             for: NSUnionRange(secondB, tail),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 
@@ -265,8 +276,8 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
     func testTableSelectionSlicesOriginalDelimiters() {
         let source = "before\n\n| A |\n|:----|\n| x |\n\nafter"
-        let rendered = MarkdownRenderer.render(source, config: config)
-        let nsString = rendered.string as NSString
+        let rendered = render(source)
+        let nsString = rendered.text.string as NSString
         let beforeRange = nsString.range(of: "before")
         let tableRange = nsString.range(of: "\u{FFFC}")
         XCTAssertNotEqual(beforeRange.location, NSNotFound)
@@ -274,7 +285,8 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
         let markdown = MarkdownExtractor.markdown(
             for: NSUnionRange(beforeRange, tableRange),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 
@@ -284,10 +296,10 @@ final class MarkdownSourceSlicerTests: XCTestCase {
     func testTheSecondOfTwoAdjacentCodeBlocksCopiesOnlyItsOwnFences() {
         let source = "~~~\nA\n~~~\n~~~\nB\n~~~"
         for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
-            let rendered = MarkdownRenderer.render(source, config: config, options: options, codeBlockLayout: .scrollable)
-            let second = (rendered.string as NSString).range(of: "\u{FFFC}", options: .backwards)
+            let rendered = render(source, options: options, codeBlockLayout: .scrollable)
+            let second = (rendered.text.string as NSString).range(of: "\u{FFFC}", options: .backwards)
             XCTAssertEqual(
-                MarkdownExtractor.markdown(for: second, in: rendered, sourceMarkdown: source, options: options),
+                MarkdownExtractor.markdown(for: second, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source, options: options),
                 "~~~\nB\n~~~"
             )
         }
@@ -296,10 +308,10 @@ final class MarkdownSourceSlicerTests: XCTestCase {
     func testAScrollableCodeBlockWithIndentedCodeCopiesItsFences() {
         let source = "intro\n\n~~~\n  x\n~~~\n\nend"
         for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
-            let rendered = MarkdownRenderer.render(source, config: config, options: options, codeBlockLayout: .scrollable)
-            let code = (rendered.string as NSString).range(of: "\u{FFFC}")
+            let rendered = render(source, options: options, codeBlockLayout: .scrollable)
+            let code = (rendered.text.string as NSString).range(of: "\u{FFFC}")
             XCTAssertEqual(
-                MarkdownExtractor.markdown(for: code, in: rendered, sourceMarkdown: source, options: options),
+                MarkdownExtractor.markdown(for: code, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source, options: options),
                 "~~~\n  x\n~~~"
             )
         }
@@ -315,30 +327,27 @@ final class MarkdownSourceSlicerTests: XCTestCase {
         for document in documents {
             for layout in [MarkdownCodeBlockLayout.wrapping, .scrollable] {
                 let ranges = [MarkdownParsingOptions.commonMark, Self.fadeOptions].map { options in
-                    sourceRanges(in: MarkdownRenderer.render(document, config: config, options: options, codeBlockLayout: layout))
+                    sourceRanges(in: render(document, options: options, codeBlockLayout: layout))
                 }
                 XCTAssertEqual(ranges[0], ranges[1], "\(document.debugDescription), \(layout)")
             }
         }
     }
 
-    private func sourceRanges(in text: NSAttributedString) -> [[Int]] {
-        var ranges: [[Int]] = []
-        text.enumerateAttribute(MarkdownAttribute.sourceRange, in: NSRange(location: 0, length: text.length)) { value, run, _ in
-            guard let bytes = (value as? NSValue)?.rangeValue else { return }
-            ranges.append([run.location, run.length, bytes.location, bytes.length])
+    private func sourceRanges(in rendered: RenderedMarkdown) -> [[Int]] {
+        rendered.sourceMap.runs.compactMap { run in
+            run.sourceRange.map { [run.range.location, run.range.length, $0.location, $0.length] }
         }
-        return ranges
     }
 
     /// The rule has no source range with lone carriage returns, so its copy is rebuilt.
     func testARuleBetweenLoneCarriageReturnsCopiesOnlyTheRule() {
         let source = "intro\r\r***\r\r[r]: /example"
         for options in [MarkdownParsingOptions.commonMark, Self.fadeOptions] {
-            let rendered = MarkdownRenderer.render(source, config: config, options: options)
-            let rule = (rendered.string as NSString).range(of: "\u{FFFC}")
+            let rendered = render(source, options: options)
+            let rule = (rendered.text.string as NSString).range(of: "\u{FFFC}")
             XCTAssertEqual(
-                MarkdownExtractor.markdown(for: rule, in: rendered, sourceMarkdown: source, options: options),
+                MarkdownExtractor.markdown(for: rule, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source, options: options),
                 "---\n"
             )
         }
@@ -346,33 +355,33 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
     func testThematicBreakSelectionSlicesVerbatim() {
         let source = "zero\n\none\n\n---\n\ntwo\n\nmore"
-        let rendered = MarkdownRenderer.render(source, config: config)
-        let nsString = rendered.string as NSString
+        let rendered = render(source)
+        let nsString = rendered.text.string as NSString
         let selection = NSUnionRange(nsString.range(of: "one"), nsString.range(of: "two"))
 
-        let markdown = MarkdownExtractor.markdown(for: selection, in: rendered, sourceMarkdown: source)
+        let markdown = MarkdownExtractor.markdown(for: selection, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source)
 
         XCTAssertEqual(markdown, "one\n\n---\n\ntwo")
     }
 
     func testImageSelectionSlicesVerbatim() {
         let source = "intro ![p](https://a.com/i.png) outro\n\ntail"
-        let rendered = MarkdownRenderer.render(source, config: config)
-        let nsString = rendered.string as NSString
+        let rendered = render(source)
+        let nsString = rendered.text.string as NSString
         let selection = NSUnionRange(nsString.range(of: "intro"), nsString.range(of: "outro"))
 
-        let markdown = MarkdownExtractor.markdown(for: selection, in: rendered, sourceMarkdown: source)
+        let markdown = MarkdownExtractor.markdown(for: selection, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source)
 
         XCTAssertEqual(markdown, "intro ![p](https://a.com/i.png) outro")
     }
 
     func testImageOnlySelectionSlicesFullSyntax() {
         let source = "intro ![p](https://a.com/i.png) outro\n\ntail"
-        let rendered = MarkdownRenderer.render(source, config: config)
-        let selection = (rendered.string as NSString).range(of: "\u{FFFC}")
+        let rendered = render(source)
+        let selection = (rendered.text.string as NSString).range(of: "\u{FFFC}")
         XCTAssertNotEqual(selection.location, NSNotFound)
 
-        let markdown = MarkdownExtractor.markdown(for: selection, in: rendered, sourceMarkdown: source)
+        let markdown = MarkdownExtractor.markdown(for: selection, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source)
 
         XCTAssertEqual(markdown, "![p](https://a.com/i.png)")
     }
@@ -389,8 +398,8 @@ final class MarkdownSourceSlicerTests: XCTestCase {
     /// structural counts in validation must reject the duplicated `---`.
     func testMisAnchoredThematicBreakFallsBackToReconstruction() {
         let source = "T\n---\n\n---\n\nend"
-        let rendered = MarkdownRenderer.render(source, config: config)
-        let nsString = rendered.string as NSString
+        let rendered = render(source)
+        let nsString = rendered.text.string as NSString
         let breakRange = nsString.range(of: "\u{FFFC}")
         let tail = nsString.range(of: "end")
         XCTAssertNotEqual(breakRange.location, NSNotFound)
@@ -398,7 +407,8 @@ final class MarkdownSourceSlicerTests: XCTestCase {
 
         let markdown = MarkdownExtractor.markdown(
             for: NSUnionRange(breakRange, tail),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source
         )
 

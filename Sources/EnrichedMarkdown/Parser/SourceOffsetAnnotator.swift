@@ -31,26 +31,6 @@ package enum SourceOffsetAnnotator {
         return (start, end)
     }
 
-    /// The node's range as the `NSValue`-wrapped byte `NSRange` the renderer
-    /// puts on runs.
-    static func sourceRangeValue(of node: MarkdownASTNode) -> NSValue? {
-        sourceRange(of: node).map {
-            NSValue(range: NSRange(location: $0.start, length: $0.end - $0.start))
-        }
-    }
-
-    /// Adds the node's range to a run's attributes under `MarkdownAttribute.sourceRange`, when
-    /// annotated, and the node's source spans or opener under `MarkdownAttribute.sourcePosition`,
-    /// when the parse recorded them.
-    package static func tagSourceRange(in attributes: inout [NSAttributedString.Key: Any], of node: MarkdownASTNode) {
-        if let value = sourceRangeValue(of: node) {
-            attributes[MarkdownAttribute.sourceRange] = value
-        }
-        if let position = MarkdownSourcePosition.of(node) {
-            attributes[MarkdownAttribute.sourcePosition] = position
-        }
-    }
-
     // MARK: - Internals
 
     private struct Scanner {

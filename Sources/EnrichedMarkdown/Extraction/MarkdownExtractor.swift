@@ -19,6 +19,7 @@ enum MarkdownExtractor {
     static func markdown(
         for range: NSRange,
         in attributedText: NSAttributedString,
+        sourceMap: SourceMap,
         sourceMarkdown: String?,
         options: MarkdownParsingOptions = .commonMark
     ) -> String? {
@@ -29,16 +30,23 @@ enum MarkdownExtractor {
         }
         let text = mergingCodeBlockRuns(in: attributedText, within: clamped)
         if let sourceMarkdown,
-           let slice = MarkdownSourceSlicer.slice(for: clamped, in: text, source: sourceMarkdown, options: options) {
+           let slice = MarkdownSourceSlicer.slice(
+               for: clamped, in: text, sourceMap: sourceMap, source: sourceMarkdown, options: options
+           ) {
             return slice
         }
-        return reconstructMarkdown(from: text, in: clamped)
+        return reconstructMarkdown(from: text, sourceMap: sourceMap, in: clamped)
     }
 
     /// Best-effort markdown reconstruction for a partial selection.
-    static func extractMarkdown(from attributedText: NSAttributedString, in range: NSRange) -> String? {
+    static func extractMarkdown(
+        from attributedText: NSAttributedString,
+        sourceMap: SourceMap,
+        in range: NSRange
+    ) -> String? {
         guard let clamped = clampedRange(range, in: attributedText) else { return nil }
-        return reconstructMarkdown(from: mergingCodeBlockRuns(in: attributedText, within: clamped), in: clamped)
+        let text = mergingCodeBlockRuns(in: attributedText, within: clamped)
+        return reconstructMarkdown(from: text, sourceMap: sourceMap, in: clamped)
     }
 
     private static func mergingCodeBlockRuns(
@@ -67,11 +75,15 @@ enum MarkdownExtractor {
         return colors > 1
     }
 
-    private static func reconstructMarkdown(from attributedText: NSAttributedString, in clamped: NSRange) -> String? {
+    private static func reconstructMarkdown(
+        from attributedText: NSAttributedString,
+        sourceMap: SourceMap,
+        in clamped: NSRange
+    ) -> String? {
         var result = ""
         var state = ExtractionState()
 
-        attributedText.enumerateAttributes(in: clamped, options: []) { attrs, attrRange, _ in
+        sourceMap.enumerateRuns(of: attributedText, in: clamped) { attrs, attrRange, _ in
             let text = (attributedText.string as NSString).substring(with: attrRange)
             guard !text.isEmpty else { return }
             appendRun(
@@ -91,9 +103,9 @@ enum MarkdownExtractor {
     /// Inline markdown for a single-paragraph attributed string (table
     /// cells): reapplies the inline markers the renderers stripped, without
     /// any block handling.
-    static func inlineMarkdown(for text: NSAttributedString) -> String {
+    static func inlineMarkdown(for text: NSAttributedString, sourceMap: SourceMap) -> String {
         var result = ""
-        text.enumerateAttributes(in: NSRange(location: 0, length: text.length), options: []) { attrs, range, _ in
+        sourceMap.enumerateRuns(of: text, in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
             let run = (text.string as NSString).substring(with: range)
                 .replacingOccurrences(of: "\u{2028}", with: " ")
             result += applyInlineFormatting(run, traits: InlineTraits(attrs: attrs))

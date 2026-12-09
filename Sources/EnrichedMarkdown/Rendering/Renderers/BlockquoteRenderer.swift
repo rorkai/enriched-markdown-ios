@@ -33,7 +33,7 @@ final class BlockquoteRenderer: NodeRenderer {
 
         guard output.length > start else { return }
 
-        applyStylingAndSpacing(to: output, start: start, end: output.length, levels: levels)
+        applyStylingAndSpacing(to: output, start: start, end: output.length, levels: levels, context: context)
     }
 
     private static func admonitionType(of node: MarkdownASTNode) -> AdmonitionType? {
@@ -57,7 +57,8 @@ final class BlockquoteRenderer: NodeRenderer {
         to output: NSMutableAttributedString,
         start: Int,
         end: Int,
-        levels: [AdmonitionType?]
+        levels: [AdmonitionType?],
+        context: RenderContext
     ) {
         let depth = levels.count - 1
         var contentStart = start
@@ -65,7 +66,8 @@ final class BlockquoteRenderer: NodeRenderer {
             contentStart += ParagraphStyleHelpers.applyBlockSpacingBefore(
                 to: output,
                 at: start,
-                marginTop: config.blockquote.marginTop ?? 0
+                marginTop: config.blockquote.marginTop ?? 0,
+                context: context
             )
         }
 

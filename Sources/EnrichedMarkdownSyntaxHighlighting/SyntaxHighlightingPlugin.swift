@@ -55,6 +55,6 @@ public extension MarkdownRenderer {
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
             codeBlockLayout: codeBlockLayout
-        )
+        ).text
     }
 }

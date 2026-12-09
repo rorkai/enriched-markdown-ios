@@ -80,6 +80,28 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(color, .systemRed)
     }
 
+    func testATaskTappedWhileARenderIsPendingCopiesTheShownMarkdown() {
+        let store = MarkdownRenderStore()
+        let shown = "\\# heading\n\n- [ ] task"
+        render(store, MarkdownRenderInputs(markdown: shown, config: config))
+        store.coordinator.blockAsyncRender = true
+        store.schedule(MarkdownRenderInputs(markdown: shown + "\n\nmore", config: config))
+
+        store.applyTaskListToggle(index: 0, checked: true, config: config)
+
+        let text = store.attributedText
+        func copy(_ range: NSRange) -> String? {
+            SelectionMenuItems.build(
+                config: MarkdownSelectionMenu(),
+                selectedRange: range,
+                attributedText: text,
+                source: store.source
+            ).first { $0.kind == .copyMarkdown }?.pasteboardString
+        }
+        XCTAssertEqual(copy(NSRange(location: 0, length: text.length)), "\\# heading\n\n- [x] task")
+        XCTAssertEqual(copy((text.string as NSString).range(of: "# heading")), "\\# heading")
+    }
+
     func testFirstFrameRendersInPlaceAndSkipsTheScheduleThatFollows() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "**hello**", config: config)

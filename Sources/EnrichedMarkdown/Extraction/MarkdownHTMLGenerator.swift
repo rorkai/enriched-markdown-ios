@@ -26,6 +26,7 @@ enum MarkdownHTMLGenerator {
 
     static func generateHTML(
         from attributedText: NSAttributedString,
+        sourceMap: SourceMap,
         in range: NSRange,
         config: MarkdownStyleConfiguration
     ) -> String {
@@ -41,6 +42,7 @@ enum MarkdownHTMLGenerator {
         )
         let text = attributedText.attributedSubstring(from: clamped)
         guard text.length > 0 else { return "<html></html>" }
+        let textSourceMap = sourceMap.slice(clamped)
 
         let styles = CachedStyles(config: config)
         var state = State()
@@ -60,7 +62,7 @@ enum MarkdownHTMLGenerator {
         }
 
         for paragraph in collectParagraphs(in: text) {
-            process(paragraph, in: text, into: &html, styles: styles, state: &state)
+            process(paragraph, in: text, sourceMap: textSourceMap, into: &html, styles: styles, state: &state)
         }
 
         closeCodeBlockIfOpen(&html, state: &state, styles: styles)
@@ -154,6 +156,7 @@ enum MarkdownHTMLGenerator {
     private static func process(
         _ paragraph: Paragraph,
         in text: NSAttributedString,
+        sourceMap: SourceMap,
         into html: inout String,
         styles: CachedStyles,
         state: inout State
@@ -173,7 +176,9 @@ enum MarkdownHTMLGenerator {
             contentRange.length -= 1
         }
         let isCodeBlock = paragraph.type == .codeBlock
-        let inline = inlineHTML(in: text, range: contentRange, styles: styles, isCodeBlock: isCodeBlock)
+        let inline = inlineHTML(
+            in: text, sourceMap: sourceMap, range: contentRange, styles: styles, isCodeBlock: isCodeBlock
+        )
 
         switch paragraph.type {
         case .codeBlock:
@@ -400,6 +405,7 @@ enum MarkdownHTMLGenerator {
 
     private static func inlineHTML(
         in text: NSAttributedString,
+        sourceMap: SourceMap,
         range: NSRange,
         styles: CachedStyles,
         isCodeBlock: Bool
@@ -408,7 +414,7 @@ enum MarkdownHTMLGenerator {
         var html = ""
         let string = text.string as NSString
 
-        text.enumerateAttributes(in: range, options: []) { attrs, runRange, _ in
+        sourceMap.enumerateRuns(of: text, in: range) { attrs, runRange, _ in
             let content = string.substring(with: runRange)
 
             if let attachment = attrs[.attachment] as? MarkdownImageAttachment {

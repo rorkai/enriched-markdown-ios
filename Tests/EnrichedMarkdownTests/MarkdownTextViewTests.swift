@@ -22,6 +22,31 @@ final class MarkdownTextViewTests: XCTestCase {
         XCTAssertTrue(textView.canBecomeFirstResponder)
     }
 
+    func testCopiedHTMLFollowsTheSourceOfAnEqualText() {
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        let textView = MarkdownTextView()
+        textView.pasteboard = pasteboard
+        let config = MarkdownStyleConfiguration.baseline()
+        let render = { (markdown: String) in
+            MarkdownRenderer.render(markdown, config: config, options: .commonMark, imageRequestHeaders: [:], plugins: [])
+        }
+        func show(_ rendered: RenderedMarkdown, _ markdown: String) -> Int {
+            textView.setMarkdownAttributedText(rendered.text, markdown: markdown, sourceMap: rendered.sourceMap)
+            textView.selectedRange = NSRange(location: 0, length: textView.attributedText.length)
+            textView.copy(nil)
+            let html = pasteboard.items.first?["public.html"]
+            let string = html as? String ?? (html as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            return string.components(separatedBy: "<a ").count - 1
+        }
+        let twoLinks = render("[A](u)[B](u)")
+        let oneLink = render("[AB](u)")
+        XCTAssertTrue(twoLinks.text.isEqual(to: oneLink.text))
+
+        XCTAssertEqual(show(twoLinks, "[A](u)[B](u)"), 2)
+        XCTAssertEqual(show(oneLink, "[AB](u)"), 1)
+    }
+
     func testDisablingSelectionBlocksFirstResponder() {
         let textView = MarkdownTextView()
 

@@ -32,6 +32,18 @@ final class TableAttachmentTests: XCTestCase {
         XCTAssertTrue(rendered.string.contains("after"))
     }
 
+    func testAdjacentLinksToOneURLInACellCopyAsTwoLinks() throws {
+        let store = MarkdownRenderStore()
+        store.renderFirstFrameIfNeeded(MarkdownRenderInputs(markdown: "| [A](u)[B](u) |\n|---|", config: config))
+        let rendered = store.attributedText
+        var attachment: TableAttachment?
+        rendered.enumerateAttribute(.attachment, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+            if let table = value as? TableAttachment { attachment = table }
+        }
+
+        XCTAssertEqual(try XCTUnwrap(attachment).model.rows[0][0].markdownText, "[A](u)[B](u)")
+    }
+
     func testColumnWidthsAreClampedAndHeightsAccumulate() {
         let longText = String(repeating: "wide content ", count: 30)
         let rendered = MarkdownRenderer.render(

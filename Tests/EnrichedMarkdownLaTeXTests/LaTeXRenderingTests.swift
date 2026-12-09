@@ -24,7 +24,7 @@ final class LaTeXRenderingTests: XCTestCase {
             template: LaTeXRenderPlugin.defaultAccessibilityLabel
         ),
         typeset: @escaping MathRenderer.Typeset
-    ) -> NSAttributedString {
+    ) -> RenderedMarkdown {
         MarkdownRenderer.render(
             markdown,
             config: config,
@@ -43,10 +43,12 @@ final class LaTeXRenderingTests: XCTestCase {
         line: UInt = #line
     ) -> String? {
         let rendered = renderWithStub(source) { _, _, _, _ in self.stubResult() }
-        let range = (rendered.string as NSString).range(of: substring)
+        let range = (rendered.text.string as NSString).range(of: substring)
         XCTAssertNotEqual(range.location, NSNotFound, "'\(substring)' not rendered", file: file, line: line)
         guard range.location != NSNotFound else { return nil }
-        return MarkdownExtractor.markdown(for: range, in: rendered, sourceMarkdown: source, options: effectiveParsingOptions)
+        return MarkdownExtractor.markdown(
+            for: range, in: rendered.text, sourceMap: rendered.sourceMap, sourceMarkdown: source, options: effectiveParsingOptions
+        )
     }
 
     // MARK: - Real engine
@@ -117,8 +119,8 @@ final class LaTeXRenderingTests: XCTestCase {
     func testStubbedTypesetNeverSharesARaster() {
         let first = renderWithStub("$x^2$") { _, _, _, _ in self.stubResult() }
         let second = renderWithStub("$x^2$") { _, _, _, _ in self.stubResult() }
-        guard let firstImage = mathAttachments(in: first).first?.formulaImage,
-              let secondImage = mathAttachments(in: second).first?.formulaImage else {
+        guard let firstImage = mathAttachments(in: first.text).first?.formulaImage,
+              let secondImage = mathAttachments(in: second.text).first?.formulaImage else {
             return XCTFail("expected rasterized formulas")
         }
         XCTAssertFalse(firstImage === secondImage)
@@ -137,7 +139,7 @@ final class LaTeXRenderingTests: XCTestCase {
         let label = LaTeXRenderPlugin.label(template: "Formel: {speech} ({latex})")
         let rendered = renderWithStub("$x^2$", accessibilityLabel: label) { _, _, _, _ in self.stubResult() }
 
-        XCTAssertEqual(MarkdownAccessibilityElementBuilder.specs(for: rendered).first?.label, "Formel: x squared (x^2)")
+        XCTAssertEqual(MarkdownAccessibilityElementBuilder.specs(for: rendered.text).first?.label, "Formel: x squared (x^2)")
     }
 
     func testAccessibilityLabelClosureReceivesTheSource() {
@@ -147,7 +149,7 @@ final class LaTeXRenderingTests: XCTestCase {
             typeset: { _, _, _, _ in self.stubResult() }
         )
 
-        XCTAssertEqual(MarkdownAccessibilityElementBuilder.specs(for: rendered).first?.label, "custom x^2")
+        XCTAssertEqual(MarkdownAccessibilityElementBuilder.specs(for: rendered.text).first?.label, "custom x^2")
     }
 
     // MARK: - Renderer behavior (stubbed typesetting)
@@ -159,7 +161,7 @@ final class LaTeXRenderingTests: XCTestCase {
             return self.stubResult()
         }
 
-        let attachments = mathAttachments(in: rendered)
+        let attachments = mathAttachments(in: rendered.text)
         XCTAssertEqual(attachments.count, 1)
         guard let math = attachments.first else { return }
 
@@ -184,7 +186,7 @@ final class LaTeXRenderingTests: XCTestCase {
     func testRootLevelDisplayMathIsBlock() {
         let rendered = renderWithStub("before\n\n$$E=mc^2$$\n\nafter") { _, _, _, _ in self.stubResult() }
 
-        let attachments = mathAttachments(in: rendered)
+        let attachments = mathAttachments(in: rendered.text)
         XCTAssertEqual(attachments.count, 1)
         XCTAssertEqual(attachments.first?.isDisplay, true)
         XCTAssertEqual(attachments.first?.isBlock, true)
@@ -194,18 +196,18 @@ final class LaTeXRenderingTests: XCTestCase {
     func testDisplayMathInsideParagraphStaysInline() {
         let rendered = renderWithStub("before $$x$$ after") { _, _, _, _ in self.stubResult() }
 
-        let attachments = mathAttachments(in: rendered)
+        let attachments = mathAttachments(in: rendered.text)
         XCTAssertEqual(attachments.count, 1)
         XCTAssertEqual(attachments.first?.isDisplay, true)
         XCTAssertEqual(attachments.first?.isBlock, false)
-        XCTAssertTrue(rendered.string.contains("before \u{FFFC} after"))
+        XCTAssertTrue(rendered.text.string.contains("before \u{FFFC} after"))
     }
 
     func testTypesetFailureFallsBackToDelimitedSource() {
         let rendered = renderWithStub("$x^2$") { _, _, _, _ in nil }
 
-        XCTAssertTrue(mathAttachments(in: rendered).isEmpty)
-        XCTAssertTrue(rendered.string.contains("$x^2$"))
+        XCTAssertTrue(mathAttachments(in: rendered.text).isEmpty)
+        XCTAssertTrue(rendered.text.string.contains("$x^2$"))
     }
 
     // The core flattens breaks inside math spans to spaces, which TeX treats
@@ -234,10 +236,11 @@ final class LaTeXRenderingTests: XCTestCase {
         let source = "before\n\n$$\na + b\nc + d\n$$\n\nafter"
         let rendered = renderWithStub(source) { _, _, _, _ in self.stubResult() }
 
-        let afterLocation = (rendered.string as NSString).range(of: "after").location
+        let afterLocation = (rendered.text.string as NSString).range(of: "after").location
         let copied = MarkdownExtractor.markdown(
             for: NSRange(location: 0, length: afterLocation),
-            in: rendered,
+            in: rendered.text,
+            sourceMap: rendered.sourceMap,
             sourceMarkdown: source,
             options: effectiveParsingOptions
         )
@@ -252,8 +255,9 @@ final class LaTeXRenderingTests: XCTestCase {
         let inline = renderWithStub("before $x^2$ after") { _, _, _, _ in self.stubResult() }
         XCTAssertEqual(
             MarkdownExtractor.extractMarkdown(
-                from: inline,
-                in: NSRange(location: 0, length: inline.length)
+                from: inline.text,
+                sourceMap: inline.sourceMap,
+                in: NSRange(location: 0, length: inline.text.length)
             )?.trimmingCharacters(in: .whitespacesAndNewlines),
             "before $x^2$ after"
         )
@@ -261,8 +265,9 @@ final class LaTeXRenderingTests: XCTestCase {
         let block = renderWithStub("before\n\n$$E=mc^2$$\n\nafter") { _, _, _, _ in self.stubResult() }
         XCTAssertEqual(
             MarkdownExtractor.extractMarkdown(
-                from: block,
-                in: NSRange(location: 0, length: block.length)
+                from: block.text,
+                sourceMap: block.sourceMap,
+                in: NSRange(location: 0, length: block.text.length)
             )?.trimmingCharacters(in: .whitespacesAndNewlines),
             "before\n\n$$E=mc^2$$\n\nafter"
         )

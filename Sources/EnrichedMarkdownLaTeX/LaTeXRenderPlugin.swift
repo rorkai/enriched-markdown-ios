@@ -136,6 +136,6 @@ public extension MarkdownRenderer {
             plugins: [LaTeXRenderPlugin(accessibilityLabel: accessibilityLabel)],
             writingDirection: writingDirection,
             layoutDirection: layoutDirection
-        )
+        ).text
     }
 }

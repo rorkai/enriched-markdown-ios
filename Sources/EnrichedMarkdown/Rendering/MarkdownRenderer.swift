@@ -1,5 +1,11 @@
 import UIKit
 
+/// A render's text, and where in the markdown each run of it came from.
+package struct RenderedMarkdown {
+    package let text: NSAttributedString
+    package let sourceMap: SourceMap
+}
+
 public enum MarkdownRenderer {
     /// `layoutDirection` is what `.firstStrong` paragraphs without a strong
     /// character follow; pass the hosting view's resolved direction.
@@ -23,7 +29,7 @@ public enum MarkdownRenderer {
             writingDirection: writingDirection,
             layoutDirection: layoutDirection,
             codeBlockLayout: codeBlockLayout
-        )
+        ).text
     }
 
     package static func render(
@@ -35,7 +41,7 @@ public enum MarkdownRenderer {
         writingDirection: MarkdownWritingDirection = .firstStrong,
         layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
         codeBlockLayout: MarkdownCodeBlockLayout = .wrapping
-    ) -> NSAttributedString {
+    ) -> RenderedMarkdown {
         let ast = Parser.shared.parseMarkdown(markdown, options: effectiveParsingOptions(options, plugins: plugins))
         let annotated = SourceOffsetAnnotator.annotate(ast, source: markdown)
         let renderer = AttributedRenderer(

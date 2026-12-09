@@ -9,7 +9,8 @@ enum ParagraphStyleHelpers {
     static func applyParagraphSpacingBefore(
         to output: NSMutableAttributedString,
         range: NSRange,
-        marginTop: CGFloat
+        marginTop: CGFloat,
+        context: RenderContext
     ) -> Int {
         guard range.location > 0, marginTop > 0 else { return 0 }
 
@@ -18,7 +19,7 @@ enum ParagraphStyleHelpers {
 
         let spacer = NSMutableAttributedString(attributedString: newline)
         spacer.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: 1))
-        output.insert(spacer, at: range.location)
+        context.insert(spacer, into: output, at: range.location)
         return 1
     }
 
@@ -26,7 +27,8 @@ enum ParagraphStyleHelpers {
     static func applyBlockSpacingBefore(
         to output: NSMutableAttributedString,
         at insertionPoint: Int,
-        marginTop: CGFloat
+        marginTop: CGFloat,
+        context: RenderContext
     ) -> Int {
         guard marginTop > 0 else { return 0 }
 
@@ -35,7 +37,7 @@ enum ParagraphStyleHelpers {
 
         let spacer = NSMutableAttributedString(attributedString: newline)
         spacer.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: 1))
-        output.insert(spacer, at: insertionPoint)
+        context.insert(spacer, into: output, at: insertionPoint)
         return 1
     }
 

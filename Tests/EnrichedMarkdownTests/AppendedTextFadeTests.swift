@@ -37,6 +37,22 @@ final class AppendedTextFadeTests: XCTestCase {
 
     // MARK: - What a render adds
 
+    private static func render(
+        _ markdown: String,
+        options: MarkdownParsingOptions = AppendedTextFadeTests.options,
+        config: MarkdownStyleConfiguration = AppendedTextFadeTests.config,
+        writingDirection: MarkdownWritingDirection = .firstStrong
+    ) -> RenderedMarkdown {
+        MarkdownRenderer.render(
+            markdown,
+            config: config,
+            options: options,
+            imageRequestHeaders: [:],
+            plugins: [],
+            writingDirection: writingDirection
+        )
+    }
+
     /// Where each fade that began in `previous` starts once `next` renders, followed by where the
     /// text that `next` adds starts.
     private func starts(
@@ -45,11 +61,13 @@ final class AppendedTextFadeTests: XCTestCase {
         fades: [(start: Int, sourceStart: Int)] = [],
         options: MarkdownParsingOptions = AppendedTextFadeTests.options
     ) -> [Int] {
-        let previousText = MarkdownRenderer.render(previous, config: Self.config, options: options)
+        let previousText = Self.render(previous, options: options).text
+        let nextRender = Self.render(next, options: options)
         return AppendedTextFade.starts(
             of: fades + [(previousText.length, previous.utf8.count)],
             from: previousText,
-            to: MarkdownRenderer.render(next, config: Self.config, options: options)
+            to: nextRender.text,
+            sourceMap: nextRender.sourceMap
         )
     }
 
@@ -215,8 +233,8 @@ final class AppendedTextFadeTests: XCTestCase {
     func testFindingWhereFadesStartInALongRestyledRunIsQuick() {
         for unit in ["word", "xéxxx"] {
             let words = Array(repeating: unit, count: 400_000).joined(separator: " ")
-            let previous = MarkdownRenderer.render("*" + words, config: Self.config, options: Self.options)
-            let next = MarkdownRenderer.render("*" + words + "* more", config: Self.config, options: Self.options)
+            let previous = Self.render("*" + words).text
+            let next = Self.render("*" + words + "* more")
             let fades = (1...4).map { index in
                 (start: index * 80_000 * (unit.utf16.count + 1), sourceStart: index * 80_000 * (unit.utf8.count + 1) + 1)
             }
@@ -225,24 +243,14 @@ final class AppendedTextFadeTests: XCTestCase {
             let starts = AppendedTextFade.starts(
                 of: fades + [(previous.length, words.utf8.count + 1)],
                 from: previous,
-                to: next
+                to: next.text,
+                sourceMap: next.sourceMap
             )
             let elapsed = threadTime() - started
 
             XCTAssertEqual(starts, fades.map(\.start) + [words.utf16.count], unit)
             XCTAssertLessThan(elapsed, 0.005, "finding where 5 fades start in a run of \(unit) took \(elapsed) s")
         }
-    }
-
-    func testFindingWhereAFadeStartsReadsEachRunOnce() {
-        let markdown = "before\n\n" + String(repeating: "*a* b **c** d ", count: 1_000)
-        let rendered = MarkdownRenderer.render(markdown, config: Self.config, options: Self.options)
-        var runs = 0
-        rendered.enumerateAttributes(in: NSRange(location: 0, length: rendered.length)) { _, _, _ in runs += 1 }
-        let counted = AttributeReadCounter(rendered)
-
-        XCTAssertEqual(counted.end(ofTextBefore: "before\n\n".utf8.count), "before".utf16.count)
-        XCTAssertLessThan(counted.reads, 2 * runs, "\(counted.reads) reads of \(runs) runs")
     }
 
     private func threadTime() -> TimeInterval {
@@ -303,7 +311,11 @@ final class AppendedTextFadeTests: XCTestCase {
             recolored.addAttribute(.foregroundColor, value: color, range: NSRange(location: location, length: word.count))
             location += word.count + 1
         }
-        textView.setMarkdownAttributedText(recolored, markdown: "Prefix " + words + "\n")
+        textView.setMarkdownAttributedText(
+            recolored,
+            markdown: "Prefix " + words + "\n",
+            sourceMap: Self.render("Prefix " + words).sourceMap
+        )
         resize(textView, width: textView.frame.width)
         let recoloredMiddle = drawnAlpha(of: textView)
         advance(by: AppendedTextFade.duration / 4, in: textView)
@@ -635,14 +647,15 @@ final class AppendedTextFadeTests: XCTestCase {
     }
 
     func testAnAdditionToLatinTextInARightToLeftParagraphHidesOnlyItself() {
-        let render = { MarkdownRenderer.render($0, config: Self.config, options: Self.options, writingDirection: .rightToLeft) }
-        let hiddenText = NSMutableAttributedString(attributedString: render("Build it."))
+        let render = { Self.render($0, writingDirection: .rightToLeft) }
+        let hiddenText = NSMutableAttributedString(attributedString: render("Build it.").text)
         hiddenText.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: 8, length: 1))
         let hidden = drawnPixels(of: installedTextView(showing: hiddenText, markdown: "Build it."))
-        let full = drawnPixels(of: installedTextView(showing: render("Build it."), markdown: "Build it."))
-        let textView = installedTextView(showing: render("Build it"), markdown: "Build it", fades: true)
+        let full = drawnPixels(of: installedTextView(showing: render("Build it.").text, markdown: "Build it."))
+        let textView = installedTextView(showing: render("Build it").text, markdown: "Build it", fades: true)
 
-        textView.setMarkdownAttributedText(render("Build it."), markdown: "Build it.")
+        let next = render("Build it.")
+        textView.setMarkdownAttributedText(next.text, markdown: "Build it.", sourceMap: next.sourceMap)
         resize(textView, width: textView.frame.width)
 
         XCTAssertLessThan(distance(drawnPixels(of: textView), hidden), distance(full, hidden) * 0.1)
@@ -780,15 +793,8 @@ final class AppendedTextFadeTests: XCTestCase {
 
     func testTheViewParsesSourceSpansOnlyWhileItFades() throws {
         func hasSpans(_ textView: MarkdownTextView) -> Bool {
-            var found = false
-            let text = textView.attributedText ?? NSAttributedString()
-            text.enumerateAttribute(MarkdownAttribute.sourcePosition, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-                if value != nil {
-                    found = true
-                    stop.pointee = true
-                }
-            }
-            return found
+            let source = (textView.delegate as? MarkdownTextViewRepresentable.Coordinator)?.source
+            return source?.sourceMap.runs.contains { $0.position != nil } ?? false
         }
         let (host, textView) = try hostedTextView(showing: "Prefix", fades: false)
         XCTAssertFalse(hasSpans(textView))
@@ -904,8 +910,8 @@ final class AppendedTextFadeTests: XCTestCase {
         in textView: MarkdownTextView,
         config: MarkdownStyleConfiguration = AppendedTextFadeTests.config
     ) {
-        let options = textView.fadesInAppendedText ? Self.options : .commonMark
-        textView.setMarkdownAttributedText(MarkdownRenderer.render(markdown, config: config, options: options), markdown: markdown)
+        let rendered = Self.render(markdown, options: textView.fadesInAppendedText ? Self.options : .commonMark, config: config)
+        textView.setMarkdownAttributedText(rendered.text, markdown: markdown, sourceMap: rendered.sourceMap)
         resize(textView, width: textView.frame.width)
     }
 
@@ -1007,29 +1013,5 @@ final class AppendedTextFadeTests: XCTestCase {
     private func drawnAlpha(of textView: MarkdownTextView, in views: (UIView) -> Bool = { _ in true }) -> Double {
         let bytes = drawnPixels(of: textView, in: views)
         return stride(from: 3, to: bytes.count, by: 4).reduce(0.0) { $0 + Double(bytes[$1]) }
-    }
-}
-
-/// Counts how often a reader asks for the attributes of `text`.
-private final class AttributeReadCounter: NSAttributedString {
-    private let text: NSAttributedString
-    private(set) var reads = 0
-
-    init(_ text: NSAttributedString) {
-        self.text = text
-        super.init()
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override var string: String {
-        text.string
-    }
-
-    override func attributes(at location: Int, effectiveRange range: NSRangePointer?) -> [NSAttributedString.Key: Any] {
-        reads += 1
-        return text.attributes(at: location, effectiveRange: range)
     }
 }

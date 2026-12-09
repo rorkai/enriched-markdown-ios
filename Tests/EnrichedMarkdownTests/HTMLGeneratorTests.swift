@@ -11,10 +11,13 @@ final class HTMLGeneratorTests: XCTestCase {
     }
 
     private func html(for markdown: String, options: MarkdownParsingOptions = .commonMark) -> String {
-        let rendered = MarkdownRenderer.render(markdown, config: config, options: options)
+        let rendered = MarkdownRenderer.render(
+            markdown, config: config, options: options, imageRequestHeaders: [:], plugins: []
+        )
         return MarkdownHTMLGenerator.generateHTML(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length),
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length),
             config: config
         )
     }
@@ -23,6 +26,7 @@ final class HTMLGeneratorTests: XCTestCase {
         XCTAssertEqual(
             MarkdownHTMLGenerator.generateHTML(
                 from: NSAttributedString(),
+                sourceMap: SourceMap(),
                 in: NSRange(location: 0, length: 0),
                 config: config
             ),
@@ -294,10 +298,13 @@ final class HTMLGeneratorTests: XCTestCase {
     }
 
     func testUnresolvedDirectionMarksDocumentAuto() {
-        let rendered = MarkdownRenderer.render("مرحبا", config: config, writingDirection: .natural)
+        let rendered = MarkdownRenderer.render(
+            "مرحبا", config: config, options: .commonMark, imageRequestHeaders: [:], plugins: [], writingDirection: .natural
+        )
         let result = MarkdownHTMLGenerator.generateHTML(
-            from: rendered,
-            in: NSRange(location: 0, length: rendered.length),
+            from: rendered.text,
+            sourceMap: rendered.sourceMap,
+            in: NSRange(location: 0, length: rendered.text.length),
             config: config
         )
 
@@ -307,10 +314,12 @@ final class HTMLGeneratorTests: XCTestCase {
     }
 
     func testPartialRangeGeneratesOnlySelection() {
-        let rendered = MarkdownRenderer.render("Hello world", config: config)
-        let range = (rendered.string as NSString).range(of: "world")
+        let rendered = MarkdownRenderer.render(
+            "Hello world", config: config, options: .commonMark, imageRequestHeaders: [:], plugins: []
+        )
+        let range = (rendered.text.string as NSString).range(of: "world")
 
-        let result = MarkdownHTMLGenerator.generateHTML(from: rendered, in: range, config: config)
+        let result = MarkdownHTMLGenerator.generateHTML(from: rendered.text, sourceMap: rendered.sourceMap, in: range, config: config)
 
         XCTAssertTrue(result.contains("world"))
         XCTAssertFalse(result.contains("Hello"))
