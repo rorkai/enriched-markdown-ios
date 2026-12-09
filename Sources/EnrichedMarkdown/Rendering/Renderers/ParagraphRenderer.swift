@@ -1,7 +1,7 @@
 import UIKit
 
 final class ParagraphRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private lazy var lineHeight = config.themeLineHeight(of: \.paragraph)
     private lazy var fonts = config.paragraphFonts

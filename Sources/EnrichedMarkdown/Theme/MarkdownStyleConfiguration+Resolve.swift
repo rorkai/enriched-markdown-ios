@@ -17,8 +17,7 @@ extension MarkdownStyleConfiguration {
                 traitCollection,
                 UITraitCollection(preferredContentSizeCategory: .large)
             ])
-            let standard = resolve(layers: layers, traitCollection: standardTraits)
-            config.standardSize = StandardSizeStyles(standard: standard, resolved: config)
+            config.recordDefaultSize(from: resolve(layers: layers, traitCollection: standardTraits))
         }
         return config
     }

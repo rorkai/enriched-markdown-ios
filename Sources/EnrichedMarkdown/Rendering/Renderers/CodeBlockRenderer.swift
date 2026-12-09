@@ -1,7 +1,7 @@
 import UIKit
 
 final class CodeBlockRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private let plugins: [any MarkdownRenderPlugin]
     private let layout: MarkdownCodeBlockLayout
@@ -123,8 +123,8 @@ final class CodeBlockRenderer: NodeRenderer {
         baseStyle.tailIndent = -padding
         output.addAttribute(.paragraphStyle, value: baseStyle, range: contentRange)
 
-        if let lineHeight = config.themeLineHeight(of: \.codeBlock)?.layout(for: fonts)?.minimum {
-            ParagraphStyleHelpers.applyFixedLineHeight(to: output, range: contentRange, height: lineHeight)
+        if let layout = config.themeLineHeight(of: \.codeBlock)?.layout(for: fonts) {
+            ParagraphStyleHelpers.applyCodeLineHeight(to: output, range: contentRange, layout: layout)
         }
 
         if padding > 0 {

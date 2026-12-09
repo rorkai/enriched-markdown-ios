@@ -3,7 +3,7 @@ import UIKit
 /// Renders a GFM table as a view-provider attachment; cell content goes
 /// through the regular renderer factory.
 final class TableRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private lazy var lineHeight = config.themeLineHeight(of: \.table, whenUnset: 20, includesLeading: false)
     private lazy var cellFonts = config.blockFonts {
@@ -110,20 +110,16 @@ final class TableRenderer: NodeRenderer {
     ) {
         guard cellOutput.length > 0 else { return }
         let paragraphStyle = NSMutableParagraphStyle()
+        let range = NSRange(location: 0, length: cellOutput.length)
         if let lineHeight {
-            paragraphStyle.lineHeightMultiple = lineHeight.multiple
-            paragraphStyle.minimumLineHeight = lineHeight.minimum
+            ParagraphStyleHelpers.setLineHeight(of: paragraphStyle, as: lineHeight, for: cellOutput, in: range)
         }
         switch align {
         case "center": paragraphStyle.alignment = .center
         case "right": paragraphStyle.alignment = .right
         default: break
         }
-        cellOutput.addAttribute(
-            .paragraphStyle,
-            value: paragraphStyle,
-            range: NSRange(location: 0, length: cellOutput.length)
-        )
+        cellOutput.addAttribute(.paragraphStyle, value: paragraphStyle, range: range)
     }
 
     private func trimTrailingWhitespace(in cellOutput: NSMutableAttributedString) {

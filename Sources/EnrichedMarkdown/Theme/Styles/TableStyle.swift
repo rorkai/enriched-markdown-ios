@@ -18,12 +18,20 @@ public enum TableAlignment: String, Equatable, Sendable {
 }
 
 public struct TableStyle: Equatable, Sendable {
-    public var font: UIFont?
+    public var font: UIFont? {
+        didSet { fontAtDefaultSize = nil }
+    }
     public var foregroundColor: UIColor?
-    /// The distance from one baseline to the next at the default text size. The lines keep it
-    /// as a multiple of the height of the font that sets them, so they grow with that font.
-    public var lineHeight: CGFloat?
-    public var headerFont: UIFont?
+    /// The distance from one baseline to the next. A value from the theme's `lineHeight(_:)`
+    /// holds at the default text size, and the lines grow with their font under Dynamic Type.
+    /// If theme code sets the value here directly, or you set it on a resolved configuration, it
+    /// holds at the text size that the configuration resolved for.
+    public var lineHeight: CGFloat? {
+        didSet { lineHeightAtDefaultSize = nil }
+    }
+    public var headerFont: UIFont? {
+        didSet { headerFontAtDefaultSize = nil }
+    }
     public var headerTextColor: UIColor?
     public var headerBackgroundColor: UIColor?
     public var rowEvenBackgroundColor: UIColor?
@@ -36,6 +44,11 @@ public struct TableStyle: Equatable, Sendable {
     public var marginTop: CGFloat?
     public var marginBottom: CGFloat?
     public var alignment: TableAlignment?
+
+    package var fontAtDefaultSize: DefaultSizeValue<UIFont>?
+    package var lineHeightAtDefaultSize: DefaultSizeValue<CGFloat>?
+    /// The header font that the theme gave at the default text size, kept like `fontAtDefaultSize`.
+    package var headerFontAtDefaultSize: DefaultSizeValue<UIFont>?
 
     public init(
         font: UIFont? = nil,
@@ -74,10 +87,12 @@ public struct TableStyle: Equatable, Sendable {
     }
 
     public mutating func merge(_ other: TableStyle) {
-        font = other.font ?? font
+        mergeScaledText(from: other)
         foregroundColor = other.foregroundColor ?? foregroundColor
-        lineHeight = other.lineHeight ?? lineHeight
-        headerFont = other.headerFont ?? headerFont
+        if let headerFont = other.headerFont {
+            self.headerFont = headerFont
+            headerFontAtDefaultSize = other.headerFontAtDefaultSize
+        }
         headerTextColor = other.headerTextColor ?? headerTextColor
         headerBackgroundColor = other.headerBackgroundColor ?? headerBackgroundColor
         rowEvenBackgroundColor = other.rowEvenBackgroundColor ?? rowEvenBackgroundColor

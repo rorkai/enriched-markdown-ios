@@ -1,7 +1,7 @@
 import UIKit
 
 final class ListItemRenderer: NodeRenderer {
-    private let factory: RendererFactory
+    private unowned let factory: RendererFactory
     private let config: MarkdownStyleConfiguration
     private lazy var lineHeight = config.themeLineHeight(of: \.list)?.layout(for: config.listFonts)
 
@@ -164,9 +164,16 @@ final class ListItemRenderer: NodeRenderer {
             style.firstLineHeadIndent = totalIndent
             style.headIndent = totalIndent
 
-            if let lineHeight {
-                style.lineHeightMultiple = lineHeight.multiple
-                style.minimumLineHeight = lineHeight.minimum
+            let existing = output.attributes(at: applyRange.location, effectiveRange: nil)
+            if ParagraphStyleHelpers.keepsItsOwnLineHeight(existing) {
+                if let own = existing[.paragraphStyle] as? NSParagraphStyle {
+                    style.lineSpacing = own.lineSpacing
+                    style.lineHeightMultiple = own.lineHeightMultiple
+                    style.minimumLineHeight = own.minimumLineHeight
+                    style.maximumLineHeight = own.maximumLineHeight
+                }
+            } else if let lineHeight {
+                ParagraphStyleHelpers.setLineHeight(of: style, as: lineHeight, for: output, in: applyRange)
             }
 
             var attributes = metadata
