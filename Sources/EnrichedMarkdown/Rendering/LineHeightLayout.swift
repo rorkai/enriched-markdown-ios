@@ -89,9 +89,7 @@ extension MarkdownStyleConfiguration {
         guard hasDefaultSizeRecords else {
             return BlockFonts(font: current, standardFont: current)
         }
-        let recorded = font(defaultSizeStyles)
-        let standard = recorded == current ? current.atDefaultTextSize(from: preferredContentSizeCategory) : recorded
-        return BlockFonts(font: current, standardFont: standard)
+        return BlockFonts(font: current, standardFont: font(defaultSizeStyles))
     }
 
     /// Keeps the fonts of `standard`, the same theme resolved at the default text size.
@@ -114,22 +112,25 @@ extension MarkdownStyleConfiguration {
 
     /// The styles with the fonts that the theme gave at the default text size, at that size.
     private var defaultSizeStyles: MarkdownStyleConfiguration {
+        let category = preferredContentSizeCategory
         var styles = self
         styles.preferredContentSizeCategory = .large
-        styles.paragraph.useFontAtDefaultSize()
-        styles.heading1.useFontAtDefaultSize()
-        styles.heading2.useFontAtDefaultSize()
-        styles.heading3.useFontAtDefaultSize()
-        styles.heading4.useFontAtDefaultSize()
-        styles.heading5.useFontAtDefaultSize()
-        styles.heading6.useFontAtDefaultSize()
-        styles.code.useFontAtDefaultSize()
-        styles.codeBlock.useFontAtDefaultSize()
-        styles.blockquote.useFontAtDefaultSize()
-        styles.list.useFontAtDefaultSize()
-        styles.table.useFontAtDefaultSize()
+        styles.paragraph.useFontAtDefaultSize(from: category)
+        styles.heading1.useFontAtDefaultSize(from: category)
+        styles.heading2.useFontAtDefaultSize(from: category)
+        styles.heading3.useFontAtDefaultSize(from: category)
+        styles.heading4.useFontAtDefaultSize(from: category)
+        styles.heading5.useFontAtDefaultSize(from: category)
+        styles.heading6.useFontAtDefaultSize(from: category)
+        styles.code.useFontAtDefaultSize(from: category)
+        styles.codeBlock.useFontAtDefaultSize(from: category)
+        styles.blockquote.useFontAtDefaultSize(from: category)
+        styles.list.useFontAtDefaultSize(from: category)
+        styles.table.useFontAtDefaultSize(from: category)
         if let record = table.headerFontAtDefaultSize {
             styles.table.headerFont = record.value
+        } else {
+            styles.table.headerFont = table.headerFont?.atDefaultTextSize(from: category)
         }
         return styles
     }

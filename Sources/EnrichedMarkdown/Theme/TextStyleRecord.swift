@@ -39,10 +39,14 @@ extension TextStyleRecord {
         lineHeightAtDefaultSize = DefaultSizeValue(standard.lineHeight)
     }
 
-    /// Sets the font back to the one the theme gave at the default text size, if the style keeps it.
-    mutating func useFontAtDefaultSize() {
+    /// Sets the font back to the one the theme gave at the default text size, even if it is the
+    /// font the style has now. If the style keeps no such font because its font changed after
+    /// the theme resolved at `category`, a text style's font stands in at the default size.
+    mutating func useFontAtDefaultSize(from category: UIContentSizeCategory) {
         if let record = fontAtDefaultSize {
             font = record.value
+        } else {
+            font = font?.atDefaultTextSize(from: category)
         }
     }
 }

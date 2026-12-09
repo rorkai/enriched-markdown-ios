@@ -759,6 +759,20 @@ final class ThemeLineHeightTests: XCTestCase {
         }
     }
 
+    func testAFontTheThemeGivesAtEveryTextSizeKeepsTheLineHeightItGives() {
+        let body = UIFont.preferredFont(forTextStyle: .body, at: largest)
+        let expected = expectedLines(value: 72, font: body, standardFont: body)
+        let config = resolve([MarkdownTheme(content: SameFontParagraph(font: body, lineHeight: 72))], at: largest)
+        let text = MarkdownRenderer.render(words, config: config)
+
+        for lines in [textKit1Lines(of: text), textKit2Lines(of: text)] {
+            XCTAssertGreaterThan(lines.count, 2)
+            for (upper, lower) in zip(lines, lines.dropFirst()) {
+                XCTAssertEqual(lower.baseline - upper.baseline, expected.pitch, accuracy: 0.01)
+            }
+        }
+    }
+
     func testALineHeightAThemeWorksOutForEachTextSizeAppliesAsGiven() throws {
         let theme = MarkdownTheme(content: FlooredLineHeightParagraph())
         for size in [UIContentSizeCategory.large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge] {
@@ -829,6 +843,18 @@ final class ThemeLineHeightTests: XCTestCase {
 
     /// A paragraph whose line height the theme works out for each text size, with a floor that
     /// holds at the smaller sizes, so it equals the value at the default size at several sizes.
+    /// A paragraph in one font and line height at every text size.
+    private struct SameFontParagraph: MarkdownThemeContent {
+        let font: UIFont
+        let lineHeight: CGFloat
+
+        func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
+            config.paragraph.font = font
+            config.paragraph.lineHeight = lineHeight
+            config.paragraph.marginBottom = 0
+        }
+    }
+
     private struct FlooredLineHeightParagraph: MarkdownThemeContent {
         func apply(to config: inout MarkdownStyleConfiguration, traitCollection: UITraitCollection) {
             let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
