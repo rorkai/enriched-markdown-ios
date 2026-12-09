@@ -119,75 +119,18 @@ enum TaskListInteraction {
         return result
     }
 
-    /// A checkbox tap on the text rendered from `markdown`.
-    struct Tap {
-        let markdown: String
-        let sourceMap: SourceMap
-        let index: Int
-        let checked: Bool
-    }
-
     /// `markdown` with the checkbox of task `index` set to `checked`, or `nil` if `sourceMap`, the
     /// map of a render of `markdown`, has no offset for that task.
     static func settingTask(_ index: Int, checked: Bool, in markdown: String, sourceMap: SourceMap) -> String? {
-        guard sourceMap.taskItems.indices.contains(index), let item = sourceMap.taskItems[index],
-              (0..<markdown.utf8.count).contains(item.markOffset)
+        guard sourceMap.taskMarkOffsets.indices.contains(index), let offset = sourceMap.taskMarkOffsets[index],
+              (0..<markdown.utf8.count).contains(offset)
         else { return nil }
-        let mark = markdown.utf8.index(markdown.utf8.startIndex, offsetBy: item.markOffset)
+        let mark = markdown.utf8.index(markdown.utf8.startIndex, offsetBy: offset)
         guard checkStates.contains(markdown.utf8[mark]) else { return nil }
         var result = markdown
         result.replaceSubrange(mark..<markdown.utf8.index(after: mark), with: checked ? "x" : " ")
         return result
     }
 
-    /// The index in `markdown` of the task that `tap` hit, or `nil` if `markdown` may not hold it.
-    ///
-    /// `sourceMap` is the map of a render of `markdown`. The task is there if the parser puts a
-    /// task at the same check character offset in both sources, that item's text ends at the same
-    /// offset in both, and both sources have the same bytes up to that end. Check characters at
-    /// offsets where both parses put a task may differ. Text after the item may differ too, so a
-    /// tap carries into appended or revised text below it. An edit above the item, or to the item
-    /// itself, keeps the tap out of `markdown`.
-    static func taskIndex(of tap: Tap, in markdown: String, sourceMap: SourceMap) -> Int? {
-        guard tap.sourceMap.taskItems.indices.contains(tap.index), let tapped = tap.sourceMap.taskItems[tap.index],
-              let index = sourceMap.taskItems.firstIndex(where: { $0?.markOffset == tapped.markOffset }),
-              sourceMap.taskItems[index]?.contentEnd == tapped.contentEnd
-        else { return nil }
-        let end = tapped.contentEnd
-        let pendingMarks = Set(sourceMap.taskItems.lazy.compactMap { $0?.markOffset }.filter { $0 < end })
-        let marks = tap.sourceMap.taskItems.compactMap { $0?.markOffset }.filter { pendingMarks.contains($0) }.sorted()
-        return hasSameBytes(tap.markdown, markdown, before: end, apartFromChecksAt: marks) ? index : nil
-    }
-
-    /// Whether `lhs` and `rhs` have the same UTF-8 bytes, which canonically equal strings may not.
-    static func hasSameBytes(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf8.count == rhs.utf8.count && hasSameBytes(lhs, rhs, before: lhs.utf8.count, apartFromChecksAt: [])
-    }
-
     private static let checkStates: Set<UInt8> = [UInt8(ascii: " "), UInt8(ascii: "x"), UInt8(ascii: "X")]
-
-    /// Whether `lhs` and `rhs` have the same UTF-8 bytes before `end`. At each offset in `marks`,
-    /// sorted, any two check characters match.
-    private static func hasSameBytes(_ lhs: String, _ rhs: String, before end: Int, apartFromChecksAt marks: [Int]) -> Bool {
-        var lhs = lhs
-        var rhs = rhs
-        return lhs.withUTF8 { lhs in
-            rhs.withUTF8 { rhs in
-                guard lhs.count >= end, rhs.count >= end else { return false }
-                var start = 0
-                for mark in marks {
-                    guard hasSameBytes(lhs, rhs, in: start..<mark),
-                          checkStates.contains(lhs[mark]), checkStates.contains(rhs[mark])
-                    else { return false }
-                    start = mark + 1
-                }
-                return hasSameBytes(lhs, rhs, in: start..<end)
-            }
-        }
-    }
-
-    private static func hasSameBytes(_ lhs: UnsafeBufferPointer<UInt8>, _ rhs: UnsafeBufferPointer<UInt8>, in range: Range<Int>) -> Bool {
-        guard let lhsStart = lhs.baseAddress, let rhsStart = rhs.baseAddress, !range.isEmpty else { return true }
-        return memcmp(lhsStart + range.lowerBound, rhsStart + range.lowerBound, range.count) == 0
-    }
 }

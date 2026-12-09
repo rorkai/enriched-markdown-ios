@@ -87,35 +87,20 @@ package struct SourceMap: Equatable {
         let position: MarkdownSourcePosition?
     }
 
-    /// Where the parser found a task list item in the markdown.
-    struct TaskItem: Equatable {
-        /// The UTF-8 offset of the check character between the brackets of the item's checkbox.
-        let markOffset: Int
-        /// The UTF-8 offset after the last markdown text in the item, nested lists included.
-        let contentEnd: Int
-
-        init?(_ node: MarkdownASTNode) {
-            guard let markOffset = node.attribute("taskMarkOffset").flatMap(Int.init),
-                  let contentEnd = node.attribute("taskContentEnd").flatMap(Int.init)
-            else { return nil }
-            self.markOffset = markOffset
-            self.contentEnd = contentEnd
-        }
-    }
-
     /// Ordered by location. No two overlap.
     private(set) var runs: [Run] = []
 
-    /// The task list items in document order. The text of the item at index `i` carries
-    /// `taskListIndex` `i`. An item is `nil` if its node has no parser offsets.
-    private(set) var taskItems: [TaskItem?] = []
+    /// The UTF-8 offset of each task's check character, between the brackets of its checkbox, in
+    /// document order. The text of the task at index `i` carries `taskListIndex` `i`. An offset is
+    /// `nil` if the parser reported none for the task.
+    private(set) var taskMarkOffsets: [Int?] = []
 
     package init() {}
 
     /// Records the task list item that `node` renders, and returns its index.
     mutating func recordTaskItem(_ node: MarkdownASTNode) -> Int {
-        taskItems.append(TaskItem(node))
-        return taskItems.count - 1
+        taskMarkOffsets.append(node.attribute("taskMarkOffset").flatMap(Int.init))
+        return taskMarkOffsets.count - 1
     }
 
     /// Records that `node` produced the characters in `range`. The range must follow every run

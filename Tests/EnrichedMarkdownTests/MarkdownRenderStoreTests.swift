@@ -59,7 +59,7 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(store.source?.markdown, "- [x] first")
     }
 
-    func testToggleKeepsTheStyleOfTheRenderInFlight() {
+    func testToggleKeepsTheStyleOfTheRenderItDrops() {
         let store = MarkdownRenderStore()
         let inputs = MarkdownRenderInputs(markdown: "- [ ] first\n- [ ] second", config: config)
         render(store, inputs)
@@ -102,18 +102,6 @@ final class MarkdownRenderStoreTests: XCTestCase {
         XCTAssertEqual(copy((text.string as NSString).range(of: "# heading")), "\\# heading")
     }
 
-    func testATaskTappedWhileTextIsAppendedStaysCheckedWhenTheRenderLands() {
-        let store = MarkdownRenderStore()
-        render(store, MarkdownRenderInputs(markdown: "- [ ] milk", config: config))
-        store.schedule(MarkdownRenderInputs(markdown: "- [ ] milk\n- [ ] eggs", config: config))
-
-        store.applyTaskListToggle(index: 0, checked: true, config: config)
-        drainRenders(of: store)
-
-        XCTAssertEqual(store.source?.markdown, "- [x] milk\n- [ ] eggs")
-        XCTAssertEqual(taskStates(in: store), [true, false])
-    }
-
     func testATaskTappedWhileATaskIsInsertedAboveLeavesBothAsTheNewMarkdownHasThem() {
         let store = MarkdownRenderStore()
         render(store, MarkdownRenderInputs(markdown: "- [ ] milk", config: config))
@@ -125,55 +113,6 @@ final class MarkdownRenderStoreTests: XCTestCase {
         drainRenders(of: store)
 
         XCTAssertEqual(store.source?.markdown, "- [ ] call Sam\n- [ ] milk")
-        XCTAssertEqual(taskStates(in: store), [false, false])
-    }
-
-    func testATaskTappedAfterAnEarlierTapWhileTextIsAppendedStaysChecked() {
-        let store = MarkdownRenderStore()
-        render(store, MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] B", config: config))
-        store.applyTaskListToggle(index: 0, checked: true, config: config)
-        store.schedule(MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] B\n\nmore", config: config))
-
-        store.applyTaskListToggle(index: 1, checked: true, config: config)
-        drainRenders(of: store)
-
-        XCTAssertEqual(store.source?.markdown, "- [ ] A\n- [x] B\n\nmore")
-        XCTAssertEqual(taskStates(in: store), [false, true])
-    }
-
-    func testATaskTappedWhileALineBelowIsRevisedStaysChecked() {
-        let store = MarkdownRenderStore()
-        render(store, MarkdownRenderInputs(markdown: "- [ ] A\n\n**draft**", config: config))
-        store.schedule(MarkdownRenderInputs(markdown: "- [ ] A\n\n**draft text**", config: config))
-
-        store.applyTaskListToggle(index: 0, checked: true, config: config)
-        drainRenders(of: store)
-
-        XCTAssertEqual(store.source?.markdown, "- [x] A\n\n**draft text**")
-        XCTAssertEqual(taskStates(in: store), [true])
-    }
-
-    func testATaskTappedOnTheLastLineLeavesALongerTaskInsertedAboveItUnchecked() {
-        let store = MarkdownRenderStore()
-        render(store, MarkdownRenderInputs(markdown: "- [x] A\n- [ ] Pay Ann", config: config))
-        store.schedule(MarkdownRenderInputs(markdown: "- [ ] A\n- [ ] Pay Anna\n- [ ] Pay Ann", config: config))
-
-        store.applyTaskListToggle(index: 1, checked: true, config: config)
-        drainRenders(of: store)
-
-        XCTAssertEqual(store.source?.markdown, "- [ ] A\n- [ ] Pay Anna\n- [ ] Pay Ann")
-        XCTAssertEqual(taskStates(in: store), [false, false, false])
-    }
-
-    func testATaskTappedLeavesAnInsertedTaskWithTheSameFirstLineUnchecked() {
-        let store = MarkdownRenderStore()
-        render(store, MarkdownRenderInputs(markdown: "- [ ] Review\n  Alice's patch", config: config))
-        store.schedule(MarkdownRenderInputs(markdown: "- [ ] Review\n  Bob's patch\n- [ ] Review\n  Alice's patch", config: config))
-
-        store.applyTaskListToggle(index: 0, checked: true, config: config)
-        drainRenders(of: store)
-
-        XCTAssertEqual(store.source?.markdown, "- [ ] Review\n  Bob's patch\n- [ ] Review\n  Alice's patch")
         XCTAssertEqual(taskStates(in: store), [false, false])
     }
 
