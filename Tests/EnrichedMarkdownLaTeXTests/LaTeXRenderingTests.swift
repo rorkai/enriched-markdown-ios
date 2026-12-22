@@ -1,4 +1,5 @@
 import CoreText
+import SwiftUI
 import UIKit
 import XCTest
 @testable import EnrichedMarkdown
@@ -74,6 +75,22 @@ final class LaTeXRenderingTests: XCTestCase {
 
     func testInvalidLatexReturnsNil() {
         XCTAssertNil(MathRenderer.raTeXTypeset(#"\frac{1}{"#, displayMode: false, fontSize: 17, color: .black))
+    }
+
+    /// UIKit reports the components of this white as 1.0000001, which the
+    /// engine refuses, so the formula showed as its source.
+    func testFormulaInTheDarkLabelColorTypesets() {
+        let config = MarkdownStyleConfiguration.resolve(
+            layers: [.default, MarkdownTheme {
+                MathBlock().foregroundStyle(Color(uiColor: .label))
+                InlineMath().foregroundStyle(Color(uiColor: .label))
+            }],
+            traitCollection: UITraitCollection(userInterfaceStyle: .dark)
+        )
+
+        let rendered = MarkdownRenderer.renderLaTeX("a $x^2$ b\n\n$$\\frac{1}{2}$$", config: config)
+
+        XCTAssertEqual(mathAttachments(in: rendered).count, 2, "rendered as '\(rendered.string)'")
     }
 
     func testTypesetFormulaDrawsNonBlankImage() {
