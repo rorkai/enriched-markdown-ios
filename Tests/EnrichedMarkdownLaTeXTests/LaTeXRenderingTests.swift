@@ -1,4 +1,5 @@
 import CoreText
+import SwiftUI
 import UIKit
 import XCTest
 @testable import EnrichedMarkdown
@@ -74,6 +75,61 @@ final class LaTeXRenderingTests: XCTestCase {
 
     func testInvalidLatexReturnsNil() {
         XCTAssertNil(MathRenderer.raTeXTypeset(#"\frac{1}{"#, displayMode: false, fontSize: 17, color: .black))
+    }
+
+    /// UIKit reports the components of this white as 1.0000001, which the
+    /// engine refuses, so the formula showed as its source.
+    func testFormulaInTheDarkLabelColorTypesets() {
+        let config = MarkdownStyleConfiguration.resolve(
+            layers: [.default, MarkdownTheme {
+                MathBlock().foregroundStyle(Color(uiColor: .label))
+                InlineMath().foregroundStyle(Color(uiColor: .label))
+            }],
+            traitCollection: UITraitCollection(userInterfaceStyle: .dark)
+        )
+
+        let rendered = MarkdownRenderer.renderLaTeX("a $x^2$ b\n\n$$\\frac{1}{2}$$", config: config)
+
+        XCTAssertEqual(mathAttachments(in: rendered).count, 2, "rendered as '\(rendered.string)'")
+    }
+
+    /// The same components are another color in another color space, so a
+    /// formula in the Display P3 color must not fill the caches for the sRGB
+    /// one. A SwiftUI color keeps its color space in the `UIColor` made from it.
+    func testColorsWithEqualComponentsInTwoColorSpacesDrawApart() throws {
+        let displayP3 = UIColor(Color(.displayP3, red: 0.375, green: 1, blue: 0))
+        let sRGB = UIColor(red: 0.375, green: 1, blue: 0, alpha: 1)
+        XCTAssertEqual(displayP3.cgColor.components, sRGB.cgColor.components)
+
+        let reds = try [displayP3, sRGB].map { color -> [CGFloat] in
+            let result = try XCTUnwrap(
+                MathRenderer.raTeXTypeset("y^7", displayMode: false, fontSize: 120, color: color)
+            )
+            return try [result.image, result.rasterize()].map { image in
+                try XCTUnwrap(redOfMostOpaquePixel(in: XCTUnwrap(image)))
+            }
+        }
+
+        for red in reds[0] { XCTAssertEqual(red, 0, accuracy: 0.02) }
+        for red in reds[1] { XCTAssertGreaterThan(red, 0.3) }
+    }
+
+    /// The red component in sRGB of the pixel with the highest alpha, or `nil`
+    /// for a blank image.
+    private func redOfMostOpaquePixel(in image: UIImage) -> CGFloat? {
+        guard let cgImage = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let (width, height) = (cgImage.width, cgImage.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+            context?.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        let starts = stride(from: 0, to: pixels.count, by: 4)
+        guard let start = starts.max(by: { pixels[$0 + 3] < pixels[$1 + 3] }), pixels[start + 3] > 0 else { return nil }
+        return CGFloat(pixels[start]) / CGFloat(pixels[start + 3])
     }
 
     func testTypesetFormulaDrawsNonBlankImage() {

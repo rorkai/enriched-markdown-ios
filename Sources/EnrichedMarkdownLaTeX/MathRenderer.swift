@@ -83,6 +83,7 @@ final class MathRenderer: NodeRenderer {
     ) -> MathTypesetResult? {
         // One-time font registration, kept off the main thread's first draw.
         _ = RaTeXFontLoader.ensureLoaded()
+        let color = colorInEngineRange(color)
         guard let displayList = displayList(for: latex, displayMode: displayMode, color: color) else {
             return nil
         }
@@ -139,6 +140,21 @@ final class MathRenderer: NodeRenderer {
         }
         displayListCache.setObject(DisplayListBox(displayList), forKey: key)
         return displayList
+    }
+
+    /// The engine rejects a formula whose color has an sRGB component outside
+    /// 0...1. UIKit reports the white of `UIColor.label` in dark mode as
+    /// 1.0000001, and wide-gamut colors lie further outside, so each component
+    /// is limited to that range. The cache keys need this color too, because
+    /// they compare components without a color space.
+    private static func colorInEngineRange(_ color: UIColor) -> UIColor {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return color }
+        func limited(_ component: CGFloat) -> CGFloat { min(max(component, 0), 1) }
+        return UIColor(red: limited(red), green: limited(green), blue: limited(blue), alpha: limited(alpha))
     }
 }
 
